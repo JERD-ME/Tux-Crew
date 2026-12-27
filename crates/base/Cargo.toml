@@ -1,0 +1,17 @@
+[package]
+name = "crew-base"
+description = "What Tux Crew and its admin helper both need"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libc.workspace = true
+nix.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

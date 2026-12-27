@@ -1,2 +1,155 @@
-# Tux-Crew
-A cross distro maintence and monitoring software for Linux that combines many applications into one.
+# Tux Crew
+
+Check-ups, cleanup, updates and hardware controls for Linux desktops. One window, one file, no installation.
+
+![The Check-up page: results on top, steps to tick below](docs/pictures/check-up.png)
+
+It looks at your PC, tells you what it found, and offers steps with a tick box each. Before it deletes, removes or installs anything, it shows what will happen and asks `y` or `n`. Simple switches, such as the ones for apps that start by themselves, work at once and can be switched back. The live output shows every command it runs and what came back, like a terminal, and you can copy all of it.
+
+**This is version 1.0, the first release.** [Release notes](RELEASE-NOTES.md)
+
+**Contents:** [Read this first](#read-this-first) · [Start it](#start-it) · [The crew](#the-crew) · [Programs it can use](#programs-it-can-use) · [Your data](#your-data) · [Where it runs](#where-it-runs) · [More](#more) · [License](#license)
+
+## Read this first
+
+**This app deletes files, removes packages and changes system settings.** Make a backup of what you can't lose before you use it.
+
+- **It is new.** It was tested almost only by automatic tests, in copies of the distros listed below and with throwaway data. Few people have used it on their own PC. The whole source was reviewed, but not by anybody from outside the project. [What was tested and what wasn't](docs/manual.md#what-was-tested)
+- **What is deleted is gone.** There is no undo, except for old installers, broken links, duplicates and photos, which go into the Trash. Restore points hold system files only, not your own.
+- **Read the list** that you see before each deletion. The app can't know which of your files matter to you.
+- "Permanent loss" on the Privacy page holds things like passwords, bookmarks and settings. Those boxes are never ticked for you, except by a profile that you saved with them, and you are always asked again.
+- **The Schedule doesn't ask each time.** What you put on it, deletions included, runs later without showing a list and without a question. You confirm it once, when you save it. Nothing is scheduled until you do that.
+- Updates, driver rebuilds and firmware updates can go wrong with any program. This app starts your system's own tools for them and can't repair what those break.
+- It comes without any warranty.
+
+## Start it
+
+1. Download the file for your processor and `SHA256SUMS` from [Releases](https://github.com/JERD-ME/Tux-Crew/releases):
+   - `Tux_Crew-x86_64.AppImage` for Intel and AMD, which is nearly every desktop PC and laptop
+   - `Tux_Crew-aarch64.AppImage` for 64-bit ARM, such as a Raspberry Pi 4 or 5. `uname -m` says `aarch64` there. In the steps below, write this name instead
+2. Check the download: `sha256sum -c --ignore-missing SHA256SUMS`
+3. Allow it to run: `chmod +x Tux_Crew-x86_64.AppImage`
+4. Double-click it, or run `./Tux_Crew-x86_64.AppImage`
+
+Later versions can be put in its place from Settings, with "Check for updates" and "Update now". [How that works](docs/manual.md#updating-the-app)
+
+Start it as yourself, not with `sudo`. Your system's own password window opens when a step needs it, once per session. Settings can add the app to your app menu. It is an AppImage, but it needs no FUSE.
+
+## The crew
+
+Each section of the menu has its own penguin.
+
+| Doctor | finds out what's wrong, and fixes it |
+|---|---|
+| **Check-up** | How the PC is doing, one line for each area with a button to the page that knows more: disk space, disk health, failed services, errors, updates, drivers, protection, temperatures, start time, backups, how long your system still gets security updates, and what changed since last time. Then the steps that would help: updates, unused packages, old kernels, caches, old logs, Trash, SSD trim, the power profile and more |
+| **Fix something** | **What's wrong?** asks what the trouble is, such as no sound or a slow PC, looks at what can cause it and leads to the repair. **Repairs** restarts the panel, sound or network, rebuilds the boot image or the NVIDIA driver and repairs Flatpak apps. **Help report** writes a text for a forum, without private data. **Undo an update** brings back the versions from before. **Restore points** on btrfs systems, and the way back to one with the whole system where the disk is set up like Fedora's installer does it |
+| **Crashes and logs** | Which programs crashed, with facts and guesses kept apart. What the system, its services and the kernel wrote down, by time, importance and words. Both can be deleted |
+
+| Janitor | cleans up |
+|---|---|
+| **Privacy** | Deletes traces: histories, recent files, browser data, caches, logs, leftover data of removed Flatpak apps. Clears what the clipboard manager remembers. Shows what photos tell about you, such as the place, and takes it out |
+| **Files** | The largest files and folders, as a list or as a map of the disk. Files that are there more than once. Old installers in Downloads, and links and menu entries that lead nowhere. What Docker, Podman and Distrobox keep, and what build tools have downloaded and built |
+| **Apps** | All apps from packages, Flatpak and Snap, with the space they take. Removes one and, if you want, what it left in your home folder. Goes back to an older version of a Flatpak or Snap app, holds its updates, and sets what it may do |
+
+| Guard | keeps strangers out |
+|---|---|
+| **Security** | A check of the firewall, updates, encryption, remote access, screen lock and start-up programs. Virus scan with ClamAV, with a quarantine. What SELinux or AppArmor blocked, why, and the smallest change that helps. What uses the camera and the microphone, what each Flatpak app may reach, and what the extensions of your browsers may do |
+| **Firewall** | What may come into this PC and leave it. The page finds out whether firewalld, ufw, nftables or iptables is in charge, and has the controls that fit |
+| **Accounts** | Users, groups, administrators, SSH keys and failed sign-ins. Looks up whether a password is in a known leak, without sending it |
+| **Software sources** | Where programs and updates come from, and which of those sources nobody checks. Turns them off or removes them |
+| **Never touch** | Folders, apps and browsers that this app never deletes or removes |
+
+| Watchman | shows what the PC is doing |
+|---|---|
+| **Task Manager** | Graphs for the processor, memory, graphics card, disks, network, fans and battery, and everything that runs, services included, with the real names of apps and games. Closes, stops, force stops or restarts what you choose |
+| **System info** | Every part of the PC in detail, with live sensors, and the sound with its device, sample rate and delay. Can be saved as text, without serial numbers and addresses. How the PC starts, and which kernels it has. For an NVIDIA card, everything that `nvidia-smi` says. **Health over time** draws disk space, wear of the drives, temperatures and start times over weeks and months |
+| **Alerts** | Tells you when a disk is nearly full or starts to fail, or something stays too hot. Off until you turn it on |
+
+| Mechanic | sets up the machine |
+|---|---|
+| **Startup** | How long the last start took, a switch for each app that starts by itself, what runs at set times, with systemd or cron, and which app opens links, pictures, videos and documents |
+| **Gaming** | The installed games of Steam. Changes the launch options and the version of Proton for one, several or all of them at once, and gets the latest GE-Proton. Only there if you have Steam |
+| **Power** | Power profile, batteries and where charging stops, TLP, and what keeps the PC awake |
+| **Drives** | Connects, unlocks and takes away drives, and starts the self-test that they have built in. Shows fstab, RAID and LVM |
+
+| Operator | keeps you connected |
+|---|---|
+| **Connections** | Wi-Fi, saved connections, VPN, encrypted DNS and a made-up Wi-Fi address. **Network check** finds out where the internet fails: this PC, the router, the provider or the names. Bluetooth devices. Printers and what is stuck in them |
+| **Date and time** | Time zone, and who sets the clock |
+
+| Butler | takes care of things on time |
+|---|---|
+| **Schedule** | Runs the steps you choose daily, weekly or monthly. Off until you turn it on. Profiles run a set of steps that you saved under a name |
+| **Backups** | Copies folders to another drive, another computer or a cloud storage, with rsync or rclone, and brings them back |
+| **History** | Every past run: what it did, its log, and how much space it freed |
+
+**Settings** has the retro look, eight screen colors, text size and language. It also updates the app, looks whether the tools it works with have updates, and saves your settings into a file for another PC.
+
+Without the retro look, the app takes over your desktop's colors and fonts, the penguins go, and the sections have ordinary names: Health, Cleanup, Security, Monitoring, System, Network and time, Automation.
+
+Every page lists only what this PC has, and fits screens that stand upright. The box above the menu (Ctrl+F) finds any setting, fix or check. The arrow in the middle of the menu's edge (or F9) folds the menu away.
+
+| | |
+|---|---|
+| ![What's wrong?, a part of the page Fix something](docs/pictures/whats-wrong.png)<br>What's wrong?, in Fix something | ![The disk map, a part of the page Files](docs/pictures/disk-map.png)<br>The disk map, in Files |
+| ![A question in the live output](docs/pictures/question.png)<br>Every question is asked in the live output | ![The page Task Manager](docs/pictures/tasks.png)<br>Task Manager |
+| ![The page Privacy](docs/pictures/privacy.png)<br>Privacy | ![The page System info](docs/pictures/system-info.png)<br>System info |
+| ![The page Connections](docs/pictures/network.png)<br>Connections | ![The page Software sources](docs/pictures/software-sources.png)<br>Software sources |
+| ![The page Firewall](docs/pictures/firewall.png)<br>Firewall | ![Undo an update, a part of the page Fix something](docs/pictures/undo-update.png)<br>Undo an update, in Fix something |
+| ![The page Gaming](docs/pictures/gaming.png)<br>Gaming | ![The page Startup](docs/pictures/startup.png)<br>Startup |
+| ![A graphics card on the page System info](docs/pictures/graphics-card.png)<br>A graphics card, in System info | ![The page Task Manager without the retro look](docs/pictures/system-look.png)<br>With the retro look turned off |
+
+All pictures show made-up data.
+
+## Programs it can use
+
+Many pages are a window for a program that your system already has, such as `journalctl`, `nmcli`, `bluetoothctl`, `ufw`, `firewall-cmd`, `nft`, `iptables`, `udisksctl`, `lpstat` or `systemctl`. Two pages and one step need one that you may have to install first. Without it, everything else works.
+
+- **Virus scan** needs ClamAV.
+- **Backups** needs rsync, or rclone for cloud storages.
+- **"Update everything else with Topgrade"** on the Check-up page is there once you have [Topgrade](https://github.com/topgrade-rs/topgrade), a separate free program (GPL-3.0) that updates developer tools, extensions of editors and more. It isn't part of this app and isn't installed with it: [its page](https://github.com/topgrade-rs/topgrade#installation) has the package for each distro. You see its commands before anything runs. [More about it](docs/manual.md#everything-else-with-topgrade)
+
+The self-test of a drive needs smartmontools (`smartctl`). If an answer of one of these programs makes no sense to the app, a message above the page says so, instead of showing something wrong.
+
+## Your data
+
+No telemetry, no uploads, no account.
+
+- The app asks GitHub for the newest release when you press "Check for updates" and, only if you turn that on, once a day. It downloads one only after you said yes. At the same time, it asks your package manager, Flatpak and Snap whether the tools it works with have updates.
+- The page Gaming asks GitHub for the latest GE-Proton, only when you press the button, and downloads it after you said yes.
+- The network check asks two public DNS servers, github.com and a test page of GNOME whether they answer, only when you start it.
+- "Leaked passwords" asks "Have I Been Pwned" (api.pwnedpasswords.com), only when you press the button. It gets the first 5 of the 40 characters of a checksum of the password, never the password or the whole checksum.
+- None of that says anything about your PC.
+- It starts tools of your system that go online, such as your package manager for updates, ClamAV for its list of viruses, and rclone for a backup that you set up. [The whole list](docs/manual.md#network-use)
+- [What it writes to your disk](docs/manual.md#files-it-writes), and [how to remove all of it](docs/manual.md#remove-it).
+
+## Where it runs
+
+On 64-bit PCs with an Intel, AMD or ARM processor, and glibc 2.28 or newer. **The file for ARM ran only in an emulator, never on a real ARM computer.**
+
+| | |
+|---|---|
+| Tested in copies of the system, without its desktop | Fedora 45, AlmaLinux 10, Rocky Linux 9, Ubuntu 22.04, 24.04, 26.04 and 26.10, Debian 12 and 13, Arch, Manjaro, CachyOS, openSUSE Leap 16 and Tumbleweed |
+| Should work, not tried | RHEL 8 to 10, Debian 11, Ubuntu 20.04, Linux Mint 21 and 22, EndeavourOS and other relatives of these |
+| Works in part | Systems that update as one image (Silverblue, Bazzite, SteamOS), distros with another package manager (Gentoo, Void), and those without systemd |
+| Should work on ARM, tried in an emulator | Fedora 45, AlmaLinux 10, Ubuntu 22.04 and 26.04, Debian 12 and 13, openSUSE Leap 16. Raspberry Pi OS (64-bit), Fedora Asahi Remix and Arch Linux ARM were not tried |
+| Doesn't run | Alpine and other systems with musl, 32-bit systems |
+
+It needs a polkit agent, the program that opens the password window. Most desktops start one. On Sway, Hyprland, i3 and similar, install one, such as `lxqt-policykit`.
+
+It speaks English, German, Spanish, French and Brazilian Portuguese. A program made the translations, and no person has checked them yet.
+
+[What was tested and what wasn't](docs/manual.md#what-was-tested) · [Known limits](docs/manual.md#limits)
+
+## More
+
+- [The details](docs/manual.md): every page explained, scheduled runs, restore points, limits
+- [Building and changing it](docs/building.md): build the AppImage, the source, languages, tests
+
+## License
+
+Copyright (C) 2026 JERD-ME.
+
+Tux Crew is free software under the GNU General Public License, version 3 or, if you prefer, any later version (GPL-3.0-or-later). The text of version 3 is in [LICENSE](LICENSE). It comes without any warranty.
+
+The app contains libraries of the Rust ecosystem, SQLite, musl, small parts of Zig and LLVM, and the font VT323, each under its own license. "Licenses and bundled components" on the Settings page lists all of them with their versions, sources and full texts. The penguins were drawn for this app.

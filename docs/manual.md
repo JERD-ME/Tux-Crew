@@ -1,0 +1,583 @@
+# Tux Crew: the details
+
+The [README](../README.md) is the short version. This page has the rest.
+
+## Questions in the live output
+
+Before anything is deleted, removed, installed, repaired or changed for the whole PC, the list of what will happen appears in the live output at the bottom, with a question below it, like in a terminal. Type `y` and press Enter to go on. `n`, Enter alone and Esc mean no. The buttons next to it do the same. Yes only works once the question has been on the screen for half a second, so that a key you were pressing anyway can't answer it.
+
+Some things work without a question, because you can switch them back at once: apps that start by themselves, permissions of Flatpak apps, starting a service or letting it start with the PC, alerts and settings. Scheduled runs ask nothing while they run, see [Scheduled runs](#scheduled-runs).
+
+Everything else also stays in the one window, such as choosing a file. Only the password window, which belongs to your system, and links and programs that you open from the app have a window of their own.
+
+## Commands in the live output
+
+The live output shows what the app runs, as if you had typed it in a terminal: each command behind a `$`, with `sudo` in front if it ran as the administrator, and below it what came back. You can copy a command and run it yourself. The last 20,000 lines are kept.
+
+- **Copy:** drag over the text, or click twice for a word or path and three times for a line. Then press Ctrl+C, Ctrl+Shift+C or **Copy**. If nothing is selected, the button copies everything. The question below the live output can be selected too.
+- The pages show there what they look up when you open them. **Settings**, "Also show the commands with which pages look something up", turns that off.
+- An answer that the app only reads is cut after 100 lines, and says how many are left. What a step prints is never cut.
+- Passwords and access keys in addresses are left out, also in what steps print. So are answers that can hold something private, such as the clipboard, jobs of crontab, sign-ins and settings of software sources. It says so in their place.
+- What the app does itself, such as deleting files, has no command. Then it says that.
+- The log of a run has the commands too, and what the steps printed, but not the answers that the app only read.
+- What repeats all the time, such as the graphs, isn't shown.
+- `sudo` stands there for the admin helper, which asks with the password window of your system. The app doesn't use sudo.
+
+## Where things are
+
+Pages that belong to the same task are one entry in the menu, with a button for each part at the top. The search box (Ctrl+F) finds every part, by other words for it too.
+
+| In the menu | Its parts |
+|---|---|
+| Fix something | What's wrong?, Repairs, Help report, Undo an update, Restore points |
+| Crashes and logs | Crashes, Logs |
+| Privacy | Clean up, Clipboard, Photos |
+| Files | Big files, Duplicates, Loose ends, Containers, Developer files |
+| Security | Security check, Virus scan, Blocked programs, Camera and mic, App permissions, Browser extensions |
+| Accounts | Accounts, Leaked passwords |
+| Startup | Startup, Timers, Default apps |
+| Connections | Network, Network check, Bluetooth, Printers |
+| Schedule | Schedule, Profiles |
+
+A part is only listed where it is of use: Containers where Docker, Podman or Distrobox is installed, for example, and Developer files where there are some.
+
+**Rescan** at the top of a page reads everything again and changes nothing. The arrow in the middle of the menu's edge, or F9, folds the menu away and brings it back.
+
+Without the retro look, the sections of the menu have ordinary names. This manual uses the ones of the retro look.
+
+| Retro look | Without it |
+|---|---|
+| Doctor | Health |
+| Janitor | Cleanup |
+| Guard | Security. Its page Security is called Protection then |
+| Watchman | Monitoring |
+| Mechanic | System |
+| Operator | Network and time |
+| Butler | Automation |
+
+## When a program's answer makes no sense
+
+Many pages show what a program of your system says, such as `nmcli` or `firewall-cmd`. A new version of such a program can say it in another way. When the app can't read an answer, a message above the page says so, because something can be missing or wrong there. The help report has that answer in it, so that it can be fixed. Of programs that say private things, only the form of the answer is noted, not the words.
+
+## What's wrong?
+
+You choose what the trouble is, such as "The PC is slow" or "No sound". The app then runs the checks that can say something about it, puts the likely cause at the top, and has a button that leads to the repair or to the page that knows more. The checks only read. Only troubles that this PC can have are listed.
+
+What it says are causes that are often behind such a trouble, not a proof. If nothing is found, the help report is the next step.
+
+## Help report
+
+"Write the report" puts into one text what others need to know to help: your description, the system, the main parts of the PC and their drivers, what the check-up finds, programs that crashed, errors of the system since the start, and what changed lately.
+
+- Your name, the names of the account and the PC, addresses, serial numbers, the names of your files and of your networks, and the commands that programs were started with are taken out. No program finds everything, so read the text before you share it. You can change it on the page.
+- The app sends it nowhere. "Copy" and "Save as a file" are the only ways out.
+
+## The power profile
+
+The page Power, and "Switch the power profile" on the Check-up page, have a list of the profiles that this PC has, and say which one is in use. The step is never ticked by itself. The profiles are those of the program that your system has for this:
+
+- **TuneD** (Fedora and its relatives, and wherever you installed it): all profiles that `tuned-adm list` names, also your own ones. `latency-performance` answers fastest and uses the most power, `balanced` is the usual one. Profiles for servers and special hardware come last, with a warning, because they can change more than the speed. Switching needs your password.
+- **power-profiles-daemon** (most other desktops): `power-saver`, `balanced` and, where the hardware has it, `performance`. No password needed.
+
+If neither is there or answers, neither is listed. To go back, choose the old profile. This step can't be scheduled or put into a profile of this app.
+
+## Everything else, with Topgrade
+
+The update steps of the Check-up page cover the packages of the system, Flatpak apps and firmware. [Topgrade](https://github.com/topgrade-rs/topgrade) is a separate free program that knows the updaters of many other things, such as pipx, npm, Rust, pyenv, conda, Homebrew, Distrobox, and extensions of VS Code and GNOME. If it is installed, the page has one more box: "Update everything else with Topgrade". It is never ticked by itself. None of Topgrade is in this app, and the app doesn't install it.
+
+- **Its list comes first.** The app asks Topgrade for a dry run and shows the commands that it would run. Nothing starts before you say yes. Some tools, such as uv and mise, look for their updates only in the real run, so they can do more than the list says. A part that couldn't be looked at has a line that says so.
+- **Left out** is what the app does itself or leaves to the system (packages, Flatpak, Snap, firmware), other computers from Topgrade's settings, Topgrade itself, and parts that usually need admin rights. If a version of Topgrade doesn't know these names any more, it isn't run.
+- **With your own rights.** Topgrade gets no admin rights and no password from this app. As long as it runs, it finds a stand-in that always fails instead of `sudo` and programs like it, also on a PC where `sudo` asks for no password. A command that names it with its whole path, such as `/usr/bin/sudo`, isn't stopped by that. If the list has such commands, a warning says so. Distrobox and Toolbox containers have a `sudo` of their own, for what is inside them.
+- **Its own settings count** (`~/.config/topgrade.toml`, which Topgrade makes at its first run). What you turned off there stays off. Commands that you added there run too, and stand in the list. With `pre_sudo = true` it can't run here, and neither if the file has a mistake in it: Topgrade would go on without your settings then.
+- **There is no way back.** The app can't return to the older versions, and projects of yours that need them may stop working.
+- "Stop Topgrade" ends it at once. The tool that was being updated at that moment may have to be updated again.
+- The step can be in a profile, but not in the schedule, because somebody should read the list.
+
+## The look
+
+The app looks like an old computer. "Retro look" in Settings and on the welcome screen turns all of that off: the font, the one color, the screen effects, the pointer, the window frame, the startup screen, the sounds and the penguins, and gives the sections of the menu ordinary names. Then it takes over what your desktop tells to an app like this one, and follows when that changes: at once where the desktop says so, and otherwise when you come back to the window.
+
+| Desktop | What the app gets |
+|---|---|
+| KDE Plasma | The colors of your color scheme with light or dark, the accent color and the fonts |
+| GNOME, Cinnamon, MATE, Xfce, Budgie, Pantheon | The colors of your GTK theme, light or dark, the accent color where there is one, and the fonts. Colors that you set yourself in `~/.config/gtk-3.0/gtk.css` count too, and in GNOME those in `~/.config/gtk-4.0/gtk.css` |
+| LXQt | The colors and fonts that you chose there |
+| Others | Light or dark if the desktop says it, else a neutral light look |
+
+The shapes of buttons and boxes are the app's own on every desktop. The styles of the desktops themselves, such as Breeze, are parts of Qt and GTK, and this app is built with neither.
+
+## Logs
+
+The page reads what the system, its services and the kernel wrote down (`journalctl`): since the PC started, from an earlier start or the last days, only errors or everything. "Only this program" shows the messages of one program. It never asks for command lines, because those can hold passwords. If your account may not see the messages of the system, the page says so. "Save as a file" writes what the list shows. Look at it before you share it: names of files and networks can be in there.
+
+**Delete logs…** removes old messages or all of them, after a question. The system can only delete its log from the oldest message on, not single messages. On Crashes, the reports of the programs that you tick can be deleted, or all.
+
+## Clipboard, Files and Photos
+
+- **Clipboard** is only listed where a clipboard manager runs that lets others ask: Klipper (KDE), GPaste, CopyQ, cliphist, clipman, Xfce's Clipman and GNOME's Clipboard Indicator. What was copied is shown when you ask for it, and gets into no log.
+- **Big files** has a list and a map. On the map, the larger the area, the more space a folder or a file takes. Press a folder to look into it. Both only look.
+- **Duplicates** finds files of 1 MB or more whose content is the same to the last byte, in your home folder or in a folder that you choose. Nothing is ticked. At least one of each always stays, and what you tick goes into the Trash. Before a file goes, the app looks again whether it and the one that stays are unchanged. Hidden files, games of Steam, Windows programs in Wine, backups made with this app and the never-touch list are left out, because copies there have a reason. On btrfs and XFS, copies can share their space, and then less becomes free.
+- **Loose ends** lists installers in Downloads (AppImage, packages, images of discs, installers for Windows), and links and menu entries that lead nowhere. What you choose goes into the Trash. An AppImage that a menu entry starts is marked as in use. A link can also lead to a drive that isn't plugged in, and the page says where it leads.
+- **Containers** shows what Docker, Podman and Distrobox keep: images, containers, volumes and what was left from builds. What runs or is in use can't be deleted. Images that can be downloaded again are apart from what exists only here, such as volumes with the data of a database, containers with changes inside, and images that were built on this PC. Nothing is ticked.
+- **Developer files** lists packages that build tools have downloaded (npm, pip, Cargo, Gradle, Maven, Go and others), and what they have built in the folders of your projects. Only what the tool itself can make again is offered, and in a project only where the files beside it show that a tool made it. Source code is never listed. A project in which a tool works right now is left alone. Nothing is ticked.
+- **Photos** reads only the pictures that you add: JPEG, PNG, WebP, HEIC and AVIF. It says what each one tells, such as the place, the time and the phone. Cleaning makes a copy without that, which takes the place of the picture. The old one goes into the Trash and still tells everything until you empty it. The picture itself isn't packed again, so it loses nothing. Only a short film or extra brightness (HDR) that some phones add is lost.
+
+## Browsers on the Privacy page
+
+- **Everything built on Chromium or Firefox** is found by the files that all of them make: Chrome, Chromium, Brave, Edge, Vivaldi, Opera, Firefox, LibreWolf, Zen and so on, also one that this app has never heard of.
+- **Others**, known one by one because each keeps its data its own way: GNOME Web, Falkon, Konqueror, qutebrowser, Angelfish, Midori, Min, luakit, Nyxt, Vimb, surf, Dillo, NetSurf and Ladybird.
+- Normal packages, Flatpak and Snap versions, and all profiles of each.
+
+Where these keep their data was tried with the real browser, a throwaway profile and visited pages: Brave, Chrome for Testing, Edge (stable, beta, dev), Helium, ungoogled-chromium, Chromium, Firefox, Firefox ESR, Zen, Floorp, LibreWolf, Tor Browser, Mullvad Browser, SeaMonkey, GNOME Web, Falkon, Konqueror, qutebrowser, Angelfish, luakit, Nyxt, surf, Dillo, NetSurf, Ladybird and Min. The part that deletes was tested with made-up profiles.
+
+Not tried with the real browser, only written from source code or documentation: Vivaldi, Opera, Opera GX, Yandex, Whale, Thorium, Waterfox, Pale Moon, Basilisk, FireDragon, IceCat, Midori, Vimb, normal Chrome, and the beta and developer versions of Chrome and Brave.
+
+## Virus scan
+
+- The page runs ClamAV. Where it isn't installed, the page shows the command that installs it.
+- A scan only looks. What it finds is listed, and you decide: leave it, or move it into quarantine. That is a folder that only you can open, and the files in it lose the right to run. From there you can put a file back or delete it for good.
+- ClamAV can be wrong in both directions. Search the web for the name that it gives a file before you delete something that you know.
+- It needs its list of known viruses. "Renew the list" loads it, some hundred megabytes at the first time.
+
+## Blocked programs
+
+SELinux (Fedora, openSUSE and their relatives) and AppArmor (Ubuntu, Debian and others) keep programs to what they are there for. When they block something, the program often only says "permission denied", or nothing at all. The part "Blocked programs" on the page Security lists what was blocked in the last week, and says in plain words which program wanted what.
+
+- Where there is a cure, the button "Fix this…" shows it first. The app prefers the smallest one: the right label for a file, then a switch of the rules that is made for the purpose, then an exception for this one program.
+- Everything that takes away protection says so and asks. There is no button that turns SELinux or AppArmor off. If SELinux is off or only writes down what it would block, the page helps to turn it on again.
+- "Only log this program…" lets the rules for one program only write down what they would block. It is meant for looking for a fault. "Take it back…" ends it.
+- Exceptions made here for AppArmor are files in `/etc/apparmor.d` whose names begin with `tux-crew.`
+- What was blocked can be in the part of the system log that needs your password.
+
+## Firewall
+
+The page finds out which firewall is in charge, `firewalld`, `ufw`, `nftables` or `iptables`, and has the controls that this one offers. Only one is shown: with firewalld at work, which is how Fedora and openSUSE come, it is firewalld, even if iptables is installed as well. The page doesn't turn one on while another one is at work.
+
+- **All of them:** let something in or block it, by port, program or address, coming in or going out. Remove a rule, turn the firewall on or off, and see which programs wait for others. Whether another computer gets through to one of them is up to the rules.
+- **firewalld:** zones too, with the network cards, networks and services in them, ports that are passed on, and what counts only until the next start.
+- **ufw:** the order of the rules, what happens to all that no rule is about, and the log. The rules can only be read with your password.
+- **nftables:** rules in the table that its start file makes (`/etc/nftables.conf`, on Fedora `/etc/sysconfig/nftables.conf`). Tables of firewalld, ufw, Docker, virtual machines and other programs are only shown, because their owner would write them again. The new rules are checked and shown before the question. Then they are on trial: unless you confirm them within 30 seconds, the old ones come back by themselves. Copies of the earlier rules are kept in `/var/lib/tux-crew/nftables`, and you can go back to them.
+- **iptables:** your own rules for IPv4 and IPv6 in one list, in every table. A change is shown first and is on trial for 30 seconds, as with nftables. It works with both kinds of iptables, the one on top of nftables and the old one.
+  - Rules and chains that Docker, libvirt, fail2ban, Tailscale and others have made there are only shown. A change leaves them as they are, and they are never written into a file, because these programs make them anew by themselves. The chain `DOCKER-USER` is an exception: Docker makes it for your own rules, so they can be changed and are kept.
+  - Rules of iptables are gone after the next start unless something loads them. The page uses the files that your system loads: `/etc/iptables/iptables.rules` and `ip6tables.rules` on Arch and its relatives, `/etc/sysconfig/iptables` and `ip6tables` on Fedora and its relatives (package `iptables-services`), `/etc/iptables/rules.v4` and `rules.v6` on Debian, Ubuntu and their relatives (package `iptables-persistent`). Without such a service, as on openSUSE, the page says so, and rules count until the next start.
+  - The files as they were before are kept in `/var/lib/tux-crew/iptables`, and you can go back to them.
+  - A rule that looks into a set of addresses (`--match-set`) needs that set at every start of the PC. iptables doesn't save sets, and without it none of the rules in the file are loaded. The page warns you before it writes such a rule into the file.
+  - Rules that Shorewall makes are only shown.
+
+With nftables and iptables, three things are done for you, and the list before the question shows them. If you block all that no rule is about, the rules without which hardly anything works come with it: for answers to this PC, for programs on this PC that talk to each other, and for what IPv6 needs. If other rules are at work than the ones in the file, the file gets those, too. And when you turn the firewall off, a copy of the rules at work is kept if they aren't in the file.
+
+If you are signed in from another computer, a wrong rule can lock you out. With firewalld and ufw, a change counts at once and has no trial. With nftables and iptables there is one, but the connection you have goes on even if the new rules don't let another one in. So open a second one before you say yes. The page tells you when somebody is signed in from another computer.
+
+## Accounts
+
+- People, groups, who may do things as the administrator, SSH keys that let somebody in, and sign-ins of the last 30 days. The rules of `sudo`, the keys of other accounts and failed sign-ins need your password.
+- You can make, lock and delete accounts and groups, change passwords and give or take admin rights. The system's own commands do it. The last administrator can't be locked, deleted or lose the admin rights.
+- The files of an account that you delete stay.
+- The rules of `sudo` are only shown: a mistake in them can lock everybody out.
+- A password that you type is turned into the form in which the system keeps it before it leaves the field. It is in no command, log or history.
+
+## Leaked passwords
+
+You type a password, and the page looks it up in the leaks that [Have I Been Pwned](https://haveibeenpwned.com/Passwords) has collected. Nothing goes online before you press the button.
+
+- The app makes a checksum of the password (SHA-1, 40 characters) and sends the first 5 of them to `api.pwnedpasswords.com`. The answer has the rest of about a thousand checksums that begin like that, and the app looks for yours on this PC. Neither the password nor the whole checksum leaves the PC.
+- The password isn't saved or shown, and gets into no log, history or report.
+- "Not found" doesn't make a password a good one. It only means that it isn't in a leak that they know.
+
+## Browser extensions
+
+The extensions of all browsers built on Chromium or Firefox, in every profile: whether they are on, where they came from and what they may do, in plain words, such as "Can read and change everything on every website". The page only looks. Extensions are removed in the browser itself.
+
+## Software sources
+
+Where the package manager and Flatpak get programs and updates from, who runs each source, whether its packages are checked and whether the way to it is encrypted. You can turn sources off and on. What you installed from one stays, but gets no more updates while it is off.
+
+**Remove…** takes a source out for good. A copy of the old file is kept in `/var/lib/tux-crew/removed-sources`, readable only by the administrator, because there can be a password in it. A source of your distribution can be removed too, after a warning: without it there may be no more updates, not even against security holes. Some can't be removed here, and the page says why: one of Flatpak that something is still installed from, one that another program would set up again, and one that shares a file with sources of the distribution.
+
+## Task Manager
+
+- Programs are listed the way the system groups them: an app or service with all its processes. Open a line to see the single ones. Apps and games have their real names, those of Steam too, which the app reads from Steam's own files on this PC. Without the retro look, their icons stand in front.
+- **Close** asks a program to close. **Force stop** ends it at once, and unsaved work in it is lost. For a service, Stop ends it the way it was made to end, and Force stop ends all its processes at once. **Restart** does a real restart for services. A program is closed and started again with the same command, so windows, tabs and unsaved work may not come back. A program in a terminal, and another account's program that is no service, can't be restarted from here.
+- What isn't yours needs your password. Programs that hold the system or your session together can't be stopped from here, such as systemd, D-Bus and the login screen. For the desktop, the network and package managers there is a warning first.
+- The list and the graphs are read twice a second, only while the page is visible. The box next to the graphs changes that, from four times a second to every 2 seconds.
+- The memory graph shows what is in use and, fainter, what programs have reserved (allocated).
+- Press a graph to see everything about that part. **Each thread** splits the processor's graph. **All graphs** goes back.
+- With the retro look off, each kind of graph has its color: blue for the processor, orange for memory, red for the graphics card, green for drives and purple for the network. With the retro look on they have the screen color, like everything else.
+- Graphics cards: NVIDIA with the maker's driver (asked directly, `nvidia-smi` isn't needed), AMD and Intel. A value that a driver doesn't give is left out, never guessed. A card that is turned off to save power isn't asked, because that would wake it up. One that could turn itself off and has nothing to do is asked only every 30 seconds.
+- **GPU** in the list is what the driver says about each program. For AMD and Intel cards the system shows this for your own programs only. The graph then says so where it depends on it. **Disk** is shown for your own programs only, because the system hides it for others. The processor's power needs your password once, on the page System info. Network use of single programs isn't shown: it would need a tool that listens to the traffic as root.
+
+## System info
+
+**Sound** shows what plays and records now: the device, how loud it is, the sample rate, the format and the delay, from PipeWire or PulseAudio and from the sound card itself.
+
+**How the PC starts** shows how long each part of the last start took, whether the PC starts with UEFI and Secure Boot, and which kernels are installed. It only looks.
+
+**Graphics** has a page for each card. For an NVIDIA card with the maker's driver it shows everything that `nvidia-smi -q` says, as a list: versions, power, clocks, temperatures and their limits, memory, fans, the PCIe link, why the card slows down, the clocks it supports, and the programs that use it. Lines that the driver leaves empty are left out. It is a look at one moment: Rescan looks again, and **Live sensors** shows the main values every 2 seconds. It needs the program `nvidia-smi`, which some distros keep in a package of its own; without it the page shows a short list. The programs are never part of the text that you save.
+
+**Health over time** draws one value a day for the free space, the wear of the drives, the temperatures and the time that the PC takes to start. A value is written down with each check-up and each time you open that part. With "Also write them down while the app is closed", which is off until you tick it, the small part of the app that shows the alerts does that too. The values stay on this PC, for up to 800 days, and "Delete these values…" removes them. A drive's wear needs udisks 2.10 or newer.
+
+The page only reads. The pages "All kernel settings" (sysctl) and "Security chip" (TPM) are part of it: they show the values and which file sets them, and nothing can be changed there, because a wrong value can keep a PC from starting. "Save as text" and "copy" leave out serial numbers, addresses, and the names of the PC and the account, unless you tick the box for them. Look at the text before you share it.
+
+## Timers
+
+Timers of systemd and lines of cron, those of the system and your own. You can start one now, and turn them off and on. "New job" makes one of your own, which runs with your rights: a timer of systemd in `~/.config/systemd/user`, or a line of cron. Only jobs of your own can be removed. The timer of this app's schedule is changed on the page Schedule.
+
+## Default apps
+
+Which app opens web links, email links, pictures, music, videos, PDF files, documents, folders and more for your account, and who decided that: you, the desktop or nobody. "Change…" lists the apps that say they can open such files. Choices that name an app that is gone can be repaired one by one or all together. The choices are kept where all desktops look for them, in `~/.config/mimeapps.list`.
+
+## Gaming
+
+The installed games of Steam, with their launch options and what they run with: the version for Linux, a version of Proton that you chose, or what Steam decides. Games that you added to Steam by hand are in the list too. The page is only there where Steam is, whether it came from your distribution, as a Flatpak or as a Snap. With several of these, or with several accounts, a choice at the top says which one the page is about, and it begins with the one that was used last. Launch options belong to an account, the version of Proton counts for all of them.
+
+- Tick the games that you want to change, or "Tick all". While something is in the search field, "Tick all" only takes the games that fit it.
+- **Launch options…** replaces what the ticked games have, adds to it, or removes it. What you type goes into Steam as it is, with one exception: where only settings and helpers are given that belong before the game, such as `gamemoderun`, the `%command%` that stands for the game is added. "Add" keeps what a game has: a setting that is there already gets the new value, and an option that is there already isn't doubled. Where an option is there several times, such as `+exec`, the new one is added. A game with a command line of its own, such as one with `;` or `&&`, is left out, and the page says so.
+- **Proton version…** chooses the version, or lets Steam decide again. The question warns you when a game has a version for Linux, which would be given up, and when its data was used with a newer Proton already.
+- **Look for the latest GE-Proton…** asks GitHub for the newest version of [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), a version of Proton with more fixes for games, made by others than Valve. After your yes it is downloaded, compared with its checksum and unpacked into Steam's folder `compatibilitytools.d`. Those that its makers call broken in their title are left out, and the question says so. Versions that you have stay. After that, you can choose it for the ticked games right away.
+
+Before anything is saved, the question shows for each game what it has now and what it will have. Steam keeps these settings in memory and writes them when it closes, so an open Steam has to be closed for that. The app does it in the way that Steam has for it, and opens it again afterwards. While a game runs, nothing is changed.
+
+Only the few lines that need it are changed in Steam's files, and a file that has something unknown in it is left alone. The file as it was before stays beside it, with the ending `.before-tux-crew`. "Undo the last change…" gives the games back what they had, up to 20 changes back. What you changed in Steam since then stays.
+
+## Power
+
+- The power profile, see above.
+- **Batteries**, with the level at which charging stops, where the hardware can do that. Root writes a rule that sets it again at each start (`/etc/tmpfiles.d/tux-crew-battery.conf`). Setting it to 100 % removes the rule.
+- **TLP**: the settings for mains power, for the battery, or whichever fits.
+- **What keeps the PC awake**, and which program says why.
+- **powertop**, if it is installed, measures for ten seconds what uses power. The settings that it proposes are only shown.
+
+## Drives
+
+Mounting, unmounting, unlocking and safe removal go through `udisks2`, the service that your file manager uses too. What the system itself needs can't be taken away. `fstab`, `crypttab`, RAID and LVM are only shown: with a mistake in those, the PC may not start any more, and a wrong step can cost all data.
+
+**Self-test:** drives can test themselves. The short test takes about two minutes and looks at a small part, the long one reads the whole drive, which can take hours. It runs inside the drive, so you can go on using the PC and close the app. It deletes nothing. The page says how the last ones went, and what to do when one found a fault. It needs smartmontools and your password. Many USB adapters don't pass the test on.
+
+## Network
+
+- It needs NetworkManager, which most desktops use.
+- **Encrypted DNS** hides the names that this PC looks up from your provider and the network. The service that looks them up sees them instead. You choose one from the list or your own. It needs `systemd-resolved`. If no name can be looked up after the change, the old setting comes back by itself. A connection that isn't in use can't be tried, and the page says so.
+- **A made-up Wi-Fi address** keeps places from recognising this PC. Networks that only let known devices in then shut it out.
+- **VPN** files of WireGuard and OpenVPN can be added. They are only used when you connect them.
+- Networks that want a name or a certificate, as in companies and universities, have to be connected once in the settings of your desktop.
+- Forgetting a connection deletes its password and settings.
+
+## Network check
+
+It follows the way out step by step and says at which one it ends: this PC and its cable or Wi-Fi, the router, the internet behind it, the names (DNS), and web pages. It changes nothing. It asks your router, the public DNS servers 1.1.1.1 (Cloudflare) and 9.9.9.9 (Quad9), also at their IPv6 addresses where the PC has one, looks at the first steps of the way there (`tracepath`), looks up `github.com`, and opens a small test page of GNOME (`nmcheck.gnome.org`) to notice networks that want you to sign in. Those see your network address, like any website.
+
+A router that doesn't answer to a ping isn't broken. The page says so and goes on.
+
+## Printers
+
+Which printers there are, what they print, and why nothing comes out, such as no paper or a printer that was stopped after an error. You can start a printer again, clear what waits, take one document out, choose the default printer for your account, and restart the print service. Printers are added and set up in the settings of your desktop. It needs CUPS, which most desktops use.
+
+## Bluetooth, date and time
+
+- **Bluetooth** is listed where the PC has it. Finding devices takes some seconds. Only pair what is yours: some devices can type and move the mouse after that.
+- **Date and time** sets the time zone and the clock, over the network or by hand. It needs systemd. With the clock of the mainboard on local time, as Windows does it, the page says what that means.
+
+## Apps
+
+- The page lists the apps in your app menu that came as a package, and all Flatpak and Snap apps. Apps that somebody put there by hand and AppImages aren't listed, because nothing on the PC knows which files are theirs.
+- **Uninstall…** shows the whole list first: every package that would go, other apps that would go with it, and what was found in your home folder.
+- Packages that only this app needed go too. Packages that nothing needed before stay, because they have nothing to do with it.
+- It refuses when the list has something that the system needs, such as the desktop, the network or the package manager.
+- Files in the home folder are found by their names. The cache and dead menu entries are ticked, settings and data are not, and those need one more yes. They only go once the app itself is gone.
+- Settings that a package keeps in `/etc` stay.
+
+Flatpak and Snap apps have more:
+
+- **Older version…** goes back to one that still exists: for Flatpak, what the source of the app keeps, and for Snap the one that is still on this PC. Hold its updates then, or the next one brings the newer version back.
+- **Hold updates…** keeps an app as it is until you allow updates again. It gets no security updates in that time.
+- **Permissions** leads to what a Flatpak app may reach, or shows what a Snap app may do, and turns that off and on.
+- **Channel…** and **Snap update times…** are for Snap: finished or newer test versions, and when Snap looks for updates.
+
+## The never-touch list
+
+- **A folder**: nothing in it is deleted. A cache or something in the Trash that has such a folder inside stays as a whole.
+- **A browser**: it disappears from the page Privacy, and nothing else deletes its files.
+- **An app**: its settings and data in your home folder stay. No step removes its package. If a cleanup of packages would take one along, that step does nothing and says so.
+- It holds for every step of this app, scheduled runs included, and the part that runs as root checks it by itself. Admin steps that run without asking use the list as it was when you saved the schedule: after a change, save the schedule again. The page reminds you.
+- If the list can't be read, the app deletes nothing at all until you start a new one.
+- System updates still bring new versions of listed apps, and can replace a package with its successor. Other programs don't know about the list.
+- Not every program has a package that can be found, such as one that you unpacked yourself. The page says so for each entry.
+
+## Undo an update
+
+"Fix something", "Undo an update" lists what the last updates changed, from the history of the package manager. You can put a whole update back, or only one package.
+
+- You see first which versions can still be had, and what the package manager would change. If the system needs something of it, the step refuses.
+- The older versions come from the servers of your distribution or from what is still on this PC. Many servers keep only the newest one. For Fedora, the page offers its own archive, which has all of them. On Arch and its relatives, only versions that are still in pacman's cache can be put back.
+- Packages that the update added stay, and those that it removed stay away. New kernels don't replace the older ones, so there is nothing to undo: choose an older one in the menu at the start.
+- The next system update brings the newer versions again.
+- Your own files and settings don't change. A program can refuse settings that a newer version has written.
+
+## Restore points
+
+On a system that is installed on btrfs, the app takes a snapshot of the system files before it installs updates, removes packages, or rebuilds the driver or the boot image. Scheduled runs do the same. "Fix something", "Restore points" lists them. There you can look inside, see which files are different now, and save a copy of an old one. You can turn this off there.
+
+- **It is no backup.** It is on the same disk. `/home` isn't in it when it is kept apart, as most distros with btrfs do. The page says whether your own files are in it, and which system parts it found to be left out, often `/boot`.
+- What is deleted later, also by this app, stays in the restore points made before that. This matters if you delete something private: with `/home` in the same part as the system, or with things like system logs, delete the restore points too.
+- It keeps the newest 5 automatic ones, and up to 5 that you make by hand. When it makes an automatic one, it deletes automatic ones older than 30 days. It only ever deletes its own.
+- A snapshot holds on to the space of what is replaced or deleted later. None is made when less than a tenth of the disk is free (between 3 and 20 GB). Then the automatic ones are deleted, except for the newest, to make room.
+- If none can be made, you are asked whether to go on without. A scheduled run goes on and tells you.
+- With a swap file in the system part of the disk, btrfs makes no snapshot, so there are no restore points. A swap file in a subvolume of its own is fine.
+- If snapper or Timeshift already takes snapshots of the system by itself, the app makes none.
+
+### The whole system back
+
+Choose a restore point and press "Go back to it…", and it becomes the system that starts next time. This is only offered where the disk is set up like Fedora's installer does it: btrfs, with the system in a part of its own, `/home` in another one, and `/boot` apart from both. Everywhere else the page says why not.
+
+- Your files in `/home` stay as they are. So does everything that is kept apart from the system, and the page names it.
+- The question says what will be different: the kernel that starts, newer kernels that leave the menu, accounts that didn't exist yet, accounts that you have deleted, locked or changed since and that are as they were, and whether your password was another one at that time. You need that old one to sign in then.
+- The schedule of this app stays as it is now, in both systems. If it installs updates, take them off first when one of them is the reason for going back.
+- Nothing changes until you restart the PC, and until then you can call it off.
+- The system of today isn't lost. It becomes a restore point, and it also stays as a whole until you delete it. If the PC doesn't start well afterwards, choose "System kept by Tux Crew" in the menu at the start. It needs its kernel in `/boot`: this app's own updates leave the older kernels there as long as that system is kept, but other update programs can take them away after a few new kernels.
+- Programs in `/home` that were made for the newer system, and settings that newer versions have written, can cause trouble.
+- **It was tried with real restarts in a virtual machine with Fedora, not on a real PC**, and not with an encrypted disk, the NVIDIA driver or a desktop. Have a backup before you use it.
+
+## Backups
+
+- A backup is a folder that is copied somewhere else as normal files, under its own name: to another drive (rsync), to another computer through SSH (rsync), or to a cloud storage that rclone knows. Nothing is packed, so you get at your files without this app. The copy isn't encrypted by this app.
+- **What you change or delete** can be kept: then the old files go into a folder beside the copy, one for each run ("Documents, older versions"). Or deleted files stay in the copy, or the copy is made exactly like the folder.
+- Before the first run and whenever you like, "What would change?" compares both without changing anything.
+- When a run would take away more than half of a backup, the question says so. The same if files with the same names are there already that this app didn't put there. A scheduled run leaves that backup alone and waits for you.
+- If the drive isn't connected, nothing is written. The app leaves a small file `.tux-crew-backup` in the place when you add the backup, to notice that. A backup that wasn't made for 30 days is mentioned after each scheduled run.
+- What can't be read isn't saved. The app says so each time, and names it.
+- Some cloud storages keep neither times nor checksums. There a changed file that is as big as before isn't noticed, and the page says that. exFAT and NTFS drives can't hold links or two names that differ only in capital letters.
+- **Bringing files back** goes into a new folder, or into the old place: only what is missing, or also what is different. What is replaced goes into a folder of its own.
+- Another computer has to let you in with an SSH key. Cloud storages are set up with `rclone config` in a terminal. This app never sees their passwords.
+- The page Schedule can make all backups by itself. A scheduled run stops a backup after 12 hours, and the next run goes on from there, so start a first big one by hand.
+
+## Profiles
+
+- "Save as a profile" on the pages Check-up and Privacy keeps what is ticked. Under Schedule, Profiles you can also make one from the whole list of steps.
+- Run starts all of its steps. It goes the same way as ticking them by hand: you see the lists first and confirm them, and the never-touch list counts.
+- A step that this PC doesn't have at the moment is named and left out. It stays in the profile.
+- Steps that are only offered when the check-up finds a reason, such as turning on SSD trim, and leftover Flatpak data can't be in a profile.
+
+## Alerts
+
+Each of the three has its own box. While one is ticked, a small part of the app without a window runs from signing in to signing out. It runs as you, only reads, and never goes online.
+
+- **Nearly full:** less than 5 % free, or less than 10 % if that is under 50 GB. A second alert comes when almost nothing is left. Drives on the network and those that you plug in are left out.
+- **Starts to fail:** what the drives say about themselves (through `udisks2`), errors that ext4 and btrfs count, and a RAID that lost a disk. A disk can also die without any warning, so this doesn't replace a backup.
+- **Too hot:** a processor, graphics card or SSD that stays at its limit for two minutes. You choose the limits. Graphics cards that are switched off to save power aren't woken, and hard disks aren't asked.
+
+An alert comes once, and again only when it gets worse or comes back. Desktops that don't start programs by themselves, such as Sway and i3, need a line in their settings, which the page shows.
+
+## Camera and microphone
+
+Linux keeps no record of when an app used the camera or the microphone. The page shows what can be known:
+
+- what uses them right now, asked of PipeWire or PulseAudio, and programs of your account that open the devices themselves
+- which apps recorded sound at some time. The sound system remembers their volume, without a date
+- what you answered when the desktop asked whether an app may use the camera or the microphone
+
+If you tick "Keep a history from now on", the same small part of the app that shows the alerts looks every 10 seconds and writes down which app used what, from when to when. A shorter use can be missed, and a program that wants to hide from it can. Entries go after 90 days, and a button deletes all of them.
+
+## Scheduled runs
+
+A systemd timer runs the AppImage as you: checks, Flatpak, Trash, backups, privacy options in your home folder. For the admin steps you choose one of two ways:
+
+- **Ask for my password** (the default). When a run starts, your system's password window opens. The admin steps wait until you enter the password; everything else runs meanwhile, and nothing is locked. If you close the window, a notification and the Schedule page bring it back, or skip the admin steps this time. Signing out or a restart doesn't lose them: you are asked again after signing in. A step that has already started is finished first, so an update isn't cut off. If the next run comes first, it takes them over. The app never sees your password.
+- **Run without asking.** You enter the password once, when you save. Root then puts a copy of the helper, the plan and a timer in places that only root can write. This part never starts the AppImage or anything else that your account can change. The plan can only hold words from a fixed list. There is no sudo rule and no polkit rule. Changing the plan needs your password. Choosing the other way removes all of it. After an update of the app, the copy is renewed the first time you enter your password in the new version.
+
+You get one notification when a run starts and one when it ends, with what was done and what needs attention. Privacy items are only counted there, because others can be looking at the screen. A click on the last one opens the summary, on desktops that support that. Without a notification service, the summary is shown the next time you open the app.
+
+With nobody watching, it is more careful:
+
+- The lists are made right before each step and written to the log, but nobody is asked. What you confirmed when you saved is what counts.
+- Removing packages stops, and tells you, when the list is longer than 40, holds the running kernel, would leave fewer than two kernels, or names an important package (desktop, drivers, network, boot loader, package manager and more).
+- Firmware is only installed on mains power, and only when fwupd has no warning about it.
+- Heavy steps are skipped on battery. Steps that need the package manager wait up to half an hour for another one to finish. Programs that are open keep their files.
+- Removals, firmware and everything that can't be brought back need their own confirmation when you save.
+
+## Updating the app
+
+"Check for updates" in Settings asks GitHub for the newest release. If there is one, "Update now" shows its version, its day and its size, and asks. Then the app
+
+1. downloads the file for the kind of processor that this PC has into the folder where the app is, under another name,
+2. compares its size and its SHA-256 checksum with those of the release, and stops if one of them is wrong or missing,
+3. starts it once with `--version` to see whether it runs on this PC,
+4. and only then puts it in the place of the old file, in one step. The old version stays beside it as `<name>.previous`.
+
+If anything goes wrong before that, the new file is deleted and the old one was never touched. Once the new version was open and you closed its window, it deletes the `.previous` file. If the new version doesn't open, delete it and give the `.previous` file its old name back.
+
+**What the checksum can't do:** it comes from the same place as the file, GitHub. It notices a damaged download. It doesn't notice when somebody has got into the project's account and changed both.
+
+It needs the app to be in a folder where you can change files. Otherwise the page says so, and you download the file yourself.
+
+**The tools it works with:** the same button also looks whether the programs that this app uses have updates, such as ClamAV, rclone or your firewall. It asks where they came from: your package manager or Snap. If one has an update, a button at the top of the window leads to it. Updating them means the usual update of all packages, because single ones could break others. Programs that came from somewhere else are named, but nobody here knows whether there is a newer one.
+
+"Look for updates once a day" does both by itself while the window is open. It is off until you turn it on.
+
+## Settings in a file
+
+"Save the settings to a file" writes the choices of the page Settings, the never-touch list, the profiles and the temperatures of the alerts into a file, for another PC or a new system. The schedule isn't in it, because it needs your password, and neither are the history and the choice to look for updates once a day. The file names folders and programs that you use, so only you can read it. When you load one, what the never-touch list protects already stays protected, and nothing starts to run by itself.
+
+## The AppImage
+
+It starts without being mounted, so it needs no FUSE and no installation. `--appimage-extract` unpacks it, for whoever wants to look inside.
+
+There is one file for each kind of processor: `Tux_Crew-x86_64.AppImage` for Intel and AMD, `Tux_Crew-aarch64.AppImage` for 64-bit ARM. `uname -m` says which one a PC has. The wrong one doesn't start: "Exec format error" or "cannot execute binary file". Both have all pages. Settings that you save to a file work with either.
+
+## What it doesn't do
+
+- It never restarts the PC, and never forces a restart after a firmware update.
+- It ticks only these steps for you, and only when the check-up finds a reason: updates, old kernels, old "failed" marks, SSD trim and the rebuild of the NVIDIA driver. Everything else starts unticked, such as unused packages, old system logs, the Trash, firmware and the whole Privacy page. A profile has the ticks that you saved.
+- It never follows links out of a folder that it empties, never empties a folder in which something is mounted, and leaves files of running programs alone. It also stays away from other disks and shared folders that are mounted somewhere in your home folder. Only `~/.cache` and `~/.var` may be on a disk of their own.
+- It doesn't lift write protection (`chattr +i`) from files. It tells you about them.
+- It keeps no copy of what it deletes, except for the restore points on btrfs, see above. Its logs and its history hold the lists that you saw before a run: names of folders and files with their sizes, and names of networks or devices that you changed something about. Only you can read them.
+
+## Limits
+
+General
+
+- Needs a polkit agent, the program that opens the password window. KDE, GNOME, Cinnamon, Xfce and most others start one. On Sway, Hyprland, i3 and similar, install one, such as `lxqt-policykit`.
+- In the retro look, the window has its own frame. On tiling desktops, such as Sway, Hyprland and i3, the desktop's frame stays. GNOME on Wayland draws no frames, so there the window has its own in every look.
+- Where OpenGL doesn't work, the app draws its window without the graphics card. It finds that out by itself. If the picture is broken, start it with `--no-opengl`.
+- The password window belongs to your system and keeps its look.
+- It starts in English. Settings and the welcome screen offer German, Spanish, French and Brazilian Portuguese. These were translated by a program and not checked by a person yet: if a text is unclear, switch to English before you delete or remove something. The output of system tools, the lines that the admin steps write, and many values on the page System info stay in English. What is in the history and in old summaries keeps the language it was written in.
+- It works on systems in other languages, but desktop screenshots are only recognised by their English names.
+- The disk check (btrfs) covers only the file system of `/`. The check of the free space covers all built-in disks, with the same limits as the alerts. Drives on the network and those that you plug in are left out.
+- Small ARM boards, such as a Raspberry Pi, say less about themselves than a PC: the graphics unit has no graph, and the slots and modules of the memory aren't known. The boot menu and Secure Boot are only there on ARM computers with UEFI. The temperature alert for the processor starts at 80 °C there, because that is where these boards slow down.
+- On Arch and its relatives, the check of installed files finds missing files, but not changed ones.
+- While alerts are on, the AppImage is always in use. Replace it with a new file instead of writing over it (`cp` says "Text file busy"). The next start of the window brings the alerts to the new version.
+
+Cleanup
+
+- Emptying the Trash means the one in your home folder, not the ones on other disks. What you put in there after you saw the list stays.
+- Browser profiles are found in your home folder and in Flatpak and Snap folders. Profiles somewhere else, started with `--user-data-dir` for example, are not found. A browser folder that is a link is left alone.
+- A synced browser can get its data back from the maker's server or from your other devices.
+- GNOME Web keeps passwords in the system's keyring, and they stay there.
+- KDE Plasma 5: two records of recent files, and old text in the database's `-wal` file, can remain until they are overwritten.
+- "All other app caches" leaves the cache of an app alone that used it in the last day. The cache of an app that you use every day is therefore never cleared.
+- Most systems write down only once a day that a file was read, and disks mounted with `noatime` never do. A file that was only read can look unused then. Files that are open always stay.
+- Folders nested deeper than 300 levels stay, and in what the admin steps delete those deeper than 200.
+- Leftover Flatpak data: `FLATPAK_USER_DIR` or `XDG_CACHE_HOME`, when only set in a shell, aren't seen. If two systems share one home folder, data of an app that is only installed on the other one looks left over. Look at the list.
+
+Fixes
+
+- The step for unused packages goes by the lists of your package manager, and refuses when one of them is needed by the running desktop, driver, network or boot loader. A program that you use without the package manager knowing it can still be on the list. Read it.
+- Rebuilding the boot image is not offered on systems that update as one image, or that use `sdbootutil` or `limine-mkinitcpio`. With dracut it only rebuilds the image of the running kernel.
+
+Schedule
+
+- Needs systemd. The part that runs as you only runs while you are signed in. A missed run starts later.
+- On a completely full system disk the admin part can't start.
+- A run that is set for the hour that is skipped when the clocks go forward doesn't happen that night.
+
+## Network use
+
+Tux Crew has no telemetry and uploads nothing. It sends nothing about your PC. These connections are its own, and like any website the other side sees your network address:
+
+- It asks GitHub (api.github.com) for the newest release when you press "Check for updates" in Settings and, only if you turn that on there, once a day while the window is open. Pre-releases are only reported to those who use one.
+- It downloads a new version from GitHub (github.com and the server where GitHub keeps the files) after you said yes to that.
+- The page [Gaming](#gaming) asks GitHub for the latest GE-Proton when you press the button for that, and downloads it from there after you said yes.
+- The [network check](#network-check) asks a few servers whether they answer, only when you start it or choose "No internet, or a bad one" under "What's wrong?".
+- [Leaked passwords](#leaked-passwords) asks `api.pwnedpasswords.com`, only when you press the button there. It sends the first 5 of the 40 characters of a checksum of the password.
+
+It also starts programs of your system that go online:
+
+- The check-up and the Security page ask for updates: `dnf` on Fedora and its relatives, `checkupdates` on Arch and its relatives, `fwupdmgr` for firmware. On Debian, Ubuntu and openSUSE they only read what the system already knows. The check-up at the start can be turned off in Settings.
+- "Check for updates" in Settings, and the daily look if you turned it on, ask the same programs and `snap` whether the tools that this app works with have updates.
+- The page Apps asks the source of a Flatpak app for its older versions, and Snap's store for the channels of an app, when you press the button for that.
+- "Undo an update" asks the servers of your distribution for older versions, and downloads them once you said yes.
+- "What would change?" on the Check-up page asks the same programs, and `flatpak` where there are Flatpak apps.
+- The update steps download updates: your package manager, `flatpak` and `fwupdmgr`. "Repair Flatpak apps" downloads again what is damaged.
+- Topgrade, if you have it and tick its box. It calls the updaters of your developer tools, and some of them go online for the list already.
+- "Renew the list" under Security, Virus scan runs `freshclam`, which asks ClamAV's servers.
+- Backups go to the computer or the cloud storage that you chose, through `rsync` with `ssh`, or `rclone`. The page asks the storage while it compares.
+- After a change of the encrypted DNS on the page Connections, `example.com` is looked up to see whether it works.
+
+## Files it writes
+
+| Where | What |
+|---|---|
+| `maintenance-logs` in your Documents folder | A log of each run, readable only by you, with the names of what was deleted. The last 60 of each kind are kept |
+| `~/.local/share/tux-crew` | The last 10 snapshots for "What changed?" (package names and versions, services, disk space), the schedule's history, the last 2,000 runs for the History page, the last 50 alerts, the values of health over time, which version an update replaced, the last 20 changes of the page Gaming, and the history of the camera and the microphone if you turned it on. Files in quarantine are in there too |
+| `~/.config/tux-crew` | Settings, your profiles, your never-touch list, your choice of alerts, your list of backups and your part of the schedule |
+| `~/.config/systemd/user/tux-crew-schedule.*` | Your timer, only with a schedule |
+| `~/.config/autostart/tux-crew-alerts.desktop` | Starts the alerts and the history of the camera and the microphone when you sign in, only while one of them is on |
+| `~/.config/autostart/*.desktop` | Others only for an app that you turned off on the Startup page. Turning it on again puts back what was there |
+| `~/.local/share/flatpak/overrides/<app>` | Only for a Flatpak app whose permissions you changed. What was in there before is noted in it, and giving the permission back removes the note |
+| `~/.local/share/applications/tux-crew.desktop`, `~/.local/share/icons/hicolor/scalable/apps/tux-crew.svg` | The menu entry, if you added it |
+| `~/.config/systemd/user/<name>.timer` and `.service`, or your crontab | Jobs that you made under Startup, Timers. The first line says so |
+| `.tux-crew-backup` and `<name>, older versions` | Beside your backups, in the place that you chose |
+| `/.tux-crew` | Restore points, only on btrfs. Only root can open them. The folder goes with the last one |
+| `/var/lib/tux-crew/<user id>`, `/etc/systemd/system/tux-crew-<user id>.*` | The admin part, only with admin steps that run without asking |
+| `/var/lib/tux-crew/removed-sources` | The files of software sources as they were before you removed one |
+| `/var/lib/tux-crew/nftables` | The rules of nftables as they were before your changes |
+| `/etc/nftables.conf` or the file that your system uses for it | Only if you changed rules of nftables here |
+| `/var/lib/tux-crew/iptables` | The files with rules of iptables as they were before your changes |
+| `/etc/iptables/…` or `/etc/sysconfig/iptables` and `ip6tables` | Only if you changed rules of iptables here |
+| `/var/lib/tux-crew/turned-off` | The names of system services that you turned off on the page Task Manager, so that you find them again |
+| `/etc/tmpfiles.d/tux-crew-battery.conf` | Only if you chose where charging stops |
+| `/etc/apparmor.d/tux-crew.*`, links in `/etc/apparmor.d/force-complain` | Only exceptions and "only log" that you chose under Blocked programs. For SELinux, its own tools keep the switches |
+| `~/.config/mimeapps.list` | Only the choices that you made under Default apps |
+| `localconfig.vdf`, `shortcuts.vdf` and `config.vdf` in Steam's folder | Only the launch options and versions of Proton that you changed under Gaming. Beside each is the file as it was before, with the ending `.before-tux-crew` |
+| `compatibilitytools.d` in Steam's folder | Only the versions of GE-Proton that you downloaded under Gaming |
+| `/.tux-crew/before`, and an entry in the menu at the start | Only after the whole system was set back, until you delete the other system |
+| `<name of the app>.previous` | Beside the app after an update, until the new version was open once |
+
+## Remove it
+
+Turn on again what you turned off on the Startup page, and the app permissions you took away, if you want them back. Delete the restore points on "Fix something", because they hold on to disk space. If you have set the whole system back, delete the other system there first. Press "Turn off" on the Schedule page and untick everything on the Alerts page and the history under "Camera and mic", remove the jobs that you made under Startup, Timers, take files that you want back out of quarantine, take back the exceptions under Blocked programs, then delete the AppImage and the files above. If the app is already gone:
+
+```bash
+systemctl --user disable --now tux-crew-schedule.timer
+rm -f ~/.config/systemd/user/tux-crew-schedule.{service,timer} ~/.local/share/systemd/timers/stamp-tux-crew-schedule.timer
+rm -f ~/.config/autostart/tux-crew-alerts.desktop      # what still runs ends within a minute
+rm -f ~/.local/share/applications/tux-crew.desktop ~/.local/share/icons/hicolor/scalable/apps/tux-crew.svg
+rm -r ~/.config/tux-crew ~/.local/share/tux-crew
+rm -r "$(xdg-user-dir DOCUMENTS)/maintenance-logs"      # the logs, which name what was deleted. Without such a folder they are in ~/Documents
+
+# only if admin steps ran without asking, or if there is a folder /var/lib/tux-crew
+sudo systemctl disable --now tux-crew-$(id -u).timer
+sudo rm -f /etc/systemd/system/tux-crew-$(id -u).{service,timer} /var/lib/systemd/timers/stamp-tux-crew-$(id -u).timer
+sudo rm -r /var/lib/tux-crew/$(id -u)
+sudo rm -f /var/lib/tux-crew/turned-off /etc/tmpfiles.d/tux-crew-battery.conf
+sudo rm -rf /var/lib/tux-crew/{removed-sources,nftables,iptables}       # old files of software sources, and rules of the firewall from before your changes
+sudo rmdir /var/lib/tux-crew       # says no when another user has a schedule as well
+sudo systemctl daemon-reload
+
+# only if the app made restore points (btrfs)
+sudo find /.tux-crew/.snapshots -mindepth 2 -maxdepth 2 -name snapshot -exec btrfs subvolume delete {} \;
+sudo find /.tux-crew -depth -type d -empty -delete
+```
+
+## What was tested
+
+A 64-bit PC with an Intel, AMD or ARM processor, and glibc 2.28 or newer. All tests ran on x86_64, unless ARM is named.
+
+| | |
+|---|---|
+| Tested in copies of the system, without its desktop | Fedora 45, AlmaLinux 10, Rocky Linux 9, Ubuntu 22.04, 24.04, 26.04 and 26.10, Debian 12 and 13, Arch, Manjaro, CachyOS, openSUSE Leap 16 and Tumbleweed. On Gentoo only the parts that look |
+| Should work, not tried | RHEL 8 to 10, Debian 11, Ubuntu 20.04, Linux Mint 21 and 22, EndeavourOS, other relatives of the ones above |
+| Works in part | Systems that update as one image (Silverblue, Bazzite, SteamOS, MicroOS; only simulated) and distros with another package manager (Gentoo, Void): the package steps are hidden. Without systemd: no service, log and crash checks, no schedule |
+| Should work on ARM, tried in an emulator | On an emulated machine with a real ARM kernel: Fedora 45, AlmaLinux 10, Ubuntu 22.04 and 26.04, Debian 12 and 13, openSUSE Leap 16. The admin steps ran with the real package managers, and the window opened in four of them |
+| Doesn't run | Alpine and other systems with musl, 32-bit systems |
+
+The whole source was reviewed, and what was found was corrected. Nobody from outside the project has looked at it yet.
+
+Not tested at all, or only with stand-ins:
+
+- Any real ARM computer. The file for ARM ran in an emulator, which has the kernel and the hardware of the PC below it. What the app shows of a Raspberry Pi's processor, heat and board was tried with made-up files. Raspberry Pi OS, Fedora Asahi Remix and Arch Linux ARM were not tried.
+- A real report of `nvidia-smi`. The page ran against one that was written from NVIDIA's documentation.
+- Real firmware updates, Snap, and the NVIDIA rebuild.
+- The way back with the whole system on a real PC. It ran with real restarts in a virtual machine with Fedora 45, without an encrypted disk, without NVIDIA and without a desktop.
+- The firewall on a real network. firewalld, ufw and nftables ran for real in a copy of Ubuntu 24.04, and Fedora's own version of ufw only as a stand-in. iptables ran for real in copies of Ubuntu 24.04 (both kinds), Arch Linux, Manjaro and Fedora 45, and with IPv6 only on an emulated ARM PC with Debian 13. The rules of Docker, fail2ban and others there were made by hand, the way these programs make them.
+- Real printers, the self-test of a real drive, real browser profiles with extensions, and Docker. They ran against stand-ins and made-up files.
+- The page Gaming with a real Steam. Its files were made by hand, the way Steam writes them, and GE-Proton came from a made-up GitHub.
+- The schedule's real timers on anything but Ubuntu 24.04 and 26.04. For Fedora, SELinux's rules were read but not tried.
+- Real drives that are mounted, unlocked or taken away, real Wi-Fi, a real Bluetooth radio, OpenVPN files with the real plugin, battery limits, a real TPM.
+- SELinux and AppArmor on a running system: the page ran against recorded messages and made-up tools. Real tools and rules were not there.
+- The network check in a real broken network, the sound part with real devices, and the wear of a real drive.
+- An update from inside the app from the real GitHub page. It ran against a made-up one.
+- Topgrade with real developer tools. The real Topgrade 17.6.2 ran in copies of Fedora 45, Ubuntu 26.04 and Arch, and the tools that it updated there were made up.
+- Real clipboard managers, real HEIC pictures of phones, real cloud storages and a second computer for backups. Backups ran with the real rsync and rclone between folders.
+- The graphs of graphics cards, fans and batteries on real hardware. They ran against made-up drivers, written from the documentation of the kernel and of NVIDIA's library.
+- Desktops on a real screen. The look without the retro style ran in real sessions of GNOME (51 on Fedora 45, 50 on Ubuntu 26.04), Cinnamon 6.6 (from Linux Mint 22.3), Xfce 4.20 and MATE 1.26 (Ubuntu 26.04), each with a light and a dark theme, but on screens that only exist in memory. Budgie, Pantheon and LXQt were only tried with their settings files.
+- Deleting in the browsers of the list above: only with made-up profiles.

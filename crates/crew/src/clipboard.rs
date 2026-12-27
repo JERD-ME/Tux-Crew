@@ -1,0 +1,385 @@
+// Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
+//! What clipboard managers remember: passwords, addresses, messages. What was copied is only ever shown in the window. It never gets into a log,
+//! a message, or the words of a command, which everybody on the PC could see.
+
+use std::path::PathBuf;
+
+use serde_json::Value;
+
+use crate::keep::{self, Guard};
+use crate::pc::{Pc, Stopper};
+use crate::step::{Job, ended, job};
+use crate::{text, tr, trn};
+
+const LIMIT: f64 = 10.0;
+/// As much of an entry as is shown.
+const LONG: usize = 200;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Manager {
+    Klipper,
+    GPaste,
+    CopyQ,
+    Cliphist,
+    Clipman,
+    /// These have no way in from outside.
+    Xfce,
+    Indicator,
+}
+
+const ALL: [Manager; 7] = [Manager::Klipper, Manager::GPaste, Manager::CopyQ, Manager::Cliphist, Manager::Clipman, Manager::Xfce, Manager::Indicator];
+
+impl Manager {
+    pub fn name(self) -> &'static str {
+        match self {
+            Manager::Klipper => "Klipper (KDE)",
+            Manager::GPaste => "GPaste",
+            Manager::CopyQ => "CopyQ",
+            Manager::Cliphist => "cliphist",
+            Manager::Clipman => "clipman",
+            Manager::Xfce => "Clipman (Xfce)",
+            Manager::Indicator => "Clipboard Indicator (GNOME)",
+        }
+    }
+
+    fn there(self, pc: &Pc) -> bool {
+        match self {
+            Manager::Klipper => {
+                let desktop = pc.env("XDG_CURRENT_DESKTOP").unwrap_or_default();
+                desktop.split(':').any(|one| one == "KDE") && ["busctl", "qdbus6", "qdbus-qt6", "qdbus"].iter().any(|tool| pc.have(tool))
+            }
+            Manager::GPaste => pc.have("gpaste-client"),
+            Manager::CopyQ => pc.have("copyq"),
+            Manager::Cliphist => pc.have("cliphist"),
+            Manager::Clipman => pc.have("clipman"),
+            Manager::Xfce => pc.have("xfce4-popup-clipman"),
+            Manager::Indicator => pc.data_home().join("gnome-shell/extensions/clipboard-indicator@tudmotu.com").is_dir(),
+        }
+    }
+
+    /// Can its history be read and cleared from here?
+    pub fn open(self) -> bool {
+        !matches!(self, Manager::Xfce | Manager::Indicator)
+    }
+
+    /// Where it keeps what was copied, below the home folder.
+    fn places(self, pc: &Pc) -> Vec<PathBuf> {
+        let (data, config, cache) = (pc.data_home(), pc.config_home(), pc.home.join(".cache"));
+        match self {
+            Manager::Klipper => vec![data.join("klipper")],
+            Manager::GPaste => vec![data.join("gpaste")],
+            Manager::CopyQ => vec![config.join("copyq"), data.join("copyq")],
+            Manager::Cliphist => vec![cache.join("cliphist")],
+            Manager::Clipman => vec![data.join("clipman.json")],
+            Manager::Xfce | Manager::Indicator => vec![],
+        }
+    }
+
+    fn stays(self, pc: &Pc, never: &Guard) -> bool {
+        let word = match self {
+            Manager::Klipper => "klipper",
+            Manager::GPaste => "gpaste",
+            Manager::CopyQ => "copyq",
+            Manager::Cliphist => "cliphist",
+            _ => "clipman",
+        };
+        never.apps.iter().any(|app| app.contains(word)) || self.places(pc).iter().any(|place| never.near(place))
+    }
+
+    /// Can a single entry be deleted?
+    pub fn single(self) -> bool {
+        matches!(self, Manager::GPaste | Manager::Cliphist)
+    }
+}
+
+/// Is there any on this PC? Quick, for the menu.
+pub fn any(pc: &Pc) -> bool {
+    ALL.iter().any(|one| one.there(pc))
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Entry {
+    /// What the manager calls it.
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Board {
+    pub manager: Manager,
+    /// None: it didn't answer, so most likely it isn't running.
+    pub entries: Option<Vec<Entry>>,
+}
+
+pub fn read(pc: &Pc) -> Vec<Board> {
+    ALL.into_iter()
+        .filter(|one| one.there(pc))
+        .map(|manager| Board { manager, entries: if manager.open() { entries(pc, manager) } else { None } })
+        .collect()
+}
+
+/// One line, without anything that could draw on the screen.
+fn short(text: &str) -> String {
+    text::printable(&text.split_whitespace().collect::<Vec<_>>().join(" "), LONG)
+}
+
+fn numbered(all: impl IntoIterator<Item = String>) -> Vec<Entry> {
+    all.into_iter().enumerate().map(|(n, text)| Entry { id: n.to_string(), text: short(&text) }).collect()
+}
+
+fn said(pc: &Pc, cmd: &[&str]) -> Option<String> {
+    let (code, out) = pc.run_for(LIMIT, cmd);
+    (code == 0).then_some(out)
+}
+
+const KLIPPER: [&str; 3] = ["org.kde.klipper", "/klipper", "org.kde.klipper.klipper"];
+
+fn klipper(pc: &Pc, method: &str) -> Option<Vec<String>> {
+    let [service, path, face] = KLIPPER;
+    if pc.have("busctl") {
+        let out = said(pc, &["busctl", "--user", "--json=short", "call", service, path, face, method])?;
+        let all: Value = serde_json::from_str(&out).unwrap_or_default();
+        let words = all.pointer("/data/0").and_then(Value::as_array).cloned().unwrap_or_default();
+        return Some(words.iter().filter_map(Value::as_str).map(String::from).collect());
+    }
+    let tool = ["qdbus6", "qdbus-qt6", "qdbus"].into_iter().find(|tool| pc.have(tool))?;
+    said(pc, &[tool, service, path, &format!("{face}.{method}")]).map(|out| out.lines().map(String::from).collect())
+}
+
+const COPYQ_READ: &str = "var a=[];for(var i=0;i<Math.min(size(),10000);++i)a.push(str(read('text/plain',i)).substr(0,400));print(JSON.stringify(a))";
+/// What is pinned stays, and says so with an error.
+const COPYQ_CLEAR: &str = "for(var i=size()-1;i>=0;--i){try{remove(i)}catch(e){}}";
+
+fn entries(pc: &Pc, manager: Manager) -> Option<Vec<Entry>> {
+    match manager {
+        Manager::Klipper => klipper(pc, "getClipboardHistoryMenu").map(numbered),
+        Manager::GPaste => {
+            let out = said(pc, &["gpaste-client", "history", "--oneline"])?;
+            let one = |line: &str| line.split_once(": ").map(|(id, text)| Entry { id: id.trim().into(), text: short(text) });
+            Some(out.lines().filter_map(one).collect())
+        }
+        Manager::CopyQ => {
+            let out = said(pc, &["copyq", "eval", COPYQ_READ])?;
+            serde_json::from_str::<Vec<String>>(&out).ok().map(numbered)
+        }
+        Manager::Cliphist => {
+            let (code, out) = pc.run_for(LIMIT, ["cliphist", "list"]);
+            // without any entry yet, it says that there is no database
+            let one = |line: &str| line.split_once('\t').map(|(id, text)| Entry { id: id.into(), text: short(text) });
+            Some(out.lines().filter(|_| code == 0).filter_map(one).collect())
+        }
+        Manager::Clipman => {
+            let file = pc.data_home().join("clipman.json");
+            let mut all: Vec<String> = std::fs::read(file).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+            all.reverse(); // the newest stands last
+            Some(numbered(all))
+        }
+        Manager::Xfce | Manager::Indicator => None,
+    }
+}
+
+fn clear_one(pc: &Pc, manager: Manager) -> bool {
+    let run = |cmd: &[&str]| pc.run_for(LIMIT, cmd).0 == 0;
+    match manager {
+        Manager::Klipper => {
+            // what is in the clipboard right now would be the first entry of the new history
+            klipper(pc, "clearClipboardContents");
+            klipper(pc, "clearClipboardHistory").is_some()
+        }
+        Manager::GPaste => run(&["gpaste-client", "empty"]),
+        Manager::CopyQ => run(&["copyq", "eval", COPYQ_CLEAR]),
+        Manager::Cliphist => run(&["cliphist", "wipe"]),
+        Manager::Clipman => run(&["clipman", "clear", "--all"]),
+        Manager::Xfce | Manager::Indicator => false,
+    }
+}
+
+/// Clears the history of each manager that lets it, and looks whether it is empty.
+pub fn clear() -> Job {
+    job(|pc, emit| {
+        let (mut failed, mut spared) = (false, false);
+        let never = match keep::guard(pc) {
+            Ok(never) => never,
+            Err(e) => {
+                emit.line(&e.to_string());
+                return ended::KEPT;
+            }
+        };
+        for board in read(pc).into_iter().filter(|board| board.manager.open()) {
+            let name = board.manager.name();
+            if board.manager.stays(pc, &never) {
+                spared = true;
+                emit.line(&format!("{name}: {}.", keep::stays()));
+                continue;
+            }
+            let Some(before) = board.entries.map(|all| all.len()) else {
+                emit.line(&tr!("{name} isn't running.", name));
+                continue;
+            };
+            let done = before == 0 || clear_one(pc, board.manager);
+            let left = entries(pc, board.manager).map(|all| all.len());
+            failed |= !done || left.is_none();
+            let Some(left) = left else {
+                emit.line(&tr!("{name} doesn't answer any more, so it isn't known whether its history is empty.", name));
+                continue;
+            };
+            emit.line(&match (done, left) {
+                (false, _) => tr!("{name} couldn't be cleared.", name),
+                (true, 0) if before == 0 => tr!("{name}: it was empty already.", name),
+                (true, 0) => trn!("{name}: {n} entry is gone.", "{name}: {n} entries are gone.", before, name),
+                // KDE keeps the last one if it is told to never have an empty clipboard, and CopyQ keeps what is pinned
+                (true, left) => trn!(
+                    "{name}: {n} entry is still there, because it is pinned or set to stay.",
+                    "{name}: {n} entries are still there, because they are pinned or set to stay.",
+                    left,
+                    name
+                ),
+            });
+            if board.manager == Manager::CopyQ {
+                emit.line(&tr!("This is about the first tab of {name}. What is in its other tabs stays.", name));
+            }
+        }
+        match (failed, spared) {
+            (true, _) => ended::FAILED,
+            (_, true) => ended::KEPT,
+            _ => ended::DONE,
+        }
+    })
+}
+
+pub fn delete(manager: Manager, entry: Entry) -> Job {
+    job(move |pc, emit| {
+        let why = match keep::guard(pc) {
+            Ok(never) => manager.stays(pc, &never).then(|| format!("{}: {}.", manager.name(), keep::stays())),
+            Err(e) => Some(e.to_string()),
+        };
+        if let Some(why) = why {
+            emit.line(&why);
+            return ended::KEPT;
+        }
+        let code = match manager {
+            Manager::GPaste => pc.run_for(LIMIT, ["gpaste-client", "delete", &entry.id]).0,
+            // it only looks at the number in front
+            Manager::Cliphist => pc.stream_with(&["cliphist", "delete"], emit, Some(&format!("{}\t", entry.id)), &Stopper::default()),
+            _ => ended::FAILED,
+        };
+        let gone = code == 0 && entries(pc, manager).is_some_and(|all| all.iter().all(|one| one.id != entry.id));
+        emit.line(&if gone { tr!("The entry is gone.") } else { tr!("The entry couldn't be deleted.") });
+        if gone { ended::DONE } else { ended::FAILED }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::cleanup::made_up::Home;
+
+    fn entry(id: &str, text: &str) -> Entry {
+        Entry { id: id.into(), text: text.into() }
+    }
+
+    #[test]
+    fn what_they_remember() {
+        let home = Home::new();
+        let bare = home.pc.clone().programs(&[]);
+        assert!(!any(&bare) && read(&bare).is_empty());
+        std::fs::create_dir_all(home.pc.data_home()).unwrap();
+        std::fs::write(home.pc.data_home().join("clipman.json"), r#"["old","new\nline"]"#).unwrap();
+        let pc = home
+            .pc
+            .clone()
+            .programs(&[
+                ("busctl", 0, r#"{"type":"as","data":[["first\u001b[31m","second"]]}"#),
+                ("gpaste-client", 0, "1f-a2: hello: you\n77: b"),
+                ("copyq", 1, ""),
+                ("cliphist", 0, "12\tone\n11\ttwo"),
+                ("clipman", 0, ""),
+                ("xfce4-popup-clipman", 0, ""),
+            ])
+            .with_env("XDG_CURRENT_DESKTOP", "KDE");
+        let all: Vec<_> = read(&pc).into_iter().map(|b| (b.manager, b.entries)).collect();
+        assert_eq!(all[0].1.as_ref().unwrap()[1], entry("1", "second"));
+        assert!(!all[0].1.as_ref().unwrap()[0].text.contains('\u{1b}'));
+        assert_eq!(all[1], (Manager::GPaste, Some(vec![entry("1f-a2", "hello: you"), entry("77", "b")])));
+        assert_eq!(all[2], (Manager::CopyQ, None));
+        assert_eq!(all[3], (Manager::Cliphist, Some(vec![entry("12", "one"), entry("11", "two")])));
+        assert_eq!(all[4], (Manager::Clipman, Some(vec![entry("0", "new line"), entry("1", "old")])));
+        assert_eq!(all[5], (Manager::Xfce, None));
+    }
+
+    #[test]
+    fn no_answer_afterwards_is_no_success() {
+        let home = Home::new();
+        let cleared = Arc::new(Mutex::new(false));
+        let pc = home.pc.clone().answers(move |cmd| {
+            let mut cleared = cleared.lock().unwrap();
+            Some(match cmd {
+                ["gpaste-client", "empty"] => {
+                    *cleared = true;
+                    (0, String::new())
+                }
+                ["gpaste-client", ..] if *cleared => (1, String::new()),
+                ["gpaste-client", ..] => (0, "1f: hello".into()),
+                _ => return None,
+            })
+        });
+        let mut out = vec![];
+        assert_eq!(clear()(&pc, &mut out).code, ended::FAILED);
+        assert_eq!(out, ["GPaste doesn't answer any more, so it isn't known whether its history is empty."]);
+    }
+
+    #[test]
+    fn what_is_on_the_never_touch_list_stays() {
+        let home = Home::new();
+        let asked = Arc::new(Mutex::new(vec![]));
+        let log = asked.clone();
+        let pc = home.pc.clone().answers(move |cmd| {
+            log.lock().unwrap().push(cmd.join(" "));
+            matches!(cmd, ["cliphist", ..]).then(|| (0, "12\tone".into()))
+        });
+        let mut out = vec![];
+        let gone = |pc: &Pc| {
+            let told = asked.lock().unwrap().iter().any(|cmd: &String| cmd.contains("wipe") || cmd.contains("delete"));
+            (told, clear()(pc, &mut vec![]).code, delete(Manager::Cliphist, entry("12", "one"))(pc, &mut out).code)
+        };
+        let mut gone = gone;
+        keep::save(&pc, &[keep::folder(&pc.home.join(".cache/cliphist"))]).unwrap();
+        assert_eq!(gone(&pc), (false, ended::KEPT, ended::KEPT));
+        let app = keep::Kept { kind: keep::Kind::App, id: "cliphist".into(), ..keep::folder(&pc.home.join("x")) };
+        keep::save(&pc, &[app]).unwrap();
+        assert_eq!(gone(&pc), (false, ended::KEPT, ended::KEPT));
+        std::fs::write(keep::file(&pc), "{").unwrap();
+        assert_eq!(gone(&pc), (false, ended::KEPT, ended::KEPT));
+        assert!(!asked.lock().unwrap().iter().any(|cmd| cmd.contains("wipe") || cmd.contains("delete")));
+        assert!(out[0].starts_with("cliphist: ") && out[2].contains("can't be read"), "{out:?}");
+    }
+
+    #[test]
+    fn nothing_of_it_is_said_when_it_is_cleared() {
+        let home = Home::new();
+        let there = Arc::new(Mutex::new(vec!["12\tmy secret", "11\ttwo"]));
+        let now = there.clone();
+        let asked = Arc::new(Mutex::new(vec![]));
+        let log = asked.clone();
+        let pc = home.pc.clone().answers(move |cmd| {
+            log.lock().unwrap().push(cmd.join(" "));
+            let mut now = now.lock().unwrap();
+            match cmd {
+                ["cliphist", "wipe"] => now.clear(),
+                ["cliphist", "delete"] => drop(now.remove(1)),
+                ["cliphist", "list"] => return Some((0, now.join("\n"))),
+                ["cliphist"] => {}
+                _ => return None,
+            }
+            Some((0, String::new()))
+        });
+        let mut out = vec![];
+        assert_eq!(delete(Manager::Cliphist, entry("11", "two"))(&pc, &mut out).code, 0);
+        assert_eq!(clear()(&pc, &mut out).code, 0);
+        assert_eq!(clear()(&pc, &mut out).code, 0);
+        assert_eq!(out, ["The entry is gone.", "cliphist: 1 entry is gone.", "cliphist: it was empty already."]);
+        assert!(!asked.lock().unwrap().iter().any(|cmd| cmd.contains("secret") || cmd.contains("two")));
+    }
+}

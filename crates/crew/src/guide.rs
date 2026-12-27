@@ -1,0 +1,469 @@
+// Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
+//! "What's wrong?": the troubles that people have with a PC, and which checks say more about each. Nearly all of them are the checks of the other
+//! pages. Nothing here changes anything.
+
+use std::collections::BTreeSet;
+
+use crate::bluetooth::{self, Bluetooth};
+use crate::looks::{Look, Verdict};
+use crate::pc::Pc;
+use crate::report::Report;
+use crate::step::Mark;
+use crate::system::{Pm, System, own_battery};
+use crate::tasks::{self, Names, Reader};
+use crate::text::human;
+use crate::{checks, clock, confine, crashes, drivers, energy, live, netcheck, overview, power, sound, startup, tr};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Trouble {
+    Slow,
+    SlowStart,
+    NoInternet,
+    NoSound,
+    NoMicrophone,
+    Bluetooth,
+    DiskFull,
+    Crashes,
+    Graphics,
+    Updates,
+    Hot,
+    Battery,
+}
+
+/// Percent of the whole processor from which on a program is worth a word, and of the memory.
+const BUSY: f64 = 15.0;
+const LARGE: f64 = 0.25;
+/// Share of time (percent) in which programs waited for memory or for a disk.
+const WAITED: f64 = 10.0;
+
+/// Those that this PC can have, in the order in which they are asked for most.
+pub fn troubles(pc: &Pc) -> Vec<Trouble> {
+    use Trouble as T;
+    let all = [
+        T::Slow,
+        T::NoInternet,
+        T::NoSound,
+        T::NoMicrophone,
+        T::Crashes,
+        T::DiskFull,
+        T::Updates,
+        T::Graphics,
+        T::Bluetooth,
+        T::Hot,
+        T::Battery,
+        T::SlowStart,
+    ];
+    let fits = |t: &T| match t {
+        T::Battery => own_battery(pc),
+        T::Bluetooth => !matches!(bluetooth::read(pc), Bluetooth::Missing | Bluetooth::None),
+        _ => true,
+    };
+    all.into_iter().filter(fits).collect()
+}
+
+impl Trouble {
+    pub fn title(self) -> String {
+        match self {
+            Trouble::Slow => tr!("The PC is slow"),
+            Trouble::SlowStart => tr!("Starting takes long"),
+            Trouble::NoInternet => tr!("No internet, or a bad one"),
+            Trouble::NoSound => tr!("No sound"),
+            Trouble::NoMicrophone => tr!("The microphone doesn't work"),
+            Trouble::Bluetooth => tr!("Bluetooth doesn't connect"),
+            Trouble::DiskFull => tr!("The disk is full"),
+            Trouble::Crashes => tr!("A program crashes or doesn't start"),
+            Trouble::Graphics => tr!("The screen flickers, or games are slow"),
+            Trouble::Updates => tr!("Updates don't work"),
+            Trouble::Hot => tr!("It gets hot or loud"),
+            Trouble::Battery => tr!("The battery doesn't last"),
+        }
+    }
+
+    /// What looks for the reason.
+    pub fn looks(self) -> (Vec<Look>, Verdict) {
+        let one = |name: String, check: checks::Check| Look::check((name, check));
+        let busy = || Look::new(tr!("Programs"), |pc, _| programs(pc, true));
+        let of_overview = |name: String| Look::check(overview::checks().into_iter().find(|(title, _)| *title == name).expect("it is one of them"));
+        let heat = || of_overview(tr!("Temperatures"));
+        let disk = || one(tr!("Disk space"), |pc, system| Some(checks::check_disk(pc, system)));
+        let drivers = || one(tr!("Drivers"), drivers::check);
+        let profile = || one(tr!("Power profile"), |pc, _| profile(pc));
+        let all = match self {
+            Trouble::NoInternet => return netcheck::looks(),
+            Trouble::Slow => vec![
+                busy(),
+                one(tr!("Memory"), |pc, _| memory(pc)),
+                one(tr!("Disk speed"), |pc, _| waiting_for_disk(pc)),
+                heat(),
+                profile(),
+                disk(),
+                drivers(),
+            ],
+            Trouble::SlowStart => vec![of_overview(tr!("Startup time")), one(tr!("Startup items"), |pc, _| Some(starters(pc)))],
+            Trouble::NoSound => vec![Look::new(tr!("Sound output"), sound::check_output)],
+            Trouble::NoMicrophone => vec![Look::new(tr!("Microphone"), sound::check_input)],
+            Trouble::Bluetooth => vec![Look::new(tr!("Bluetooth"), |pc, _| radio(pc)), drivers()],
+            Trouble::DiskFull => vec![disk()],
+            Trouble::Crashes => vec![
+                Look::new(tr!("Crashes"), |pc, _| crashed(pc)),
+                Look::new(tr!("Blocked programs"), |pc, _| confine::blocked(pc).into_iter().collect()),
+                disk(),
+                one(tr!("Memory"), |pc, _| memory(pc)),
+                drivers(),
+            ],
+            Trouble::Graphics => vec![drivers(), one(tr!("Desktop"), |pc, _| session(pc)), busy(), heat(), profile()],
+            Trouble::Updates => vec![
+                one(tr!("Updates and packages (can take a minute)"), |pc, system| Some(checks::check_packages(pc, system))),
+                one(tr!("Other package managers"), in_use),
+                disk(),
+                one(tr!("Date and time"), |pc, _| Some(time(pc))),
+                Look::new(tr!("Network"), |pc, system| {
+                    let (looks, verdict) = netcheck::looks();
+                    let found: Vec<Report> = looks.into_iter().flat_map(|look| (look.run)(pc, system)).collect();
+                    let end = verdict(&found).map(|r| Report { title: tr!("Network"), ..r }.go("NETWORK CHECK"));
+                    end.into_iter().collect()
+                }),
+            ],
+            Trouble::Hot => vec![heat(), busy(), profile()],
+            Trouble::Battery => vec![busy(), profile(), Look::new(tr!("What keeps it awake"), |pc, _| awake(pc))],
+        };
+        (all, Box::new(move |found| verdict(self, found)))
+    }
+}
+
+/// The first thing that isn't right, and otherwise what to do next. None: the one line that there is says it all.
+fn verdict(trouble: Trouble, found: &[Report]) -> Option<Report> {
+    let title = tr!("What it comes to");
+    let wrong: Vec<&Report> = found.iter().filter(|r| r.status == Mark::Warn).collect();
+    Some(match &wrong[..] {
+        [_] if found.len() == 1 => return None,
+        [] => {
+            let next = match trouble {
+                Trouble::NoSound => tr!(
+                    "The sound system looks right. If you still hear nothing, look at the cable, the switch and the volume of the loudspeakers, or choose another device below."
+                ),
+                Trouble::DiskFull if found.iter().all(|r| !r.unknown) => tr!("The disk isn't full. If a program says so, it can mean its own limit."),
+                _ => tr!("Nothing here explains it. If you ask in a forum, the help report has what others need to know about your PC."),
+            };
+            Report::new(title, Mark::Info, next).go("HELP REPORT")
+        }
+        [one] => Report::new(title, Mark::Warn, tr!("Most likely: {title}. {summary}", title = one.title, summary = one.summary)),
+        [first, ..] => {
+            let names = wrong.iter().map(|r| r.title.as_str()).collect::<Vec<_>>().join(", ");
+            Report::new(
+                title,
+                Mark::Warn,
+                tr!("Several things can cause it: {names}. Begin with the first: {summary}", names, summary = first.summary),
+            )
+        }
+    })
+}
+
+// ---------- checks that no other page has ----------
+
+/// What uses the processor and the memory most. It looks for a second.
+fn programs(pc: &Pc, wait: bool) -> Vec<Report> {
+    let mut reader = Reader::default();
+    reader.read(pc);
+    if wait && !pc.made_up() {
+        pc.sleep(1.5);
+    }
+    let running = reader.read(pc);
+    let mut names = Names::default();
+    names.refresh(pc);
+    names.learn(pc, running.iter().map(|t| t.unit.as_str()));
+    let groups = tasks::arrange(running, &names, pc.uid);
+    let whole = memory_of(pc).map_or(0, |m| m.whole);
+    vec![judge(groups.iter().map(|g| (g.title.clone(), g.cpu(), g.memory())).collect(), whole)]
+}
+
+fn judge(mut all: Vec<(String, f64, u64)>, whole: u64) -> Report {
+    let title = tr!("Programs");
+    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut lines = vec![tr!("What uses the processor most:")];
+    lines.extend(all.iter().take(8).map(|(name, cpu, memory)| format!("  {name}: {cpu:.0} %, {}", human(*memory))));
+    let busy: Vec<String> = all.iter().filter(|p| p.1 >= BUSY).map(|(name, cpu, _)| format!("{name} ({cpu:.0} %)")).collect();
+    all.sort_by_key(|p| std::cmp::Reverse(p.2));
+    lines.extend([String::new(), tr!("What uses the most memory:")]);
+    lines.extend(all.iter().take(8).map(|(name, _, memory)| format!("  {name}: {}", human(*memory))));
+    let large: Vec<String> = all
+        .iter()
+        .filter(|p| whole > 0 && p.2 as f64 >= whole as f64 * LARGE)
+        .map(|(name, _, memory)| format!("{name} ({})", human(*memory)))
+        .collect();
+    let (mark, words) = match (busy.is_empty(), large.is_empty()) {
+        (true, true) => (Mark::Ok, tr!("None keeps the processor busy right now")),
+        (false, _) => (Mark::Warn, tr!("These keep the processor busy: {names}", names = busy.join(", "))),
+        (true, false) => (Mark::Info, tr!("These use a lot of memory: {names}", names = large.join(", "))),
+    };
+    Report::new(title, mark, words).details(lines.join("\n")).go("TASK MANAGER")
+}
+
+struct Memory {
+    whole: u64,
+    free: u64,
+    swap: u64,
+    swapped: u64,
+}
+
+fn memory_of(pc: &Pc) -> Option<Memory> {
+    let text = pc.read("/proc/meminfo")?;
+    let get = |key: &str| {
+        text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix(':')?.split_whitespace().next()?.parse::<u64>().ok()).map(|kb| kb * 1024)
+    };
+    let (whole, free) = (get("MemTotal")?, get("MemAvailable")?);
+    let swap = get("SwapTotal").unwrap_or(0);
+    Some(Memory { whole, free, swap, swapped: swap.saturating_sub(get("SwapFree").unwrap_or(0)) })
+}
+
+/// Percent of the last minute in which something had to wait for it.
+fn pressure(pc: &Pc, what: &str) -> Option<f64> {
+    let text = pc.read(format!("/proc/pressure/{what}"))?;
+    text.lines().find(|line| line.starts_with("some"))?.split_whitespace().find_map(|word| word.strip_prefix("avg60="))?.parse().ok()
+}
+
+fn memory(pc: &Pc) -> Option<Report> {
+    let m = memory_of(pc)?;
+    let waited = pressure(pc, "memory"); // some kernels don't measure it
+    let mut lines = vec![tr!("{free} of {whole} are free", free = human(m.free), whole = human(m.whole))];
+    if m.swap > 0 {
+        lines.push(tr!("{used} of {whole} were moved to swap", used = human(m.swapped), whole = human(m.swap)));
+    }
+    let percent = format!("{:.0}", waited.unwrap_or_default());
+    if waited.is_some() {
+        lines.push(tr!("In the last minute, programs waited for memory {percent} % of the time.", percent));
+    }
+    let (mark, words) = if (m.free as f64) < m.whole as f64 * 0.05 {
+        (Mark::Warn, tr!("Nearly full: only {free} of {whole} are free. Close what uses the most", free = human(m.free), whole = human(m.whole)))
+    } else if waited.is_some_and(|waited| waited >= WAITED) {
+        (Mark::Warn, tr!("Programs waited for memory {percent} % of the last minute. Close what uses the most", percent))
+    } else {
+        (Mark::Ok, lines[0].clone())
+    };
+    Some(Report::new(tr!("Memory"), mark, words).details(lines.join("\n")).go("TASK MANAGER"))
+}
+
+fn waiting_for_disk(pc: &Pc) -> Option<Report> {
+    let waited = pressure(pc, "io")?;
+    let percent = format!("{waited:.0}");
+    let (mark, words) = if waited >= 2.0 * WAITED {
+        (Mark::Warn, tr!("Programs waited for a disk {percent} % of the last minute: something reads or writes a lot, or a disk is slow", percent))
+    } else {
+        (Mark::Ok, tr!("Programs hardly wait for a disk ({percent} %)", percent))
+    };
+    Some(Report::new(tr!("Disk speed"), mark, words).go("TASK MANAGER"))
+}
+
+fn profile(pc: &Pc) -> Option<Report> {
+    let now = power::look(pc)?;
+    let saves = now.now.contains("power-saver") || now.now.contains("powersave");
+    let (mark, words) = if saves {
+        (Mark::Info, tr!("{profile} is on, which saves power and is slower", profile = now.now))
+    } else {
+        (Mark::Ok, tr!("{profile} is on", profile = now.now))
+    };
+    Some(Report::new(tr!("Power profile"), mark, words).go("POWER"))
+}
+
+fn starters(pc: &Pc) -> Report {
+    let on: Vec<String> = startup::entries(pc).into_iter().filter(|e| e.on).map(|e| e.name).collect();
+    let words = crate::trn!("{n} app starts when you sign in", "{n} apps start when you sign in", on.len());
+    let mark = if on.len() > 12 { Mark::Info } else { Mark::Ok };
+    Report::new(tr!("Startup items"), mark, words).details(on.join("\n")).go("STARTUP")
+}
+
+fn radio(pc: &Pc) -> Vec<Report> {
+    let title = tr!("Bluetooth");
+    let say = |mark, words: String| vec![Report::new(title.clone(), mark, words).go("BLUETOOTH")];
+    match bluetooth::read(pc) {
+        Bluetooth::Missing | Bluetooth::None => say(Mark::Info, tr!("This PC has no Bluetooth, or it can't be asked")),
+        Bluetooth::Off | Bluetooth::Silent => say(Mark::Warn, tr!("The Bluetooth service doesn't answer")),
+        Bluetooth::Here(radio) if !radio.on => say(Mark::Warn, tr!("Bluetooth is switched off")),
+        Bluetooth::Here(radio) => {
+            let known: Vec<String> = radio
+                .devices
+                .iter()
+                .filter(|d| d.paired)
+                .map(|d| if d.connected { tr!("{name}: connected", name = d.name) } else { tr!("{name}: not connected", name = d.name) })
+                .collect();
+            let words = tr!("It is on. If a device doesn't connect: forget it on the page Connections, switch it off and on, and pair it again");
+            vec![Report::new(title, Mark::Ok, words).details(known.join("\n")).go("BLUETOOTH")]
+        }
+    }
+}
+
+fn crashed(pc: &Pc) -> Vec<Report> {
+    let (found, about) = crashes::find(pc);
+    if found.is_empty() {
+        let mark = if crashes::are_recorded(pc) { Mark::Ok } else { Mark::Info };
+        return vec![Report::new(tr!("Crashes"), mark, about).go("CRASHES")];
+    }
+    found.into_iter().take(4).map(|r| r.go("CRASHES")).collect()
+}
+
+fn session(pc: &Pc) -> Option<Report> {
+    let kind = pc.env("XDG_SESSION_TYPE")?;
+    Some(
+        Report::new(tr!("Desktop"), Mark::Info, tr!("It runs on {kind}", kind = if kind == "wayland" { "Wayland".into() } else { kind }))
+            .go("REPAIRS"),
+    )
+}
+
+/// Two can't work at the same time.
+fn in_use(pc: &Pc, system: &System) -> Option<Report> {
+    if system.pm == Pm::None {
+        return None;
+    }
+    let title = tr!("Other package managers");
+    Some(match live::other_manager(pc, &BTreeSet::new()) {
+        Some(name) => Report::new(title, Mark::Warn, tr!("{name} is at work. Others have to wait until it has finished", name)),
+        None => Report::new(title, Mark::Ok, tr!("None is at work")),
+    })
+}
+
+fn time(pc: &Pc) -> Report {
+    let title = tr!("Date and time");
+    let now = clock::read(pc);
+    let report = match now.ntp {
+        // updates fail then as well
+        Some(true) if !now.right => Report::new(title, Mark::Warn, tr!("On, but no time server has answered yet")),
+        Some(true) => Report::new(title, Mark::Ok, tr!("The clock is set over the network")),
+        Some(false) => Report::new(title, Mark::Info, tr!("The clock isn't set over the network. When it is wrong, secure connections fail")),
+        None => Report::new(title, Mark::Info, tr!("Not known")),
+    };
+    report.go("DATE AND TIME")
+}
+
+fn awake(pc: &Pc) -> Vec<Report> {
+    let title = tr!("What keeps it awake");
+    let Some(all) = energy::awake(pc) else { return vec![Report::unknown(title, tr!("Not known")).go("POWER")] };
+    if all.is_empty() {
+        return vec![Report::new(title, Mark::Ok, tr!("No program has told the system to stay awake")).go("POWER")];
+    }
+    let names: Vec<String> = all.iter().map(|a| a.who.clone()).collect();
+    vec![Report::new(title, Mark::Info, tr!("These keep it from resting: {names}", names = names.join(", "))).go("POWER")]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    fn pc() -> (TempDir, Pc) {
+        let top = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(top.path());
+        (top, pc)
+    }
+    const ALL: [Trouble; 12] = {
+        use Trouble as T;
+        [
+            T::Slow,
+            T::SlowStart,
+            T::NoInternet,
+            T::NoSound,
+            T::NoMicrophone,
+            T::Bluetooth,
+            T::DiskFull,
+            T::Crashes,
+            T::Graphics,
+            T::Updates,
+            T::Hot,
+            T::Battery,
+        ]
+    };
+
+    #[test]
+    fn only_troubles_that_this_pc_can_have() {
+        let (_top, pc) = pc();
+        let here = troubles(&pc);
+        assert!(!here.contains(&Trouble::Battery) && !here.contains(&Trouble::Bluetooth) && here.len() == 10);
+        pc.put("/sys/class/power_supply/BAT0/type", "Battery\n");
+        pc.put("/sys/class/power_supply/BAT0/present", "1\n");
+        assert!(troubles(&pc).contains(&Trouble::Battery));
+    }
+
+    #[test]
+    fn each_ends_with_what_it_comes_to() {
+        let (_top, pc) = pc();
+        let pc = pc.answers(|_| Some((1, String::new())));
+        let system = System::detect(&pc);
+        for trouble in ALL.into_iter().filter(|t| *t != Trouble::NoInternet && *t != Trouble::Updates) {
+            assert!(!trouble.title().is_empty());
+            let (looks, verdict) = trouble.looks();
+            assert!(!looks.is_empty());
+            let found: Vec<Report> = looks.into_iter().flat_map(|look| (look.run)(&pc, &system)).collect();
+            let wrong = found.iter().any(|r| r.status == Mark::Warn);
+            let Some(end) = verdict(&found) else {
+                assert!(wrong && found.len() == 1);
+                continue;
+            };
+            assert_eq!(end.status == Mark::Warn, wrong, "{trouble:?}");
+            assert_eq!(end.go.is_some(), !wrong, "{trouble:?}"); // to the help report
+        }
+    }
+
+    #[test]
+    fn what_it_comes_to() {
+        let r = |title: &str, mark| Report::new(title, mark, format!("{title} is bad"));
+        let say = |found: &[Report]| verdict(Trouble::Slow, found).unwrap().summary;
+        assert!(say(&[r("a", Mark::Ok), r("b", Mark::Info)]).starts_with("Nothing here explains it."));
+        assert_eq!(say(&[r("a", Mark::Ok), r("Disk", Mark::Warn)]), "Most likely: Disk. Disk is bad");
+        assert_eq!(
+            say(&[r("Heat", Mark::Warn), r("Disk", Mark::Warn)]),
+            "Several things can cause it: Heat, Disk. Begin with the first: Heat is bad"
+        );
+    }
+
+    #[test]
+    fn a_disk_and_a_clock_that_nobody_knows() {
+        let end = |r: Report| verdict(Trouble::DiskFull, &[r, Report::new("b", Mark::Ok, "")]).unwrap().summary;
+        assert!(end(Report::new("a", Mark::Ok, "")).starts_with("The disk isn't full."));
+        assert!(!end(Report::unknown("a", "")).starts_with("The disk isn't full."));
+        let (_top, pc) = pc();
+        pc.put("/run/systemd/system/x", "");
+        let say = |right: &str| {
+            let said = format!("Timezone=Europe/Berlin\nLocalRTC=no\nCanNTP=yes\nNTP=yes\nNTPSynchronized={right}\n");
+            time(&pc.clone().answers(move |cmd| (cmd[0] == "timedatectl").then(|| (0, said.clone())))).status
+        };
+        assert_eq!((say("yes"), say("no")), (Mark::Ok, Mark::Warn));
+    }
+
+    #[test]
+    fn what_uses_the_pc() {
+        let gb = 1u64 << 30;
+        let say = |list: &[(&str, f64, u64)]| judge(list.iter().map(|(n, c, m)| (n.to_string(), *c, *m)).collect(), 16 * gb);
+        let calm = say(&[("Files", 1.0, gb), ("Browser", 8.0, 3 * gb)]);
+        assert_eq!(calm.status, Mark::Ok);
+        assert!(calm.details.starts_with("What uses the processor most:\n  Browser: 8 %, 3.0 GB\n  Files: 1 %"), "{}", calm.details);
+        let busy = say(&[("Files", 1.0, gb), ("Game", 42.4, 3 * gb), ("Index", 15.0, gb)]);
+        assert_eq!((busy.status, busy.summary), (Mark::Warn, "These keep the processor busy: Game (42 %), Index (15 %)".into()));
+        let large = say(&[("Browser", 2.0, 5 * gb)]);
+        assert_eq!((large.status, large.summary), (Mark::Info, "These use a lot of memory: Browser (5.0 GB)".into()));
+    }
+
+    #[test]
+    fn memory_and_disks() {
+        let (_top, pc) = pc();
+        assert!(memory(&pc).is_none() && waiting_for_disk(&pc).is_none() && awake(&pc)[0].unknown);
+        let put = |free: u32| {
+            pc.put(
+                "/proc/meminfo",
+                format!("MemTotal: 16000000 kB\nMemFree: 1 kB\nMemAvailable: {free} kB\nSwapTotal: 8000000 kB\nSwapFree: 6000000 kB\n"),
+            )
+        };
+        put(8_000_000);
+        let fine = memory(&pc).unwrap();
+        assert_eq!((fine.status, fine.details.lines().count()), (Mark::Ok, 2)); // this kernel doesn't measure the waiting
+        put(500_000);
+        assert_eq!(memory(&pc).unwrap().status, Mark::Warn);
+        put(8_000_000);
+        pc.put("/proc/pressure/memory", "some avg10=0.00 avg60=12.50 avg300=0.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=1\n");
+        let waited = memory(&pc).unwrap();
+        assert_eq!((waited.status, waited.details.lines().count()), (Mark::Warn, 3));
+        assert!(waited.summary.starts_with("Programs waited for memory 12 % of the last minute."), "{}", waited.summary);
+        pc.put("/proc/pressure/io", "some avg10=0.00 avg60=3.00 avg300=0.00 total=1\n");
+        assert_eq!(waiting_for_disk(&pc).unwrap().status, Mark::Ok);
+        pc.put("/proc/pressure/io", "some avg10=0.00 avg60=33.00 avg300=0.00 total=1\n");
+        assert_eq!(waiting_for_disk(&pc).unwrap().status, Mark::Warn);
+    }
+}

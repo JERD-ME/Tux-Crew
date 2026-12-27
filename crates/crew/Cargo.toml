@@ -1,0 +1,31 @@
+[package]
+name = "crew"
+description = "What Tux Crew checks and what it can fix. No window code in here."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# made-up services for tests, also those of the window
+testing = []
+
+[dependencies]
+crew-base.workspace = true
+flate2.workspace = true
+libc.workspace = true
+libsqlite3-sys.workspace = true
+nix.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+sha2.workspace = true
+tar.workspace = true
+tempfile.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+rustix = { version = "1.1", features = ["thread"] }
+
+[lints]
+workspace = true

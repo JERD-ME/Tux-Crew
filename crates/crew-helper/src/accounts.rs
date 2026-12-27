@@ -1,0 +1,422 @@
+// Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
+//! Changing accounts and groups, with the system's own commands. Accounts of the system can't be touched, and nobody can lock themselves out of this
+//! PC.
+
+use crew_base::ended;
+
+use crate::helper::{Helper, Step, WRONG};
+use crate::look;
+use crate::pattern::is_name;
+use crate::run::How;
+use crate::users::{Account, Group};
+
+/// The numbers that people and their groups have. The others belong to the system.
+const PEOPLE: std::ops::RangeInclusive<u32> = 1000..=60000;
+
+/// The groups whose members can administer the PC.
+const ADMINS: [&str; 3] = ["sudo", "wheel", "admin"];
+
+/// The group that this line of sudo or doas gives all rights to.
+fn group_with_all(line: &str) -> Option<&str> {
+    // a remark at the end. "#1000" is a number of an account
+    let remark = line.char_indices().find(|(n, c)| {
+        let (before, after) = (line[..*n].chars().next_back(), line[n + 1..].chars().next());
+        *c == '#' && before.is_none_or(char::is_whitespace) && !after.is_some_and(|c| c.is_ascii_digit())
+    });
+    let line = line[..remark.map_or(line.len(), |(n, _)| n)].trim();
+    if let Some(rest) = line.strip_prefix("permit ") {
+        let words: Vec<&str> = rest.split_whitespace().collect();
+        let limited = words.contains(&"cmd") || words.windows(2).any(|w| w[0] == "as" && w[1] != "root");
+        return words.iter().find_map(|w| w.strip_prefix(':')).filter(|_| !limited);
+    }
+    let (name, rest) = line.strip_prefix('%')?.split_once(char::is_whitespace)?;
+    let what = rest.trim().strip_prefix("ALL")?.trim_start().strip_prefix('=')?.trim();
+    let what = match what.strip_prefix('(').and_then(|more| more.split_once(')')) {
+        Some((whom, more)) => ["ALL", "root"].contains(&whom.split(':').next().unwrap_or_default().trim()).then_some(more)?,
+        None => what,
+    };
+    // such as NOPASSWD: ALL
+    (what.rsplit(':').next()?.trim() == "ALL").then_some(name)
+}
+
+fn is_plain(name: &str) -> bool {
+    is_name(name, "_", "-", 32) && !name.starts_with(|c: char| c.is_ascii_digit()) && !name.bytes().any(|b| b.is_ascii_uppercase())
+}
+
+/// Such as $y$j9T$salt$hash. Anything else could be a second row for chpasswd, or a password that everybody can read.
+fn is_hash(text: &str) -> bool {
+    let parts = text.strip_prefix('$').and_then(|rest| rest.split_once('$'));
+    parts.is_some_and(|(kind, rest)| {
+        (1..=8).contains(&kind.len())
+            && kind.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+            && (8..=400).contains(&rest.len())
+            && rest.bytes().all(|b| b.is_ascii_alphanumeric() || b"./$=,-".contains(&b))
+    })
+}
+
+impl Helper {
+    /// An account of a person, and not of the system.
+    fn person(&self, name: &str) -> Result<Account, i32> {
+        match Some(name).filter(|name| is_plain(name)).and_then(|name| self.account(name)) {
+            None => self.end(WRONG, "Refused: there is no such account."),
+            Some(account) if !PEOPLE.contains(&account.uid) => self.end(ended::FAILED, format!("Refused: {name} belongs to the system.")),
+            Some(account) => Ok(account),
+        }
+    }
+
+    /// The same, but not the one who is using the app.
+    fn other_person(&self, name: &str) -> Result<Account, i32> {
+        let account = self.person(name)?;
+        if Some(account.uid) == self.user { self.end(ended::FAILED, "Refused: this is the account you are using.") } else { Ok(account) }
+    }
+
+    fn known_group(&self, name: &str) -> Result<Group, i32> {
+        match Some(name).filter(|name| is_plain(name)).and_then(|name| self.group(name)) {
+            None => self.end(WRONG, "Refused: there is no such group."),
+            Some(group) => Ok(group),
+        }
+    }
+
+    /// Can somebody sign in with this account? What isn't known counts as yes, but a name in a group alone is no account.
+    fn is_open(&self, name: &str) -> bool {
+        let Some(account) = Some(name).filter(|name| is_name(name, "_", "-.@", 64)).and_then(|name| self.account(name)) else { return false };
+        if ["/nologin", "/false"].iter().any(|end| account.shell.ends_with(end)) {
+            return false;
+        }
+        let shadow = self.pc.read("/etc/shadow").unwrap_or_default();
+        let Some(row) = shadow.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|row| row[0] == name) else { return true };
+        let word = |n: usize| row.get(n).copied().unwrap_or_default();
+        let ended = word(7).parse::<f64>().is_ok_and(|day| day * 86400.0 <= self.pc.now());
+        !word(1).starts_with(['!', '*']) && !ended
+    }
+
+    /// Those with the usual names, and those that a rule of sudo or doas gives all rights to.
+    pub fn admin_groups(&self) -> Vec<String> {
+        let texts: Vec<String> = look::rules(&self.pc).into_iter().filter_map(|file| self.pc.read(file)).collect();
+        let named = texts.iter().flat_map(|text| text.lines()).filter_map(group_with_all).filter(|name| is_plain(name));
+        let mut all: Vec<String> = ADMINS.into_iter().chain(named).map(String::from).collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+
+    /// Refuses to go on when this account is the only one that can administer the PC.
+    fn not_the_last_administrator(&self, name: &str) -> Step {
+        let groups: Vec<Group> = self.admin_groups().iter().filter_map(|group| self.group(group)).collect();
+        let mut all: Vec<String> = groups.iter().flat_map(|g| g.members.clone()).collect();
+        let by_main_group = |a: &Account| groups.iter().any(|g| g.gid == a.gid);
+        all.extend(self.accounts().unwrap_or_default().into_iter().filter(by_main_group).map(|a| a.name));
+        if all.iter().any(|one| one == name) && !all.iter().any(|one| one != name && self.is_open(one)) {
+            return self.end(ended::FAILED, "Refused: then nobody could administer this PC.");
+        }
+        Ok(())
+    }
+
+    fn a_hash(&self, text: &str) -> Step {
+        if is_hash(text) { Ok(()) } else { self.end(WRONG, "Refused: that isn't a password in the right form.") }
+    }
+
+    /// The password goes in over a pipe: everybody can see the words of a command.
+    fn set_password(&self, name: &str, hash: &str) -> Step {
+        let said = self.ask_how(&["chpasswd", "-e"], How { join: true, input: format!("{name}:{hash}\n").as_bytes(), ..How::default() });
+        self.out.lines(said.lines());
+        if said.worked() { Ok(()) } else { Err(ended::FAILED) }
+    }
+}
+
+/// account add <name> <password, hashed> <admin group or -> [full name] | password <name> <hashed> | lock|unlock|delete <name> |
+/// join|leave <name> <group>
+pub fn account(h: &mut Helper, words: &[&str]) -> Step {
+    match *words {
+        ["add", name, hash, group, ref full @ ..] => add(h, name, hash, group, &full.join(" ")),
+        ["password", name, hash] => {
+            h.person(name)?;
+            h.a_hash(hash)?;
+            h.set_password(name, hash)?;
+            h.say("The new password counts from now on.");
+            Ok(())
+        }
+        ["lock", name] => {
+            h.other_person(name)?;
+            h.not_the_last_administrator(name)?;
+            let text = format!("{name} can't sign in any more, also not with a key. What it runs right now goes on.");
+            h.step_saying(&["usermod", "-L", "-e", "1", "--", name], text)
+        }
+        ["unlock", name] => {
+            h.person(name)?;
+            // first the password: without one, the account stays as it is
+            if !h.run(&["usermod", "-U", "--", name]) {
+                let shadow = h.pc.read("/etc/shadow").unwrap_or_default();
+                let none = shadow
+                    .lines()
+                    .filter_map(|l| l.strip_prefix(name)?.strip_prefix(':')?.split(':').next())
+                    .any(|word| word.starts_with('!') && word.len() < 3);
+                let text = if none { format!("{name} has no password yet. Set one first.") } else { format!("{name} couldn't be unlocked.") };
+                return h.end(ended::FAILED, text);
+            }
+            h.step(&["usermod", "-e", "", "--", name])?;
+            h.say(format!("{name} can sign in again."));
+            Ok(())
+        }
+        ["delete", name] => {
+            let account = h.other_person(name)?;
+            h.not_the_last_administrator(name)?;
+            if h.ask(&["loginctl", "show-user", name]).worked() {
+                return h.end(ended::FAILED, format!("{name} is signed in right now, or its programs still run."));
+            }
+            let text = format!("The account is deleted. Its files are still in {}.", account.home.display());
+            h.step_saying(&["userdel", "--", name], text)
+        }
+        ["join", name, group] => {
+            h.person(name)?;
+            h.known_group(group)?;
+            h.step(&["gpasswd", "-a", name, group])
+        }
+        ["leave", name, group] => {
+            h.person(name)?;
+            h.known_group(group)?;
+            if h.admin_groups().iter().any(|one| one == group) {
+                h.other_person(name)?;
+                h.not_the_last_administrator(name)?;
+            }
+            h.step(&["gpasswd", "-d", name, group])
+        }
+        _ => h.end(WRONG, "Unknown action."),
+    }
+}
+
+fn add(h: &Helper, name: &str, hash: &str, group: &str, full: &str) -> Step {
+    if !is_plain(name) || h.account(name).is_some() {
+        return h.end(WRONG, "Refused: that name can't be used.");
+    }
+    h.a_hash(hash)?;
+    if group != "-" {
+        h.known_group(group)?;
+    }
+    if full.contains([':', ',', '=']) || full.chars().count() > 200 {
+        return h.end(WRONG, "Refused: a full name can't have : , or = in it.");
+    }
+    h.step(&["useradd", "-m", "-s", "/bin/bash", "-c", full, "--", name])?;
+    // from here on it is there, and a second try would be refused
+    if let Err(code) = h.set_password(name, hash) {
+        return h.end(code, format!("The account {name} was made, but its password couldn't be set. Set it on this page."));
+    }
+    if group != "-"
+        && let Err(code) = h.step(&["gpasswd", "-a", name, group])
+    {
+        return h.end(code, format!("The account {name} was made, but it couldn't be put into the group {group}. Do that on this page."));
+    }
+    h.say(format!("{name} can sign in now."));
+    Ok(())
+}
+
+/// group add|delete <name>
+pub fn group(h: &mut Helper, words: &[&str]) -> Step {
+    let [what, name] = *words else { return h.end(WRONG, "Refused: that isn't the name of a group.") };
+    if !is_plain(name) {
+        return h.end(WRONG, "Refused: that isn't the name of a group.");
+    }
+    match what {
+        "add" if h.group(name).is_some() => h.end(ended::FAILED, "Refused: there is already one of that name."),
+        "add" => h.step_saying(&["groupadd", "--", name], "The group is there. It counts for its members after they sign in again."),
+        "delete" if !PEOPLE.contains(&h.known_group(name)?.gid) => h.end(ended::FAILED, "Refused: this group belongs to the system."),
+        "delete" => h.step_saying(&["groupdel", "--", name], "The group is gone."), // it says no if it is the first one of an account
+        _ => h.end(WRONG, "Unknown action."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Bench;
+
+    const HASH: &str = "$y$j9T$saltsalt$hash./hash";
+
+    /// alex uses the app and is an administrator, ann is a person, too, and mail belongs to the system.
+    fn bench(admins: &str) -> Bench {
+        let b = Bench::new();
+        b.program(
+            "getent",
+            &format!(
+                "case \"$1\" in passwd) printf 'root:x:0:0::/root:/bin/sh\\nalex:x:1000:1000::/home/alex:/bin/sh\\nann:x:1001:1001::/home/ann:/bin/sh\\n\
+                 mail:x:12:12::/:/x\\nnobody:x:65534:65534::/:/x\\n' ;; *) printf 'wheel:x:10:{admins}\\nfriends:x:1005:\\naudio:x:63:\\n' ;; esac"
+            ),
+        );
+        b.tells(&["useradd", "usermod", "userdel", "gpasswd", "groupadd", "groupdel"]);
+        b.program("chpasswd", "echo \"RAN chpasswd $*\"; while read -r line; do echo \"GOT $line\"; done");
+        b
+    }
+
+    fn does(b: &Bench, line: &str) -> (Step, String) {
+        let mut h = b.helper();
+        h.user = Some(1000);
+        (h.act(line), b.said())
+    }
+
+    #[test]
+    fn a_new_account() {
+        let b = bench("alex");
+        let (end, said) = does(&b, &format!("account add bob {HASH} wheel Bob Example-Person"));
+        assert_eq!(end, Ok(()));
+        assert_eq!(
+            said,
+            format!(
+                "RAN useradd -m -s /bin/bash -c Bob Example-Person -- bob\nRAN chpasswd -e\nGOT bob:{HASH}\nRAN gpasswd -a bob wheel\nbob can sign in now.\n"
+            )
+        );
+        let (_, said) = does(&b, &format!("account add bob {HASH} -"));
+        assert!(said.starts_with("RAN useradd -m -s /bin/bash -c  -- bob\n") && !said.contains("gpasswd"));
+        for line in [
+            &format!("add ann {HASH} -")[..],
+            &format!("add Bob {HASH} -"),
+            &format!("add -r {HASH} -"),
+            &format!("add 1bob {HASH} -"),
+            &format!("add b:b {HASH} -"),
+            &format!("add bob {HASH} nogroup"),
+            &format!("add bob {HASH} - a:b"),
+            &format!("add bob {HASH} - a,b"),
+            &format!("add bob {HASH} - {}", "a".repeat(201)),
+            &format!("add bob {HASH}"),
+            "add bob secret -",
+            "add bob $y$short -",
+            "add bob $Y$12345678 -",
+            "add bob $y$12345678:x -",
+            "",
+            "remove ann",
+        ] {
+            let (end, said) = does(&b, &format!("account {line}"));
+            assert!(end == Err(WRONG) && !said.contains("RAN"), "{line}: {said}");
+        }
+        b.program("useradd", "echo no; exit 4");
+        assert_eq!(does(&b, &format!("account add bob {HASH} wheel")), (Err(ended::FAILED), "no\n".into()));
+        // what is there already is told, or a second try would only say that the name is taken
+        b.tells(&["useradd"]);
+        b.program("gpasswd", "exit 1");
+        let (end, said) = does(&b, &format!("account add bob {HASH} wheel"));
+        assert!(
+            end.is_err() && said.ends_with("The account bob was made, but it couldn't be put into the group wheel. Do that on this page.\n"),
+            "{said}"
+        );
+        b.program("chpasswd", "exit 1");
+        let (end, said) = does(&b, &format!("account add bob {HASH} wheel"));
+        assert!(end.is_err() && said.ends_with("The account bob was made, but its password couldn't be set. Set it on this page.\n"), "{said}");
+    }
+
+    #[test]
+    fn locking_and_deleting() {
+        let b = bench("alex");
+        for (line, did) in [
+            ("lock ann", "RAN usermod -L -e 1 -- ann\nann can't sign in any more, also not with a key. What it runs right now goes on.\n"),
+            ("unlock ann", "RAN usermod -U -- ann\nRAN usermod -e  -- ann\nann can sign in again.\n"),
+            ("delete ann", "RAN userdel -- ann\nThe account is deleted. Its files are still in /home/ann.\n"),
+            (&format!("password alex {HASH}"), &format!("RAN chpasswd -e\nGOT alex:{HASH}\nThe new password counts from now on.\n")),
+        ] {
+            assert_eq!(does(&b, &format!("account {line}")), (Ok(()), did.into()));
+        }
+        for line in ["lock alex", "delete alex", "lock root", "delete mail", "delete nobody", "unlock root", &format!("password root {HASH}")] {
+            let (end, said) = does(&b, &format!("account {line}"));
+            assert!(end == Err(ended::FAILED) && said.starts_with("Refused: ") && !said.contains("RAN"), "{line}: {said}");
+        }
+        for line in ["lock bob", "delete", "delete ann alex", "lock --help", "delete ann;id", "password ann x"] {
+            let (end, said) = does(&b, &format!("account {line}"));
+            assert!(end == Err(WRONG) && !said.contains("RAN"), "{line}: {said}");
+        }
+        b.tells(&["loginctl"]);
+        assert_eq!(does(&b, "account delete ann"), (Err(ended::FAILED), "ann is signed in right now, or its programs still run.\n".into()));
+        // without a password it stays locked, and is told so
+        b.program("usermod", "echo \"$1\"; [ \"$1\" = -e ]");
+        b.pc.put("/etc/shadow", "ann:!:1::::1:\n");
+        assert_eq!(does(&b, "account unlock ann"), (Err(ended::FAILED), "-U\nann has no password yet. Set one first.\n".into()));
+        b.pc.put("/etc/shadow", "ann:!$y$x:1::::1:\n");
+        assert_eq!(does(&b, "account unlock ann"), (Err(ended::FAILED), "-U\nann couldn't be unlocked.\n".into()));
+    }
+
+    #[test]
+    fn groups_with_all_rights() {
+        for (line, group) in [
+            ("%staff ALL=(ALL) ALL", Some("staff")),
+            ("  %staff\tALL = ( root : ALL ) SETENV: NOPASSWD: ALL ", Some("staff")),
+            ("%staff ALL=ALL", Some("staff")),
+            ("permit persist :staff", Some("staff")),
+            ("permit nopass :staff as root", Some("staff")),
+            ("%staff ALL=(ALL) ALL # everybody here", Some("staff")),
+            ("permit :staff # as root", Some("staff")),
+            ("permit :staff as #1000", None),
+            ("# %staff ALL=(ALL) ALL", None),
+            ("permit :staff cmd reboot", None),
+            ("permit :staff as postgres", None),
+            ("%staff ALL=(postgres) ALL", None),
+            ("%staff ALL=(ALL) /usr/bin/dnf, /bin/ALL", None),
+            ("%staff server=(ALL) ALL", None),
+            ("ann ALL=(ALL) ALL", None),
+            ("# %staff ALL=(ALL) ALL", None),
+        ] {
+            assert_eq!(group_with_all(line), group, "{line}");
+        }
+    }
+
+    #[test]
+    fn somebody_can_always_administer_the_pc() {
+        let b = bench("alex,ann");
+        assert_eq!(does(&b, "account join ann audio"), (Ok(()), "RAN gpasswd -a ann audio\n".into()));
+        assert_eq!(does(&b, "account leave ann wheel"), (Ok(()), "RAN gpasswd -d ann wheel\n".into()));
+        assert_eq!(does(&b, "account leave alex audio"), (Ok(()), "RAN gpasswd -d alex audio\n".into()));
+        assert_eq!(does(&b, "account leave alex wheel"), (Err(ended::FAILED), "Refused: this is the account you are using.\n".into()));
+        assert_eq!(does(&b, "account join ann nogroup"), (Err(WRONG), "Refused: there is no such group.\n".into()));
+        let b = bench("ann");
+        for line in ["leave ann wheel", "lock ann", "delete ann"] {
+            assert_eq!(does(&b, &format!("account {line}")), (Err(ended::FAILED), "Refused: then nobody could administer this PC.\n".into()));
+        }
+        // a group can have all rights through a rule of its own
+        let b = bench("");
+        b.program(
+            "getent",
+            "case \"$1\" in passwd) printf 'ann:x:1001:1001::/home/ann:/bin/sh\\nbob:x:1002:1002::/home/bob:/bin/sh\\n' ;; *) printf 'wheel:x:10:\\nstaff:x:50:ann\\n' ;; esac",
+        );
+        assert_eq!(does(&b, "account leave ann staff").0, Ok(()));
+        b.pc.put("/etc/sudoers.d/staff", "%staff ALL=(ALL:ALL) NOPASSWD: ALL\n");
+        for line in ["leave ann staff", "lock ann", "delete ann"] {
+            assert_eq!(does(&b, &format!("account {line}")).0, Err(ended::FAILED), "{line}");
+        }
+        // the group can also be the main one of an account, and then it isn't in the list of members
+        let b = bench("");
+        b.program(
+            "getent",
+            "case \"$1\" in passwd) printf 'ann:x:1001:10::/home/ann:/bin/sh\\nbob:x:1002:1002::/home/bob:/bin/sh\\n' ;; *) printf 'wheel:x:10:\\n' ;; esac",
+        );
+        assert_eq!(does(&b, "account lock ann"), (Err(ended::FAILED), "Refused: then nobody could administer this PC.\n".into()));
+        assert_eq!(does(&b, "account delete bob").0, Ok(()));
+        // the other one can't sign in, or not any more
+        for (alex, end) in [
+            ("$6$x:1:0:9:7:::", Ok(())),
+            ("$6$x:1:0:9:7::1:", Err(ended::FAILED)),
+            ("!$6$x:1::::::", Err(ended::FAILED)),
+            ("*:1", Err(ended::FAILED)),
+        ] {
+            let b = bench("ann,alex");
+            b.pc.put("/etc/shadow", format!("root:!:1::::::\nalex:{alex}\nann:$6$y:1::::::\n"));
+            assert_eq!(does(&b, "account lock ann").0, end, "{alex}");
+        }
+    }
+
+    #[test]
+    fn groups() {
+        let b = bench("alex");
+        let there = "RAN groupadd -- new\nThe group is there. It counts for its members after they sign in again.\n";
+        assert_eq!(does(&b, "group add new"), (Ok(()), there.into()));
+        assert_eq!(does(&b, "group delete friends"), (Ok(()), "RAN groupdel -- friends\nThe group is gone.\n".into()));
+        for (line, code) in [
+            ("add audio", ended::FAILED),
+            ("delete audio", ended::FAILED),
+            ("delete wheel", ended::FAILED),
+            ("delete no", WRONG),
+            ("add -x", WRONG),
+            ("add a b", WRONG),
+            ("add", WRONG),
+            ("rename friends", WRONG),
+        ] {
+            let (end, said) = does(&b, &format!("group {line}"));
+            assert!(end == Err(code) && !said.contains("RAN"), "{line}: {said}");
+        }
+    }
+}

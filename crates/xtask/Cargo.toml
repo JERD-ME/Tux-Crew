@@ -1,0 +1,19 @@
+[package]
+name = "xtask"
+description = "Builds the AppImage of Tux Crew, and brings the translations up to date"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+backhand = { version = "0.25.5", default-features = false, features = ["gzip"] }
+crew.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

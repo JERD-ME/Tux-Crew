@@ -1,0 +1,59 @@
+[workspace]
+members = ["crates/base", "crates/crew", "crates/crew-helper", "crates/paint", "crates/system-tests", "crates/tux-crew", "crates/xtask"]
+resolver = "3"
+
+[workspace.package]
+version = "1.0.0"                                       # the name of it is in crates/base/src/names.rs
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/JERD-ME/Tux-Crew"
+
+[workspace.dependencies]
+crew = { path = "crates/crew" }
+crew-base = { path = "crates/base" }
+libc = "0.2"
+libsqlite3-sys = { version = "0.41", features = ["bundled"] }
+nix = { version = "0.32", features = ["fs", "ioctl", "mount", "poll", "process", "resource", "signal", "socket", "term", "time", "user", "uio"] }
+regex = "1"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.11"
+sha2 = "0.11"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+tempfile = "3"
+ureq = { version = "3", features = ["socks-proxy"] }                                              # HTTPS: newer releases, leaked passwords, GE-Proton. Each only after a button or a tick box
+
+[workspace.lints.rust]
+unused_must_use = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+too_many_arguments = "allow"
+type_complexity = "allow"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+# draws whole windows where OpenGL doesn't work: this has to be fast, also in tests
+[profile.dev.package.crew-paint]
+opt-level = 3
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.release.package.crew-paint]
+opt-level = 3
+
+# For the admin helper alone, which goes into the app as one file: cargo build -p crew-helper --profile helper --target x86_64-unknown-linux-musl
+[profile.helper]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"

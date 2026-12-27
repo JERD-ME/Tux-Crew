@@ -1,0 +1,40 @@
+[package]
+name = "tux-crew"
+description = "A crew that looks after a Linux desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+crew.workspace = true
+crew-paint = { path = "../paint" }
+nix = { workspace = true, features = ["fs"] }
+# the file system behind the program, for tools that unpack the AppImage
+backhand = { version = "0.25.5", default-features = false, features = ["gzip"] }
+eframe = { version = "0.38.1", default-features = false, features = ["glow", "x11", "wayland", "accesskit", "clipboard", "system_fonts"] }
+egui = { version = "0.38.1", default-features = false }
+# the window where OpenGL doesn't work, with the same parts that eframe uses
+egui-winit = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
+egui_system_font_provider = { version = "0.38.1", default-features = false }
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
+winit = { version = "0.30.13", default-features = false }
+# bringing the window to the front, and asking who draws its frame. winit has these in it anyway
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# the drawings of the crew
+resvg = { version = "0.51", default-features = false }
+# the small pictures of games
+zune-jpeg = "0.5"
+
+[dev-dependencies]
+crew = { workspace = true, features = ["testing"] }
+egui_kittest = { version = "0.38.1", default-features = false }
+sha2.workspace = true
+tempfile.workspace = true
+# a desktop that only listens
+wayland-protocols = { version = "0.32", features = ["client", "server", "staging"] }
+wayland-server = "0.31"
+
+[lints]
+workspace = true

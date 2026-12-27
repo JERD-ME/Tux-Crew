@@ -1,0 +1,20 @@
+[package]
+name = "crew-helper"
+description = "The part of Tux Crew that runs as root: a fixed list of actions, one on each line of its input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+crew-base.workspace = true
+libc.workspace = true
+nix = { workspace = true, features = ["dir", "sched"] }
+serde_json.workspace = true
+sha2.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

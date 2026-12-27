@@ -1,0 +1,407 @@
+// Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
+//! The page Network: devices, Wi-Fi in reach, saved connections and VPN, encrypted DNS, and the address that Wi-Fi shows. NetworkManager does it.
+
+use crew::network::{self, Connection, Device, Dns, ETHERNET, PROVIDERS, Spot, Tls};
+use crew::pc::Stopper;
+use crew::step::{Fix, Job};
+use crew::system::Pm;
+use crew::text::capital;
+use crew::tr;
+
+use super::Pages;
+use crate::bridge::Bridge;
+use crate::output::Part;
+use crate::picker::Wanted;
+use crate::tools::{Button, Face, Field, Form, Found, List, ListPage, Missing, Next, Read, Shade, Thing, Tool, Wide, install_hint};
+
+pub type Network = ListPage<Wires>;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Act {
+    Connect,
+    Disconnect,
+    Forget,
+    Dns,
+    Address,
+    Hidden,
+    Import,
+    WifiOn,
+    WifiOff,
+}
+
+#[derive(Clone)]
+pub enum Item {
+    Device(Device),
+    Spot(Spot),
+    Saved(Connection),
+}
+
+#[derive(Default)]
+pub struct Wires {
+    /// Can names be looked up encrypted here?
+    resolved: bool,
+}
+
+fn kind(name: &str) -> String {
+    match name {
+        "ethernet" | ETHERNET => tr!("Cable"),
+        "wifi" | network::WIFI => tr!("Wi-Fi"),
+        "vpn" | "wireguard" => "VPN".into(),
+        "bridge" => tr!("Bridge for virtual machines"),
+        "gsm" | "cdma" => tr!("Mobile network"),
+        "bluetooth" | "bt" => "Bluetooth".into(),
+        other => other.into(),
+    }
+}
+
+fn state(d: &Device) -> String {
+    match d.state.split(' ').next().unwrap_or_default() {
+        "connected" if d.uses.is_empty() => tr!("Connected"),
+        "connected" => tr!("Connected: {name}", name = d.uses),
+        "connecting" => tr!("Connecting"),
+        "disconnected" => tr!("Not connected"),
+        "unavailable" if d.kind == "ethernet" => tr!("No cable"),
+        "unavailable" => tr!("Off"),
+        "unmanaged" => tr!("Left alone by NetworkManager"),
+        _ => d.state.clone(),
+    }
+}
+
+fn device(d: &Device) -> Thing<Wires> {
+    let address = d.facts.iter().find(|(name, _)| *name == tr!("Address")).map(|(_, value)| value.clone()).unwrap_or_default();
+    let more: Vec<String> = d.facts.iter().map(|(name, value)| format!("{name}: {value}")).collect();
+    let connected = d.state == "connected";
+    let real = matches!(d.kind.as_str(), "ethernet" | "wifi" | "gsm" | "wireguard" | "tun");
+    Thing::new(format!("device {}", d.name), [format!("{} ({})", kind(&d.kind), d.name), state(d), address])
+        .group(tr!("Devices"))
+        .shade(if connected { Shade::Plain } else { Shade::Dim })
+        .more(more.join("\n"))
+        .can(Item::Device(d.clone()), if connected && real { vec![Act::Disconnect] } else { vec![] })
+}
+
+fn spot(s: &Spot) -> Thing<Wires> {
+    let guard = if s.guard.is_empty() { tr!("no password, not encrypted") } else { s.guard.clone() };
+    let mut words = vec![guard];
+    if s.on {
+        words.insert(0, tr!("Connected"));
+    } else if s.saved.is_some() {
+        words.push(tr!("known"));
+    }
+    let more = match () {
+        () if s.of_a_company() && s.saved.is_none() => {
+            tr!("This network wants a name or a certificate too. Connect to it once in the network settings of your desktop.")
+        }
+        () if s.guard.is_empty() => tr!("Everybody nearby can read along what isn't encrypted by itself. A VPN helps."),
+        () if s.guard.contains("WEP") => tr!("WEP was broken long ago: nearly the same as no password."),
+        () => String::new(),
+    };
+    let can = match () {
+        () if s.on => vec![Act::Disconnect],
+        () if s.of_a_company() && s.saved.is_none() => vec![],
+        () => vec![Act::Connect],
+    };
+    let shade = if s.guard.is_empty() || s.guard == "WEP" { Shade::Warn } else { Shade::Plain };
+    Thing::new(format!("spot {}", s.name), [s.name.clone(), capital(&words.join(", ")), format!("{} %", s.signal)])
+        .group(tr!("Wi-Fi in reach"))
+        .shade(shade)
+        .more(more)
+        .can(Item::Spot(s.clone()), can)
+}
+
+fn dns_words(dns: &Dns) -> String {
+    let who = network::provider(dns).map(String::from).or_else(|| dns.servers.first().map(|s| s.split('#').next().unwrap_or(s).to_string()));
+    match (dns.ask, who) {
+        (Tls::Always, Some(who)) => tr!("DNS encrypted, {who}", who),
+        (Tls::Always, None) => tr!("DNS encrypted"),
+        (Tls::IfPossible, Some(who)) => tr!("DNS encrypted if possible, {who}", who),
+        (Tls::IfPossible, None) => tr!("DNS encrypted if possible"),
+        (Tls::No, Some(who)) => tr!("DNS not encrypted, {who}", who),
+        (Tls::No, None) => String::new(),
+    }
+}
+
+fn address_words(c: &Connection) -> String {
+    match c.address() {
+        "stable" => tr!("made-up address"),
+        "random" => tr!("new address each time"),
+        "permanent" => tr!("real address"),
+        "" | "preserve" => String::new(),
+        _ => tr!("address set by hand"),
+    }
+}
+
+fn saved(c: &Connection, resolved: bool) -> Thing<Wires> {
+    let on = if c.on { tr!("Connected") } else { tr!("Not connected") };
+    let extra: Vec<String> =
+        [dns_words(&c.dns()), if c.wifi() { address_words(c) } else { String::new() }].into_iter().filter(|word| !word.is_empty()).collect();
+    let usual = c.wifi() || c.kind == ETHERNET;
+    let mut can = vec![];
+    if usual || c.vpn() {
+        can.push(if c.on { Act::Disconnect } else { Act::Connect });
+        can.push(Act::Forget);
+    }
+    if usual && resolved {
+        can.push(Act::Dns);
+    }
+    if c.wifi() {
+        can.push(Act::Address);
+    }
+    Thing::new(format!("saved {}", c.uuid), [format!("{} ({})", c.name, kind(&c.kind)), on, capital(&extra.join(", "))])
+        .group(tr!("Saved connections"))
+        .shade(if c.on { Shade::Plain } else { Shade::Dim })
+        .can(Item::Saved(c.clone()), can)
+}
+
+/// A step with the user's own rights. Where they aren't enough, the system asks for the password itself.
+fn step(title: String, note: impl Into<Part>, work: Job, stop: Option<Stopper>) -> Fix {
+    let note = note.into();
+    let grave = matches!(note, Part::Warn(_));
+    Fix { record: "tool".into(), group: String::new(), grave, stop, ..Fix::own("network", title, note.text(), work) }
+}
+
+fn run(words: &[&str], title: String, note: impl Into<Part>) -> Next {
+    let stopper = Stopper::default();
+    step(title, note, network::simple(words, stopper.clone()), Some(stopper)).into()
+}
+
+fn connect(name: &str, uuid: &str) -> Next {
+    let stopper = Stopper::default();
+    let work = network::simple(&["--wait", "60", "connection", "up", "uuid", uuid], stopper.clone());
+    Fix { free: true, record: String::new(), ..step(tr!("Connect to {name}", name), String::new(), work, Some(stopper)) }.into()
+}
+
+fn join(name: &str, password: &str, hidden: bool) -> Next {
+    let stopper = Stopper::default();
+    let work = network::join(name.into(), password.into(), hidden, stopper.clone());
+    let open = Part::Warn(tr!("This network has no password. Everybody nearby can read along what isn't encrypted by itself."));
+    let note = if password.is_empty() { open } else { String::new().into() };
+    Fix { free: !password.is_empty(), record: String::new(), ..step(tr!("Connect to {name}", name), note, work, Some(stopper)) }.into()
+}
+
+impl Tool for Wires {
+    type Act = Act;
+    type Item = Item;
+    type Seen = bool;
+
+    fn page(pages: &mut Pages) -> &mut Network {
+        &mut pages.network
+    }
+
+    fn face(&self) -> Face<Act> {
+        Face {
+            name: tr!("Network"),
+            columns: vec![(tr!("What"), Wide::Rest(230.0)), (tr!("State"), Wide::Rest(230.0)), (tr!("More"), Wide::Rest(210.0))],
+            lead: tr!("How this PC is connected, and who can follow which websites it asks for."),
+            find: String::new(),
+            buttons: vec![
+                Button::line(Act::Connect, tr!("Connect")),
+                Button::line(Act::Disconnect, tr!("Disconnect…")),
+                Button::line(Act::Dns, tr!("Encrypted DNS…")),
+                Button::line(Act::Address, tr!("Wi-Fi address…")),
+                Button::line(Act::Forget, tr!("Forget…")),
+                Button::sometimes(Act::WifiOn, tr!("Turn Wi-Fi on")),
+                Button::sometimes(Act::WifiOff, tr!("Turn Wi-Fi off…")),
+                Button::sometimes(Act::Hidden, tr!("Hidden network…")),
+                Button::sometimes(Act::Import, tr!("Add a VPN from a file…")),
+            ],
+        }
+    }
+
+    fn read(&self) -> Read<Wires> {
+        Box::new(|work, _| {
+            let Some(net) = network::read(&work.pc) else {
+                let packages = [(Pm::Apt, "network-manager"), (Pm::Pacman, "networkmanager"), (Pm::None, "NetworkManager")];
+                let missing = Missing {
+                    what: tr!("NetworkManager doesn't connect this PC, and this page only works with it."),
+                    how: install_hint(work.system.pm, &packages),
+                };
+                return Ok(Found { missing: Some(missing), ..Found::default() });
+            };
+            let mut things: Vec<Thing<Wires>> = net.devices.iter().map(device).collect();
+            things.extend(net.spots.iter().map(spot));
+            things.extend(net.connections.iter().map(|c| saved(c, net.resolved)));
+            let mut can = vec![Act::Import];
+            can.extend(match net.radio {
+                Some(true) => vec![Act::WifiOff, Act::Hidden],
+                Some(false) => vec![Act::WifiOn],
+                None => vec![],
+            });
+            let note = if net.resolved {
+                String::new()
+            } else {
+                tr!("Encrypted DNS can't be set up here: it needs systemd-resolved, which doesn't look names up on this PC.")
+            };
+            Ok(Found { things, note, can, seen: net.resolved, ..Found::default() })
+        })
+    }
+
+    fn took(&mut self, resolved: bool) {
+        self.resolved = resolved;
+    }
+
+    fn press(&mut self, act: Act, item: Option<&Item>, _: &List<Wires>, bridge: &mut Bridge) -> Next {
+        let password = || Field::secret("password", tr!("Password of the network"));
+        match (act, item) {
+            (Act::Connect, Some(Item::Saved(c))) => connect(&c.name, &c.uuid),
+            (Act::Connect, Some(Item::Spot(s))) => match &s.saved {
+                Some(uuid) => connect(&s.name, uuid),
+                None if s.guard.is_empty() => join(&s.name, "", false),
+                None => Next::Fill(Form::new(tr!("Connect to {name}", name = s.name), tr!("Connect"), vec![password()])),
+            },
+            (Act::Disconnect, Some(Item::Saved(c))) => run(
+                &["connection", "down", "uuid", &c.uuid],
+                tr!("Disconnect {name}", name = c.name),
+                tr!("It isn't used again until you connect it, or start the PC again."),
+            ),
+            (Act::Disconnect, Some(Item::Spot(s))) => match &s.saved {
+                Some(uuid) => run(
+                    &["connection", "down", "uuid", uuid],
+                    tr!("Disconnect {name}", name = s.name),
+                    tr!("It isn't used again until you connect it, or start the PC again."),
+                ),
+                None => Next::Say(tr!("The settings of this connection aren't saved. End it at the line of the network card instead.")),
+            },
+            (Act::Disconnect, Some(Item::Device(d))) => run(
+                &["device", "disconnect", &d.name],
+                tr!("Disconnect {name}", name = d.name),
+                tr!("It isn't used again until you connect it, or start the PC again."),
+            ),
+            (Act::Forget, Some(Item::Saved(c))) => {
+                let mut note = tr!("Its password and settings are gone after that. This can't be undone.");
+                if c.on {
+                    note = tr!("You are connected with it now, and that ends right away.") + "\n" + &note;
+                }
+                run(&["connection", "delete", "uuid", &c.uuid], tr!("Forget {name}", name = c.name), Part::Warn(note))
+            }
+            (Act::Dns, Some(Item::Saved(c))) => {
+                let dns = c.dns();
+                let who = network::provider(&dns).map_or(if dns.servers.is_empty() { "" } else { "own" }, |name| name);
+                let mut names = vec![(tr!("The one of the network"), String::new())];
+                names.extend(PROVIDERS.iter().map(|(name, _)| (name.to_string(), name.to_string())));
+                names.push((tr!("Another one"), "own".into()));
+                let how = vec![
+                    (tr!("Always (if that fails, no website opens)"), "always".to_string()),
+                    (tr!("If possible"), "maybe".into()),
+                    (tr!("No"), "no".into()),
+                ];
+                let now = match dns.ask {
+                    Tls::Always => "always",
+                    Tls::IfPossible => "maybe",
+                    Tls::No if dns.servers.is_empty() => "always",
+                    Tls::No => "no",
+                };
+                let hint = tr!("Such as {example}", example = "9.9.9.9#dns.quad9.net");
+                let fields = vec![
+                    Field::choice("who", tr!("Who looks names up"), names).value(who),
+                    Field::text("own", tr!("Its address")).value(if who == "own" { &dns.servers[0] } else { "" }).hint(hint).only_if("who", "own"),
+                    Field::choice("how", tr!("Encrypted"), how).value(now),
+                ];
+                Next::Fill(Form::new(tr!("Encrypted DNS for {name}", name = c.name), tr!("Use it"), fields))
+            }
+            (Act::Address, Some(Item::Saved(c))) => {
+                let names = vec![
+                    (tr!("As the system does it"), String::new()),
+                    (tr!("A made-up one, always the same for this network"), "stable".to_string()),
+                    (tr!("A new one each time"), "random".into()),
+                    (tr!("The real one of the card"), "permanent".into()),
+                ];
+                let field = Field::choice("address", tr!("Address to show"), names).value(c.address());
+                Next::Fill(Form::new(tr!("Wi-Fi address in {name}", name = c.name), tr!("Use it"), vec![field]))
+            }
+            (Act::WifiOn, _) => {
+                let stopper = Stopper::default();
+                let work = network::simple(&["radio", "wifi", "on"], stopper.clone());
+                Fix { free: true, record: String::new(), ..step(tr!("Turn Wi-Fi on"), String::new(), work, Some(stopper)) }.into()
+            }
+            (Act::WifiOff, _) => run(
+                &["radio", "wifi", "off"],
+                tr!("Turn Wi-Fi off"),
+                tr!("A connection over Wi-Fi ends right away. It stays off, also after the next start, until you turn it on."),
+            ),
+            (Act::Hidden, _) => Next::Fill(Form::new(
+                tr!("Connect to a hidden network"),
+                tr!("Connect"),
+                vec![Field::text("name", tr!("Name of the network")), password()],
+            )),
+            (Act::Import, _) => {
+                let start = bridge.pc.home.join(crew::cleanup::user_folder(&bridge.pc, "DOWNLOAD", "Downloads"));
+                bridge.pick(&tr!("Add this VPN"), Wanted::File(&["conf", "ovpn"]), &start, |app, path| {
+                    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let note = tr!("All your traffic can go through its server while it is connected. Only add a VPN that you trust.");
+                    let fix = step(tr!("Add the VPN {name}", name), note, network::import(path), None);
+                    app.pages.network.run(&mut app.bridge, fix);
+                });
+                Next::Nothing
+            }
+            _ => Next::Nothing,
+        }
+    }
+
+    fn filled(&mut self, act: Act, item: Option<&Item>, form: &Form) -> Next {
+        match (act, item) {
+            (Act::Connect, Some(Item::Spot(s))) => match form.value("password") {
+                "" => Next::Say(tr!("Type the password first.")),
+                password => join(&s.name, password, false),
+            },
+            (Act::Hidden, _) => match form.value("name").trim() {
+                "" => Next::Say(tr!("Type the name first.")),
+                name => join(name, form.value("password"), true),
+            },
+            (Act::Address, Some(Item::Saved(c))) => {
+                let how = form.value("address");
+                if how == c.address() {
+                    return Next::Say(tr!("It is set like this already."));
+                }
+                let mut note = match how {
+                    "stable" | "random" => tr!(
+                        "With a made-up address, nobody can recognise this PC from one place to the next. A network that only lets known devices in then shuts it out."
+                    ),
+                    "permanent" => tr!("Every network that this PC connects to sees the same address then, and can recognise the PC by it."),
+                    _ => tr!("The settings of the system decide then whether the address is a made-up one."),
+                };
+                if c.on {
+                    note = note + " " + &tr!("The connection is gone for a moment.");
+                }
+                step(tr!("Change the Wi-Fi address in {name}", name = c.name), note, network::set_address(c.clone(), how.into()), None).into()
+            }
+            (Act::Dns, Some(Item::Saved(c))) => {
+                let who = form.value("who");
+                let servers: Vec<String> = match PROVIDERS.iter().find(|(name, _)| *name == who) {
+                    Some((_, all)) => all.iter().map(|s| s.to_string()).collect(),
+                    None if who == "own" => form.value("own").split([',', ' ']).filter(|s| !s.is_empty()).map(String::from).collect(),
+                    None => vec![],
+                };
+                if who == "own" && (servers.is_empty() || !servers.iter().all(|s| network::is_server(s))) {
+                    return Next::Say(tr!("Write its address in numbers, such as {example}", example = "9.9.9.9#dns.quad9.net"));
+                }
+                let ask = match form.value("how") {
+                    "always" => Tls::Always,
+                    "maybe" => Tls::IfPossible,
+                    _ => Tls::No,
+                };
+                let dns = Dns { servers, ask };
+                if dns == c.dns() {
+                    return Next::Say(tr!("It is set like this already."));
+                }
+                let mut note = match (ask, dns.servers.is_empty()) {
+                    (Tls::No, _) => tr!("Your provider and the network can read which websites you open."),
+                    (_, true) => tr!("Few networks can do this by themselves."),
+                    _ => tr!(
+                        "The names that this PC looks up are hidden from your provider and the network then, but {who} sees them. Your provider still sees which addresses you connect to.",
+                        who = if who == "own" { tr!("the one you chose") } else { who.into() }
+                    ),
+                };
+                note += " ";
+                note += &if c.on {
+                    tr!("The connection is gone for a moment. If no name can be looked up this way, the old setting comes back.")
+                } else {
+                    tr!(
+                        "This connection isn't in use, so this can't be tried now. If no website opens the next time you connect, choose the DNS here again."
+                    )
+                };
+                step(tr!("Change the DNS of {name}", name = c.name), note, network::set_dns(c.clone(), dns), None).into()
+            }
+            _ => Next::Nothing,
+        }
+    }
+}
