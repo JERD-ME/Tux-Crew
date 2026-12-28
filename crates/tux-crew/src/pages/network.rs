@@ -1,7 +1,8 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The page Network: devices, Wi-Fi in reach, saved connections and VPN, encrypted DNS, and the address that Wi-Fi shows. NetworkManager does it.
+//! The page Network: devices, Wi-Fi in reach, saved connections and VPN, VLANs and bonds, encrypted DNS, and the address that Wi-Fi shows. NetworkManager does it.
 
-use crew::network::{self, Connection, Device, Dns, ETHERNET, PROVIDERS, Spot, Tls};
+use crew::links::{self, BACKUP, Bond, Ip, Vlan};
+use crew::network::{self, Connection, Device, Dns, ETHERNET, Net, PROVIDERS, Spot, Tls};
 use crew::pc::Stopper;
 use crew::step::{Fix, Job};
 use crew::system::Pm;
@@ -9,6 +10,7 @@ use crew::text::capital;
 use crew::tr;
 
 use super::Pages;
+use crate::app::App;
 use crate::bridge::Bridge;
 use crate::output::Part;
 use crate::picker::Wanted;
@@ -21,10 +23,13 @@ pub enum Act {
     Connect,
     Disconnect,
     Forget,
+    Change,
     Dns,
     Address,
     Hidden,
     Import,
+    NewVlan,
+    NewBond,
     WifiOn,
     WifiOff,
 }
@@ -38,8 +43,7 @@ pub enum Item {
 
 #[derive(Default)]
 pub struct Wires {
-    /// Can names be looked up encrypted here?
-    resolved: bool,
+    net: Net,
 }
 
 fn kind(name: &str) -> String {
@@ -48,6 +52,8 @@ fn kind(name: &str) -> String {
         "wifi" | network::WIFI => tr!("Wi-Fi"),
         "vpn" | "wireguard" => "VPN".into(),
         "bridge" => tr!("Bridge for virtual machines"),
+        "vlan" => "VLAN".into(),
+        "bond" => tr!("Bond"),
         "gsm" | "cdma" => tr!("Mobile network"),
         "bluetooth" | "bt" => "Bluetooth".into(),
         other => other.into(),
@@ -130,26 +136,189 @@ fn address_words(c: &Connection) -> String {
     }
 }
 
-fn saved(c: &Connection, resolved: bool) -> Thing<Wires> {
+/// What a VLAN or a bond consists of.
+fn link_words(net: &Net, c: &Connection) -> String {
+    if let Some(vlan) = links::vlan(net, c) {
+        return tr!("Number {number} in {device}", number = vlan.number, device = vlan.parent);
+    }
+    links::bond(net, c).map(|bond| bond.cards.join(" + ")).unwrap_or_default()
+}
+
+fn saved(c: &Connection, net: &Net) -> Thing<Wires> {
     let on = if c.on { tr!("Connected") } else { tr!("Not connected") };
-    let extra: Vec<String> =
-        [dns_words(&c.dns()), if c.wifi() { address_words(c) } else { String::new() }].into_iter().filter(|word| !word.is_empty()).collect();
-    let usual = c.wifi() || c.kind == ETHERNET;
+    let link = link_words(net, c);
+    let all = [link.clone(), dns_words(&c.dns()), if c.wifi() { address_words(c) } else { String::new() }];
+    let extra: Vec<String> = all.into_iter().filter(|word| !word.is_empty()).collect();
+    let thing = Thing::new(
+        format!("saved {}", c.uuid),
+        [format!("{} ({})", c.name, kind(&c.kind)), on, if link.is_empty() { capital(&extra.join(", ")) } else { extra.join(", ") }],
+    )
+    .group(tr!("Saved connections"))
+    .shade(if c.on { Shade::Plain } else { Shade::Dim });
+    if let Some(bond) = links::bond_of(net, c) {
+        return thing.more(tr!("One of the cards of the bond {name}. It is connected, changed and forgotten together with that.", name = bond.name));
+    }
+    let made = c.vlan() || c.bond();
+    let usual = made || c.wifi() || matches!(c.kind.as_str(), ETHERNET | "gsm");
     let mut can = vec![];
     if usual || c.vpn() {
         can.push(if c.on { Act::Disconnect } else { Act::Connect });
         can.push(Act::Forget);
     }
-    if usual && resolved {
+    if made {
+        can.push(Act::Change);
+    }
+    if usual && net.resolved {
         can.push(Act::Dns);
     }
     if c.wifi() {
         can.push(Act::Address);
     }
-    Thing::new(format!("saved {}", c.uuid), [format!("{} ({})", c.name, kind(&c.kind)), on, capital(&extra.join(", "))])
-        .group(tr!("Saved connections"))
-        .shade(if c.on { Shade::Plain } else { Shade::Dim })
-        .can(Item::Saved(c.clone()), can)
+    let mode = links::bond(net, c).and_then(|bond| links::modes().into_iter().find(|(word, _)| *word == bond.mode)).map(|(_, words)| words);
+    thing.more(mode.unwrap_or_default()).can(Item::Saved(c.clone()), can)
+}
+
+/// The fields for the address in a VLAN or of a bond.
+fn address_fields(ip: &Ip) -> Vec<Field> {
+    let names = vec![
+        (tr!("The network gives it one"), "auto".to_string()),
+        (tr!("By hand"), "own".into()),
+        (tr!("None (only VLANs or virtual machines use it)"), "none".into()),
+    ];
+    let (now, address, gateway, dns) = match ip {
+        Ip::Auto => ("auto", "", "", String::new()),
+        Ip::None => ("none", "", "", String::new()),
+        Ip::Own { address, gateway, dns } => ("own", &**address, &**gateway, dns.join(" ")),
+    };
+    let such = |example: &str| tr!("Such as {example}", example);
+    vec![
+        Field::choice("ip", tr!("Address"), names).value(now).below(),
+        Field::text("address", tr!("Address and size")).value(address).hint(such("192.168.20.5/24")).only_if("ip", "own"),
+        Field::text("gateway", tr!("Way out")).value(gateway).hint(such("192.168.20.1")).only_if("ip", "own"),
+        Field::text("dns", "DNS".into()).value(&dns).hint(such("9.9.9.9")).only_if("ip", "own"),
+    ]
+}
+
+fn address_of(form: &Form) -> Result<Ip, String> {
+    match form.value("ip") {
+        "own" => Ip::own(form.value("address"), form.value("gateway"), form.value("dns")),
+        "none" => Ok(Ip::None),
+        _ => Ok(Ip::Auto),
+    }
+}
+
+fn vlan_form(net: &Net, was: Option<&Vlan>) -> Form {
+    let mut parents = links::parents(net);
+    parents.extend(was.map(|vlan| vlan.parent.clone()).filter(|one| !parents.contains(one)));
+    let now = was.cloned().unwrap_or_default();
+    let number = if was.is_some() { now.number.to_string() } else { String::new() };
+    let mut fields = vec![
+        Field::choice("parent", tr!("In the cable of"), parents.into_iter().map(|one| (one.clone(), one)).collect()).value(&now.parent),
+        Field::text("number", tr!("Number")).value(&number).hint(tr!("1 to 4094")),
+        Field::text("name", tr!("Name")).value(&now.name).hint(tr!("such as Guests")),
+    ];
+    fields.extend(address_fields(&now.ip));
+    let title = was.map_or_else(|| tr!("New VLAN"), |vlan| tr!("Change {name}", name = vlan.name));
+    Form::new(title, tr!("Go on…"), fields)
+        .note(tr!("A network of its own in the same cable. The switch or the router has to know the number too: ask who runs the network."))
+}
+
+fn bond_form(net: &Net, was: Option<(&Connection, &Bond)>) -> Form {
+    let cards = links::cards(net, was.map(|(c, _)| c));
+    let now = was.map(|(_, bond)| bond.clone()).unwrap_or_default();
+    let modes = links::modes().into_iter().map(|(word, words)| (words, word.to_string())).collect();
+    let first = std::iter::once((tr!("Any"), String::new())).chain(cards.iter().map(|card| (card.clone(), card.clone()))).collect();
+    let mut fields = vec![
+        Field::text("name", tr!("Name")).value(&now.name).hint(tr!("such as Two cables")),
+        Field::choice("mode", tr!("How they share the work"), modes).value(&now.mode),
+    ];
+    if !net.netplan {
+        fields.push(Field::choice("first", tr!("The one to use first"), first).value(&now.first).only_if("mode", BACKUP));
+    }
+    for (n, card) in cards.iter().enumerate() {
+        let tick = Field::tick(format!("card {card}"), card.clone()).value(if now.cards.contains(card) { "yes" } else { "" });
+        fields.push(if n == 0 { tick.below() } else { tick });
+    }
+    fields.extend(address_fields(&now.ip));
+    let title = was.map_or_else(|| tr!("New bond"), |(_, bond)| tr!("Change {name}", name = bond.name));
+    Form::new(title, tr!("Go on…"), fields).note(tr!("Several network cards that work as one. Tick the cards for it."))
+}
+
+/// The step for a VLAN or a bond, new or changed. note: what happens apart from that.
+fn made(title: String, note: Vec<String>, grave: bool, work: impl FnOnce(Stopper) -> Result<Job, String>) -> Next {
+    let stopper = Stopper::default();
+    let note = note.join("\n");
+    match work(stopper.clone()) {
+        Ok(work) => step(title, if grave { Part::Warn(note) } else { note.into() }, work, Some(stopper)).into(),
+        Err(why) => Next::Say(why),
+    }
+}
+
+/// Addresses that the form doesn't show, in a line for the question.
+fn others(was: Option<&Connection>, ip: &Ip) -> Vec<String> {
+    let all = was.map(links::other_addresses).unwrap_or_default().join(", ");
+    match ip {
+        _ if all.is_empty() => vec![],
+        Ip::Own { .. } => vec![tr!("Its other addresses stay: {addresses}", addresses = all)],
+        _ => vec![tr!("Its other addresses go, too: {addresses}", addresses = all)],
+    }
+}
+
+fn set_vlan(net: &Net, was: Option<&Connection>, form: &Form) -> Next {
+    let number = form.value("number").trim().parse().unwrap_or(0);
+    let ip = match address_of(form) {
+        Ok(ip) => ip,
+        Err(why) => return Next::Say(why),
+    };
+    let new = Vlan { name: form.value("name").trim().into(), parent: form.value("parent").into(), number, ip };
+    if was.is_some_and(|c| links::vlan(net, c).as_ref() == Some(&new)) {
+        return Next::Say(tr!("It is set like this already."));
+    }
+    let title = match was {
+        Some(c) => tr!("Change the VLAN {name}", name = c.name),
+        None => tr!("Set up the VLAN {number} in {device}", number, device = new.parent),
+    };
+    let note = match was {
+        Some(c) if c.on => tr!("Its connection is gone for a moment. If it doesn't work, everything is put back."),
+        Some(_) => tr!("It isn't connected now, so this can't be tried out."),
+        None => tr!(
+            "It connects right away, and at each start of the PC. If it doesn't work, it is taken away again. The other connections stay as they are."
+        ),
+    };
+    made(title, [vec![note], others(was, &new.ip)].concat(), false, |stopper| links::set_vlan(net, was, &new, stopper))
+}
+
+fn set_bond(net: &Net, was: Option<&Connection>, form: &Form) -> Next {
+    let ip = match address_of(form) {
+        Ok(ip) => ip,
+        Err(why) => return Next::Say(why),
+    };
+    let cards: Vec<String> = links::cards(net, was).into_iter().filter(|card| form.ticked(&format!("card {card}"))).collect();
+    let mode = form.value("mode").to_string();
+    let first = if mode == BACKUP { form.value("first").to_string() } else { String::new() };
+    if !first.is_empty() && !cards.contains(&first) {
+        return Next::Say(tr!("Tick {card} too, or choose another one to use first.", card = first));
+    }
+    let new = Bond { name: form.value("name").trim().into(), mode, first, cards, ip };
+    if was.is_some_and(|c| links::bond(net, c).as_ref() == Some(&new)) {
+        return Next::Say(tr!("It is set like this already."));
+    }
+    let title = match was {
+        Some(c) => tr!("Change the bond {name}", name = c.name),
+        None => tr!("Set up a bond of {cards}", cards = new.cards.join(" + ")),
+    };
+    let how = links::modes().into_iter().find(|(word, _)| *word == new.mode).map(|(_, words)| words + ".").unwrap_or_default();
+    let mut note = vec![how];
+    match was {
+        Some(c) if !c.on => note.push(tr!("It isn't connected now, so this can't be tried out.")),
+        _ => {
+            note.push(tr!("The network of this PC is gone meanwhile, and downloads break off. That can take a few minutes if it doesn't work."));
+            note.push(tr!("If the bond doesn't connect, everything is put back."));
+        }
+    }
+    note.extend(others(was, &new.ip));
+    let grave = was.is_none_or(|c| c.on);
+    made(title, note, grave, |stopper| links::set_bond(net, was, &new, stopper))
 }
 
 /// A step with the user's own rights. Where they aren't enough, the system asks for the password itself.
@@ -181,7 +350,7 @@ fn join(name: &str, password: &str, hidden: bool) -> Next {
 impl Tool for Wires {
     type Act = Act;
     type Item = Item;
-    type Seen = bool;
+    type Seen = Net;
 
     fn page(pages: &mut Pages) -> &mut Network {
         &mut pages.network
@@ -198,11 +367,14 @@ impl Tool for Wires {
                 Button::line(Act::Disconnect, tr!("Disconnect…")),
                 Button::line(Act::Dns, tr!("Encrypted DNS…")),
                 Button::line(Act::Address, tr!("Wi-Fi address…")),
+                Button::line(Act::Change, tr!("Change…")),
                 Button::line(Act::Forget, tr!("Forget…")),
                 Button::sometimes(Act::WifiOn, tr!("Turn Wi-Fi on")),
                 Button::sometimes(Act::WifiOff, tr!("Turn Wi-Fi off…")),
                 Button::sometimes(Act::Hidden, tr!("Hidden network…")),
                 Button::sometimes(Act::Import, tr!("Add a VPN from a file…")),
+                Button::sometimes(Act::NewVlan, tr!("New VLAN…")),
+                Button::sometimes(Act::NewBond, tr!("New bond…")),
             ],
         }
     }
@@ -219,8 +391,8 @@ impl Tool for Wires {
             };
             let mut things: Vec<Thing<Wires>> = net.devices.iter().map(device).collect();
             things.extend(net.spots.iter().map(spot));
-            things.extend(net.connections.iter().map(|c| saved(c, net.resolved)));
-            let mut can = vec![Act::Import];
+            things.extend(net.connections.iter().map(|c| saved(c, &net)));
+            let mut can = vec![Act::Import, Act::NewVlan, Act::NewBond];
             can.extend(match net.radio {
                 Some(true) => vec![Act::WifiOff, Act::Hidden],
                 Some(false) => vec![Act::WifiOn],
@@ -231,12 +403,12 @@ impl Tool for Wires {
             } else {
                 tr!("Encrypted DNS can't be set up here: it needs systemd-resolved, which doesn't look names up on this PC.")
             };
-            Ok(Found { things, note, can, seen: net.resolved, ..Found::default() })
+            Ok(Found { things, note, can, seen: net, ..Found::default() })
         })
     }
 
-    fn took(&mut self, resolved: bool) {
-        self.resolved = resolved;
+    fn took(&mut self, net: Net) {
+        self.net = net;
     }
 
     fn press(&mut self, act: Act, item: Option<&Item>, _: &List<Wires>, bridge: &mut Bridge) -> Next {
@@ -266,12 +438,30 @@ impl Tool for Wires {
                 tr!("Disconnect {name}", name = d.name),
                 tr!("It isn't used again until you connect it, or start the PC again."),
             ),
+            (Act::NewVlan, _) if links::parents(&self.net).is_empty() => {
+                Next::Say(tr!("A VLAN is in the cable of a network card, and this PC has none that NetworkManager looks after."))
+            }
+            (Act::NewVlan, _) => Next::Fill(vlan_form(&self.net, None)),
+            (Act::NewBond, _) => match &links::cards(&self.net, None)[..] {
+                [] | [_] => Next::Say(tr!("A bond needs at least two network cards for a cable that no other bond has. This PC doesn't have them.")),
+                _ => Next::Fill(bond_form(&self.net, None)),
+            },
+            (Act::Change, Some(Item::Saved(c))) => match (links::vlan(&self.net, c), links::bond(&self.net, c)) {
+                (Some(vlan), _) => Next::Fill(vlan_form(&self.net, Some(&vlan))),
+                (_, Some(bond)) => Next::Fill(bond_form(&self.net, Some((c, &bond)))),
+                _ => Next::Say(tr!("The settings of this connection couldn't be read. Rescan, then try again.")),
+            },
             (Act::Forget, Some(Item::Saved(c))) => {
                 let mut note = tr!("Its password and settings are gone after that. This can't be undone.");
+                let vlans = links::vlans_on(&self.net, c);
+                if !vlans.is_empty() {
+                    note = tr!("These VLANs don't work without it: {names}", names = vlans.join(", ")) + "\n" + &note;
+                }
                 if c.on {
                     note = tr!("You are connected with it now, and that ends right away.") + "\n" + &note;
                 }
-                run(&["connection", "delete", "uuid", &c.uuid], tr!("Forget {name}", name = c.name), Part::Warn(note))
+                let words = links::forget(&self.net, c);
+                run(&words.iter().map(String::as_str).collect::<Vec<_>>(), tr!("Forget {name}", name = c.name), Part::Warn(note))
             }
             (Act::Dns, Some(Item::Saved(c))) => {
                 let dns = c.dns();
@@ -347,6 +537,10 @@ impl Tool for Wires {
                 "" => Next::Say(tr!("Type the name first.")),
                 name => join(name, form.value("password"), true),
             },
+            (Act::NewVlan, _) => set_vlan(&self.net, None, form),
+            (Act::NewBond, _) => set_bond(&self.net, None, form),
+            (Act::Change, Some(Item::Saved(c))) if c.vlan() => set_vlan(&self.net, Some(c), form),
+            (Act::Change, Some(Item::Saved(c))) => set_bond(&self.net, Some(c), form),
             (Act::Address, Some(Item::Saved(c))) => {
                 let how = form.value("address");
                 if how == c.address() {
@@ -403,5 +597,10 @@ impl Tool for Wires {
             }
             _ => Next::Nothing,
         }
+    }
+
+    fn after(app: &mut App) {
+        // connections of mobile modems are here too
+        app.pages.modems.forget();
     }
 }

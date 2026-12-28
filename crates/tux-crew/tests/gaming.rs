@@ -243,7 +243,7 @@ fn another_version_of_proton() {
     rig.take("Compatibility tool", "GE-Proton9-20");
     rig.press("Go on…");
     rig.asks("Change the compatibility tool of 2 games?");
-    assert!(rig.output().contains("trouble with it: Neon Town."), "{}", rig.output());
+    assert!(rig.output().contains("an older one can have trouble") && rig.output().contains("with it: Neon Town."), "{}", rig.output());
     rig.answer("n");
 }
 

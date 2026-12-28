@@ -1,50 +1,20 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The crew: a penguin for every section of the menu, drawn for this app. They have the one colour of the old screen, or are black, white and yellow.
+//! The crew: a penguin for every section of the menu, drawn for this app. They are black, white and yellow.
 
 use crew::tr;
 use egui::{Color32, ColorImage, Context, Id, Rect, TextureHandle, TextureOptions, Ui, pos2, vec2};
 use resvg::{tiny_skia, usvg};
 
-use crate::look::{Inks, Look, one_colour};
+use crate::look::{Inks, Look};
+use crate::menu;
 
 /// The colours in the files, in the order of `Inks`.
 const INKS: [&str; 7] = ["#5df08c", "#1f7a3f", "#07110a", "#f7b835", "#d3962b", "#6e7276", "#565a5e"];
 
 macro_rules! art { ($($name:literal),+ $(,)?) => { [$(($name, include_str!(concat!("../art/", $name, ".svg")))),+] }; }
-const ART: [(&str, &str); 16] = art![
-    "crew",
-    "doctor",
-    "janitor",
-    "guard",
-    "watchman",
-    "mechanic",
-    "operator",
-    "butler",
-    "head-doctor",
-    "head-janitor",
-    "head-guard",
-    "head-watchman",
-    "head-mechanic",
-    "head-operator",
-    "head-butler",
-    "head-settings",
-];
+const ART: [(&str, &str); 8] = art!["crew", "doctor", "janitor", "guard", "watchman", "mechanic", "operator", "butler",];
 
 const ICON: &str = include_str!("../art/icon.svg");
-
-/// What each one does. The names are those of the sections in the menu.
-pub fn job(section: &str) -> String {
-    match section {
-        "DOCTOR" => tr!("finds out what's wrong, and fixes it"),
-        "JANITOR" => tr!("cleans up"),
-        "GUARD" => tr!("keeps strangers out"),
-        "WATCHMAN" => tr!("shows what the PC is doing"),
-        "MECHANIC" => tr!("sets up the machine"),
-        "OPERATOR" => tr!("keeps you connected"),
-        "BUTLER" => tr!("takes care of things on time"),
-        _ => String::new(),
-    }
-}
 
 fn hex(c: Color32) -> String {
     format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
@@ -83,32 +53,20 @@ fn texture(ctx: &Context, name: &str, inks: Inks, high: f32) -> Option<TextureHa
 
 /// The one whose section is open, or all of them.
 pub fn show(ui: &mut Ui, look: &Look, section: &str, high: f32) {
-    let known = !job(section).is_empty();
+    let known = menu::SECTIONS.contains(&section);
     let name = if known { section.to_lowercase() } else { "crew".into() };
     let Some(picture) = texture(ui.ctx(), &name, look.shades.crew, high) else { return };
     let size = picture.resolution_vec2();
     let (rect, seen) = ui.allocate_exact_size(vec2((high * size.x / size.y).round(), high), egui::Sense::hover());
-    let words = if known {
-        tr!("A penguin: {name}", name = crate::rows::name_in(look, section))
-    } else {
-        tr!("Three penguins: a doctor, a janitor and a guard")
-    };
+    let words =
+        if known { tr!("A penguin: {name}", name = crew::words::page_name(section)) } else { tr!("Three penguins: a doctor, a janitor and a guard") };
     seen.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &words));
     ui.painter().image(picture.id(), rect, WHOLE, Color32::WHITE);
 }
 
 const WHOLE: Rect = Rect { min: pos2(0.0, 0.0), max: pos2(1.0, 1.0) };
 
-/// The head of the one who works in a section, for the menu. chosen: on the line that is chosen.
-pub fn head(ui: &Ui, look: &Look, section: &str, place: Rect, chosen: bool) {
-    let s = &look.shades;
-    let inks = if chosen { one_colour(s.bg, s.dim, s.fg) } else { s.crew };
-    if let Some(picture) = texture(ui.ctx(), &format!("head-{}", section.to_lowercase()), inks, place.height()) {
-        ui.painter().image(picture.id(), place, WHOLE, Color32::WHITE);
-    }
-}
-
-/// The picture of the window in the desktop's lists. It doesn't belong to a look.
+/// The picture of the window in the desktop's lists.
 pub fn icon() -> egui::IconData {
     icon_of(128)
 }
@@ -130,7 +88,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_drawing_has_only_the_colours_of_the_screen() {
+    fn every_drawing_has_only_the_colours_it_is_given() {
         let inks = [200, 100, 20, 190, 110, 120, 30].map(|red| Color32::from_rgb(red, 0, 0));
         for (name, _) in ART {
             let picture = draw(name, inks, 60).expect(name);
@@ -140,11 +98,26 @@ mod tests {
         }
     }
 
+    /// The one beside a notification, and the one in the menu, are the same penguin.
+    #[test]
+    fn the_icon_is_the_same_everywhere() {
+        let crew = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../crew");
+        assert_eq!(std::fs::read_to_string(crew.join("icon.svg")).unwrap(), ICON);
+        let tree = usvg::Tree::from_str(ICON, &usvg::Options::default(), &usvg::Resolvers::default()).unwrap();
+        let mut drawn = tiny_skia::Pixmap::new(256, 256).unwrap();
+        let scale = 256.0 / tree.size().width();
+        resvg::render(&tree, tiny_skia::Transform::from_scale(scale, scale), &mut drawn.as_mut());
+        let saved = crate::image::Picture::read(&crew.join("icon.png")).unwrap();
+        assert_eq!((saved.wide, saved.high), (256, 256));
+        let far = drawn.data().chunks_exact(4).zip(&saved.dots).filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8)).count();
+        assert!(far < 256, "{far} dots differ: draw icon.png anew from icon.svg");
+    }
+
     /// A black body, a white belly, a yellow beak and yellow feet.
     #[test]
     fn a_penguin_looks_like_one() {
         let [body, belly, feet, beak] = [1, 0, 3, 4];
-        for (name, _) in ART.iter().filter(|(name, _)| !name.starts_with("head-")) {
+        for (name, _) in &ART {
             let dots = |ink: usize| {
                 let mut inks: Inks = [Color32::BLACK; 7];
                 inks[ink] = Color32::RED;

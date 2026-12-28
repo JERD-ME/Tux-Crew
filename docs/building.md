@@ -76,7 +76,7 @@ These are safe anywhere. Nothing outside a temporary folder is changed, and no w
 The pictures of the pages, all with made-up data:
 
 ```sh
-cargo run --example pictures <folder>                                                                    # Check-up, in every look
+cargo run --example pictures <folder>                                                                    # Check-up, light and dark
 TUX_CREW_PICTURES=<folder> cargo test -p tux-crew                                                        # the other pages
 TUX_CREW_LANGUAGE=de TUX_CREW_PICTURES=<folder> cargo test -p tux-crew --test network -- --test-threads=1    # in German
 ```

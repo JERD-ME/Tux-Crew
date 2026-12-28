@@ -20,20 +20,6 @@ pub struct Bytes(f64);
 macro_rules! bytes { ($($kind:ty),+) => { $(impl From<$kind> for Bytes { fn from(n: $kind) -> Bytes { Bytes(n as f64) } })+ }; }
 bytes!(u8, u16, u32, u64, usize, i32, i64, isize, f32, f64);
 
-/// A number with up to six digits, and without zeros at the end that say nothing: "0.5", "1234.57", "1.5e+07"
-pub fn general(n: f64) -> String {
-    if n == 0.0 || !n.is_finite() {
-        return if n == 0.0 { "0".into() } else { n.to_string() };
-    }
-    let short = |text: String| if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_string() } else { text };
-    let rounded = format!("{n:.5e}"); // rounding can make it a digit longer
-    let (digits, power) = rounded.split_once('e').unwrap_or((&rounded, "0"));
-    match power.parse::<i32>().unwrap_or(0) {
-        power @ -4..=5 => short(format!("{n:.*}", (5 - power) as usize)),
-        power => format!("{}e{}{:02}", short(digits.into()), if power < 0 { '-' } else { '+' }, power.abs()),
-    }
-}
-
 /// The words of the system for what went wrong: "No such file or directory"
 pub fn reason(e: &io::Error) -> String {
     match e.raw_os_error() {
@@ -304,12 +290,6 @@ mod tests {
             [human(0), human(1023), human(1536), human(1u64 << 20), human(1610612736u64), human(3u64 << 40)],
             ["0 B", "1023 B", "2 KB", "1.0 MB", "1.5 GB", "3.0 TB"]
         );
-    }
-
-    #[test]
-    fn numbers_with_few_digits() {
-        let all = [0.0, 0.5, 16.0, 1234.5678, 999999.5, 15_000_000.0, 0.00001234, -2.50, 100.0];
-        assert_eq!(all.map(general), ["0", "0.5", "16", "1234.57", "1e+06", "1.5e+07", "1.234e-05", "-2.5", "100"]);
     }
 
     #[test]

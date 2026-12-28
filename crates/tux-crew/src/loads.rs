@@ -20,8 +20,7 @@ use crate::look::{Look, worn};
 
 /// The most readings of a graph that comes with its own past.
 const POINTS: usize = 60;
-/// The least room for one reading, in a graph of bars and in one with a line. Where there is less, several are drawn as one.
-const BAR: f32 = 1.5;
+/// The least room for one reading. Where there is less, several are drawn as one.
 const DOT: f32 = 1.0;
 /// The least height of the first look, and with one part open.
 pub const LOW: f32 = 100.0;
@@ -167,41 +166,12 @@ fn fill(mesh: &mut Mesh, place: Rect, pattern: Pattern, shade: Color32) {
 }
 
 /// What is behind a graph: clearly less than the graph itself, and clearly more than nothing.
-fn behind(retro: bool, shade: Color32) -> Color32 {
-    shade.gamma_multiply(if retro { 0.38 } else { 0.18 })
+fn behind(shade: Color32) -> Color32 {
+    shade.gamma_multiply(0.18)
 }
 
-/// The newest at the right. The second part of a value is on top of the first. Nothing is drawn where nothing was read.
-fn bars(mesh: &mut Mesh, room: Rect, past: &Values, full: f64, shade: Color32) {
-    let (reads, points) = past.fitting(room.width(), BAR);
-    let step = room.width() / points as f32;
-    let wide = (step.floor() - 1.0).max(1.0);
-    for (n, read) in reads.iter().rev().enumerate().take(points) {
-        let Some(amount) = read.amount.filter(|_| full > 0.0) else { continue };
-        let high = (room.height() * (amount / full).clamp(0.0, 1.0) as f32).round();
-        let left = (room.right() - (n + 1) as f32 * step).round();
-        let part = |from: f32, to: f32| Rect::from_min_max(pos2(left, room.bottom() - from), pos2(left + wide, room.bottom() - to));
-        let back = (room.height() * (read.behind / full).clamp(0.0, 1.0) as f32).round();
-        if back > high {
-            mesh.add_colored_rect(part(back, high), behind(true, shade));
-        }
-        if amount <= 0.0 {
-            continue;
-        }
-        let top = (high * (read.second / amount).clamp(0.0, 1.0) as f32).round();
-        if high > top {
-            mesh.add_colored_rect(part(high - top, 0.0), shade);
-        }
-        let mut y = 0.0;
-        while y < top {
-            // lying stripes here: the bars themselves stand upright
-            mesh.add_colored_rect(part(high - top + (y + 1.0).min(top), high - top + y), shade);
-            y += 3.0;
-        }
-    }
-}
-
-/// The same as a line with its area, for the look of the desktop. shade: of the line, and ground: of the area.
+/// A line with its area, the newest at the right. The second part of a value is on top of the first. Nothing is drawn where nothing was read.
+/// shade: of the line, and ground: of the area.
 fn curves(room: Rect, past: &Values, full: f64, shade: Color32, ground: Color32) -> Vec<Shape> {
     let mut shapes = vec![];
     if full <= 0.0 {
@@ -225,7 +195,7 @@ fn curves(room: Rect, past: &Values, full: f64, shade: Color32, ground: Color32)
             for pair in line.windows(2) {
                 let from = area.vertices.len() as u32;
                 for at in [pair[0], pair[1], pos2(pair[1].x, room.bottom()), pos2(pair[0].x, room.bottom())] {
-                    area.colored_vertex(at, behind(false, ground));
+                    area.colored_vertex(at, behind(ground));
                 }
                 area.add_triangle(from, from + 1, from + 2);
                 area.add_triangle(from, from + 2, from + 3);
@@ -272,7 +242,7 @@ fn curves(room: Rect, past: &Values, full: f64, shade: Color32, ground: Color32)
 /// The shapes of the graphs, for as long as they stay the same.
 #[derive(Default)]
 struct Drawn {
-    kept: HashMap<String, (Rect, Color32, bool, Vec<Shape>)>,
+    kept: HashMap<String, (Rect, Color32, Vec<Shape>)>,
 }
 
 impl Drawn {
@@ -281,21 +251,13 @@ impl Drawn {
         if !ui.is_rect_visible(place) {
             return;
         }
-        let same = |k: &(Rect, Color32, bool, Vec<Shape>)| k.0 == place && k.1 == shade && k.2 == look.retro;
+        let same = |k: &(Rect, Color32, Vec<Shape>)| k.0 == place && k.1 == shade;
         if !self.kept.get(name).is_some_and(same) {
             let mut shapes = vec![];
-            let mut mesh = Mesh::default();
             for (room, past, full) in what() {
-                if look.retro {
-                    bars(&mut mesh, room, &past, full, shade);
-                } else {
-                    shapes.extend(curves(room, &past, full, shade, look.area(shade)));
-                }
+                shapes.extend(curves(room, &past, full, shade, look.area(shade)));
             }
-            if !mesh.is_empty() {
-                shapes.push(Shape::Mesh(Arc::new(mesh)));
-            }
-            self.kept.insert(name.into(), (place, shade, look.retro, shapes));
+            self.kept.insert(name.into(), (place, shade, shapes));
         }
         if let Some((.., shapes)) = self.kept.get(name) {
             ui.painter().with_clip_rect(place.intersect(ui.clip_rect())).extend(shapes.iter().cloned());
@@ -340,12 +302,10 @@ fn swatch(ui: &Ui, place: Rect, pattern: Pattern, shade: Color32, edge: Color32)
     ui.painter().rect_stroke(place, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
 }
 
-/// The frame of a graph: in its colour where each part has one, and stronger with the mouse or the keyboard on it.
+/// The frame of a graph: in its colour, and stronger with the mouse or the keyboard on it.
 fn edge(look: &Look, shade: Color32, near: bool) -> Stroke {
     match near {
-        true if look.retro => Stroke::new(1.0, look.shades.hi),
         true => Stroke::new(2.0, shade),
-        false if look.retro => Stroke::new(1.0, look.shades.line),
         false => Stroke::new(1.0, look.shades.raised.lerp_to_gamma(shade, 0.7)),
     }
 }
@@ -393,11 +353,11 @@ fn drawing(ui: &Ui, drawn: &mut Drawn, id: &str, place: Rect, load: &Load, way: 
     let look = worn(ui);
     let (near, shade) = (way.near, look.graph(way.kind));
     let (s, line, p) = (&look.shades, look.line, ui.painter());
-    let name = look.loud(&load.name);
+    let name = &load.name;
     let measure = |words: &str| letters(ui, words, look.font(), s.dim, f32::INFINITY, false).size().x;
     let wide = place.width();
     let narrow = measure(&format!("{name}  {}", load.words)) > wide; // then the reading needs the second line
-    let title = letters(ui, &name, look.font(), if near { s.hi } else { s.dim }, wide, near);
+    let title = letters(ui, name, look.font(), if near { s.fg } else { s.dim }, wide, near);
     let mut whole = !title.elided;
     p.galley(place.min, title, s.dim);
     let second = Rect::from_min_size(place.min + vec2(0.0, line), vec2(wide, line));
@@ -411,7 +371,7 @@ fn drawing(ui: &Ui, drawn: &mut Drawn, id: &str, place: Rect, load: &Load, way: 
         }
         None if behind_fits => {
             let area = look.area(shade);
-            let faint = behind(look.retro, area);
+            let faint = behind(area);
             let edge = if area == shade { faint } else { shade.gamma_multiply(0.5) };
             let shades = [(Pattern::Solid, area, shade), (Pattern::Solid, faint, edge)];
             let words = [load.more.as_str(), load.behind.as_ref().map_or("", |b| &b.words)];
@@ -427,9 +387,9 @@ fn drawing(ui: &Ui, drawn: &mut Drawn, id: &str, place: Rect, load: &Load, way: 
     // rather small than cut off: "0.0 MB/" isn't a reading
     let needed = measure(&load.words);
     let font = if needed > wide { FontId { size: (look.letters * wide / needed).floor().max(8.0), ..look.font() } } else { look.font() };
-    let words = letters(ui, &load.words, font, s.hi, f32::INFINITY, false);
+    let words = letters(ui, &load.words, font, s.fg, f32::INFINITY, false);
     let at = if narrow { second.min } else { pos2(place.right() - words.size().x, place.top()) };
-    p.galley(at.round(), words, s.hi);
+    p.galley(at.round(), words, s.fg);
     if way.opens {
         lines = 2.0; // all are the same in the first look
     }
@@ -976,20 +936,6 @@ mod tests {
     }
 
     #[test]
-    fn bars_stay_in_their_place() {
-        let room = Rect::from_min_size(pos2(10.0, 20.0), vec2(600.0, 100.0));
-        let mut mesh = Mesh::default();
-        let past = some((0..80).map(|n| Read { behind: f64::from(n) * 9.0, ..read(f64::from(n) * 5.0, f64::from(n)) }).collect());
-        bars(&mut mesh, room, &past, 100.0, Color32::WHITE);
-        assert!(!mesh.is_empty() && room.expand(0.5).contains_rect(mesh.calc_bounds()), "{:?}", mesh.calc_bounds());
-        // the second part has gaps, so that it isn't only told apart by its colour
-        let (mut one, mut two) = (Mesh::default(), Mesh::default());
-        bars(&mut one, room, &some(vec![read(50.0, 0.0)]), 100.0, Color32::WHITE);
-        bars(&mut two, room, &some(vec![read(50.0, 25.0)]), 100.0, Color32::WHITE);
-        assert!(one.vertices.len() == 4 && two.vertices.len() > 20);
-    }
-
-    #[test]
     fn something_faint_behind_it() {
         let room = Rect::from_min_size(Pos2::ZERO, vec2(590.0, 100.0));
         let shade = Color32::from_rgb(200, 100, 0);
@@ -999,18 +945,9 @@ mod tests {
         };
         for (allocated, high) in [(75.0, 75.0), (250.0, 100.0)] {
             let past = some(vec![Read { behind: allocated, ..read(40.0, 0.0) }; 5]);
-            let mut mesh = Mesh::default();
-            bars(&mut mesh, room, &past, 100.0, shade);
-            assert_eq!((highest(&mesh, shade), highest(&mesh, behind(true, shade))), (40.0, high));
             let shapes = curves(room, &past, 100.0, shade, shade);
             let Some(Shape::Mesh(first)) = shapes.first() else { panic!("{shapes:?}") }; // the one behind is drawn first
-            assert!((highest(first, behind(false, shade)) - high).abs() <= 1.0 && shapes.len() == 4);
-        }
-        // less than what is in use, and none at all
-        for allocated in [20.0, 0.0] {
-            let mut mesh = Mesh::default();
-            bars(&mut mesh, room, &some(vec![Read { behind: allocated, ..read(40.0, 0.0) }]), 100.0, shade);
-            assert_eq!(highest(&mesh, behind(true, shade)), 0.0);
+            assert!((highest(first, behind(shade)) - high).abs() <= 1.0 && shapes.len() == 4);
         }
     }
 

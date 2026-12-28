@@ -100,14 +100,19 @@ impl Own {
 
     /// The same, but it doesn't have to be text.
     pub fn bytes(&self, name: &str) -> io::Result<Vec<u8>> {
+        self.up_to(LONGEST, name)
+    }
+
+    /// The same, for a file that can be longer than others.
+    pub fn up_to(&self, most: u64, name: &str) -> io::Result<Vec<u8>> {
         let file = std::fs::File::from(openat(&self.fd, name, FILE, Mode::empty())?);
         let about = fstat(&file)?;
         is_ours(&about)?;
-        if about.st_mode & SFlag::S_IFMT.bits() != SFlag::S_IFREG.bits() || about.st_size as u64 > LONGEST {
+        if about.st_mode & SFlag::S_IFMT.bits() != SFlag::S_IFREG.bits() || about.st_size as u64 > most {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let mut bytes = vec![];
-        file.take(LONGEST).read_to_end(&mut bytes)?;
+        file.take(most).read_to_end(&mut bytes)?;
         Ok(bytes)
     }
 

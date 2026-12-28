@@ -21,7 +21,7 @@ pub const MARK: u8 = 0x1d;
 const WHOLE: usize = 4000;
 
 /// Their answers can hold passwords, or what somebody has copied. Only the command is shown. A word stands anywhere in the command.
-const PRIVATE: [&[&str]; 18] = [
+const PRIVATE: [&[&str]; 19] = [
     &["cliphist"],
     &["gpaste-client"],
     &["copyq"],
@@ -42,6 +42,8 @@ const PRIVATE: [&[&str]; 18] = [
     // who signed in, from where, and what somebody typed as a name by mistake
     &["journalctl", "SYSLOG_FACILITY=10"],
     &["lastlog2"],
+    // the numbers of a modem and its SIM, and text messages
+    &["mmcli", "-J"],
 ];
 
 /// Somebody who shows what is typed, such as the live output.

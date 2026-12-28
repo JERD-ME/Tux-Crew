@@ -858,6 +858,13 @@ pub fn may_put(h: &Helper, path: &str) -> Step {
 
 /// Writes a start file. The one from before is kept in the folder of this name. mode: its rights when it is new.
 pub fn put_file(h: &Helper, kept: &str, path: &str, mode: u32, text: &[u8]) -> Step {
+    put_and_keep(h, kept, path, mode, text)?;
+    h.say(format!("The rules are in {path}."));
+    Ok(())
+}
+
+/// The same for any file of the system, and says nothing when all went well.
+pub fn put_and_keep(h: &Helper, kept: &str, path: &str, mode: u32, text: &[u8]) -> Step {
     may_put(h, path)?;
     let (folder, file) = path.rsplit_once('/').unwrap_or(("/etc", path));
     let old = h.pc.path(path).symlink_metadata();
@@ -866,9 +873,7 @@ pub fn put_file(h: &Helper, kept: &str, path: &str, mode: u32, text: &[u8]) -> S
         Err(_) => mode,
     };
     done(h, old.map(drop).or_else(|_| Own::made(&h.pc, folder).map(drop)))?;
-    done(h, Own::open(&h.pc, folder).and_then(|own| own.put(file, mode, text)))?;
-    h.say(format!("The rules are in {path}."));
-    Ok(())
+    done(h, Own::open(&h.pc, folder).and_then(|own| own.put(file, mode, text)))
 }
 
 /// The copies from before a change, and when each was made: "NAME TIME".

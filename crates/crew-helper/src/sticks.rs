@@ -3,30 +3,26 @@
 //! again here. The kernel gives the drive to nobody else meanwhile, and gives it to nobody at all as long as something uses it.
 
 use std::fs::File;
-use std::os::unix::fs::{FileTypeExt, MetadataExt};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crew_base::stick::{self, No, Stick};
+use crew_base::stick::{self, Stick};
 use crew_base::text::{human, reason};
 use crew_base::typed::{self, Said};
 use crew_base::{base64, ended};
-use nix::errno::Errno;
-use nix::fcntl::{OFlag, PosixFadviseAdvice, open, posix_fadvise};
+use nix::fcntl::{PosixFadviseAdvice, posix_fadvise};
 use nix::sys::signal::Signal;
-use nix::sys::stat::Mode;
 
+use crate::erase::{IN_USE, taken, unmount, why};
 use crate::helper::{CHANGED, Helper, Step, WRONG};
-use crate::out::name_of;
 use crate::run::{end_group, start};
 use crate::watch::Why;
 
-const IN_USE: &str = "Something still uses this drive, so nothing was written to it. Close what is open on it, and try again.";
-
 /// The group that the user's own files belong to. Without one, only the user's own rights count.
-fn group_of(h: &Helper, uid: u32) -> u32 {
+pub fn group_of(h: &Helper, uid: u32) -> u32 {
     let known = nix::unistd::User::from_uid(uid.into()).ok().flatten().map(|user| user.gid.as_raw());
     // accounts of a network are in no file, but the folder of the session is theirs
     known.or_else(|| h.pc.path(format!("/run/user/{uid}")).metadata().ok().map(|about| about.gid())).filter(|gid| *gid != 0).unwrap_or(65534)
@@ -112,51 +108,11 @@ fn traffic(h: &Helper, name: &str) -> Option<(u64, u64)> {
 /// This drive, if it is still the one that was chosen and nothing speaks against it.
 fn chosen(h: &Helper, name: &str, mark: &str) -> Result<Stick, i32> {
     let Some(stick) = stick::one(&h.pc, name) else { return h.end(WRONG, "Refused: there is no USB stick or memory card of that name.") };
-    if stick.mark != mark {
-        return h.end(CHANGED, "Another drive is in its place now, so nothing was written. Rescan first.");
+    match &stick.no {
+        _ if stick.mark != mark => h.end(CHANGED, "Another drive is in its place now, so nothing was written. Rescan first."),
+        Some(no) => h.end(WRONG, format!("Refused: {}.", why(no))),
+        None => Ok(stick),
     }
-    let why = match &stick.no {
-        None => return Ok(stick),
-        Some(No::ReadOnly) => "nothing can be written to it. Some have a switch for that".into(),
-        Some(No::Used(place)) => format!("the system uses it, at {}", name_of(place)),
-        Some(No::Swap) => "the system uses it as swap space".into(),
-        Some(No::Held(what)) => format!("something on it is at work: {what}"),
-        Some(No::AtStart(file)) => format!("{file} names it, so it belongs to this PC"),
-    };
-    h.end(WRONG, format!("Refused: {why}."))
-}
-
-/// Takes the drive, so that nobody else can use or mount it.
-fn taken(h: &Helper, stick: &Stick) -> Result<File, i32> {
-    let path = h.pc.path(format!("/dev/{}", stick.name));
-    let flags = OFlag::O_RDWR | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-    let file = match open(&path, flags, Mode::empty()) {
-        Ok(file) => File::from(file),
-        Err(Errno::EBUSY) => return h.end(ended::HELD, IN_USE),
-        Err(Errno::EROFS) => return h.end(WRONG, "Refused: nothing can be written to it. Some have a switch for that."),
-        Err(e) => return h.end(ended::FAILED, format!("The drive can't be opened: {}.", reason(&e.into()))),
-    };
-    let about = file.metadata().map_err(|_| ended::FAILED)?;
-    let number = format!("{}:{}", libc::major(about.rdev()), libc::minor(about.rdev()));
-    if !h.pc.made_up() && (!about.file_type().is_block_device() || number != stick.number) {
-        return h.end(CHANGED, "Another drive is in its place now, so nothing was written. Rescan first.");
-    }
-    Ok(file)
-}
-
-fn unmount(h: &Helper, stick: &Stick) -> Step {
-    if let Some(folder) = h.known_list()?.folders().find(|folder| stick::is_away(&h.pc, folder) && stick.could_have(&h.pc, folder)) {
-        let why = "is on your never-touch list, isn't there now, and could be on this drive. Mount it first.";
-        return h.end(ended::KEPT, format!("{} {why}", name_of(folder)));
-    }
-    h.spare(&stick.places.iter().map(|place| place.as_path()).collect::<Vec<_>>())?;
-    for place in &stick.places {
-        let Some(place) = place.to_str() else { return h.end(ended::HELD, "Unmount it first: the name of its folder isn't text.") };
-        if !h.run(&["umount", place]) {
-            return h.end(ended::HELD, IN_USE);
-        }
-    }
-    Ok(())
 }
 
 /// write-stick <drive> <its mark> <bytes of the image> <path of the image, in base64>
@@ -175,8 +131,8 @@ pub fn write_stick(h: &mut Helper, words: &[&str]) -> Step {
     if size > stick.size {
         return h.end(WRONG, format!("Refused: the image has {}, and the drive only {}.", human(size), human(stick.size)));
     }
-    unmount(h, &stick)?;
-    let drive = taken(h, &stick)?;
+    unmount(h, &stick.places, &stick.shut)?;
+    let drive = taken(h, &stick.name, &stick.number)?;
     // it can't be another one any more from here on
     if !chosen(h, name, mark)?.places.is_empty() {
         return h.end(ended::HELD, IN_USE);

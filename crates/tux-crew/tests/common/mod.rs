@@ -159,40 +159,33 @@ impl Build for egui_kittest::HarnessBuilder<App> {
 }
 
 impl Rig {
-    /// The window as it is now, in another look or size. The look stays.
-    pub fn stage(&mut self, retro: bool, size: &str, wide: f32, high: f32) -> tux_crew::picture::Stage {
+    /// The window as it is now, in another size. The size of the text stays.
+    pub fn stage(&mut self, size: &str, wide: f32, high: f32) -> tux_crew::picture::Stage {
         let app = self.window.state_mut();
-        app.bridge.settings.turn(tux_crew::look::RETRO, retro);
-        app.bridge.settings.set(tux_crew::look::size_name(true), size);
+        app.bridge.settings.set(crew::carry::SIZE, size);
         if app.bridge.system.pm == crew::system::Pm::None {
             app.bridge.system.pm = crew::system::Pm::Dnf; // the test has replaced all programs, and the picture would say so at the top
         }
         let ctx = egui::Context::default();
-        let look = app.dress(&ctx);
+        app.dress(&ctx);
         let desk = Desk { files: crew::desk::font_files(&Pc::real(), "", ""), ..Desk::default() };
-        ctx.set_fonts(tux_crew::look::fonts(&look, &desk));
+        ctx.set_fonts(tux_crew::look::fonts(&desk));
         let mut stage = tux_crew::picture::Stage::new(ctx, wide, high, 1.0);
         (0..12).for_each(|_| stage.frame(vec![], |ui| app.draw(ui)));
         stage
     }
 
-    /// Draws the window as it is now: wide, narrow, with big letters, and without the retro look. No line of text may stand on top of another one.
+    /// Draws the window as it is now: wide, narrow, and with big letters. No line of text may stand on top of another one.
     /// If TUX_CREW_PICTURES names a folder, the pictures are kept there, to look at.
     pub fn picture(&mut self, name: &str) {
         let folder = std::env::var_os("TUX_CREW_PICTURES").map(std::path::PathBuf::from);
         // what the page read before stays in English. The tests of the same file have to run one after the other then
         let language = std::env::var("TUX_CREW_LANGUAGE").ok().filter(|_| folder.is_some());
         language.iter().for_each(|language| crew::words::choose_now(language));
-        let before = self.window.state().bridge.settings.get(tux_crew::look::size_name(true));
+        let before = self.window.state().bridge.settings.get(crew::carry::SIZE);
         let mut muddled = vec![];
-        for (kind, retro, size, wide, high) in [
-            ("wide", true, "20", 1120.0, 800.0),
-            ("narrow", true, "20", 540.0, 960.0),
-            ("big", true, "28", 1300.0, 900.0),
-            ("plain-narrow", false, "20", 540.0, 960.0),
-            ("plain", false, "20", 1120.0, 800.0),
-        ] {
-            let stage = self.stage(retro, size, wide, high);
+        for (kind, size, wide, high) in [("wide", "20", 1120.0, 800.0), ("narrow", "20", 540.0, 960.0), ("big", "28", 1300.0, 900.0)] {
+            let stage = self.stage(size, wide, high);
             muddled.extend(stage.muddled().into_iter().map(|what| format!("{name}, {kind}: {what}")));
             muddled.extend(stage.cut_off().into_iter().map(|what| format!("{name}, {kind}: cut off: {what}")));
             if let Some(folder) = &folder {
@@ -203,28 +196,22 @@ impl Rig {
             crew::words::choose_now(crew::words::ENGLISH);
         }
         let settings = &self.window.state().bridge.settings;
-        settings.turn(tux_crew::look::RETRO, true);
         match &before {
-            Some(size) => settings.set(tux_crew::look::size_name(true), size),
-            None => settings.forget(tux_crew::look::size_name(true)),
+            Some(size) => settings.set(crew::carry::SIZE, size),
+            None => settings.forget(crew::carry::SIZE),
         }
         self.frames(2); // in its own language and size again
         assert!(muddled.is_empty(), "{} lines on top of others, or cut off:\n{}", muddled.len(), muddled.join("\n"));
     }
-    /// The right mouse button at a place of the plain window, as `picture` draws it, and what then opens.
+    /// The right mouse button at a place of the window, as `picture` draws it, and what then opens.
     pub fn picture_of_menu(&mut self, name: &str, at: egui::Pos2) {
         let Some(folder) = std::env::var_os("TUX_CREW_PICTURES").map(std::path::PathBuf::from) else { return };
-        let retro = self.window.state().bridge.settings.on(tux_crew::look::RETRO, true);
-        for (kind, look) in [("plain", false), ("wide", true)] {
-            let mut stage = self.stage(look, "20", 1120.0, 800.0);
-            let button =
-                |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
-            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![], vec![]] {
-                stage.frame(events, |ui| self.window.state_mut().draw(ui));
-            }
-            stage.save(&folder.join(format!("{name}-{kind}.ppm"))).unwrap();
+        let mut stage = self.stage("20", 1120.0, 800.0);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![], vec![]] {
+            stage.frame(events, |ui| self.window.state_mut().draw(ui));
         }
-        self.window.state().bridge.settings.turn(tux_crew::look::RETRO, retro);
+        stage.save(&folder.join(format!("{name}-wide.ppm"))).unwrap();
         self.frames(2);
     }
     /// A click with this button of the mouse.
@@ -314,8 +301,15 @@ impl Rig {
             self.window.step();
         }
     }
+    /// The names of the pages in the menu.
+    fn menu(&self) -> Vec<String> {
+        self.window.state().menu.pages().iter().map(|(_, page)| crew::words::page_name(page)).collect()
+    }
+    /// Something on the page comes before a line of the menu with the same name.
     fn button<'a>(&'a self, name: &'a str) -> egui_kittest::Node<'a> {
-        let node = self.window.query_all_by_label(name).find(|n| n.accesskit_node().role() != Role::Label);
+        let in_menu = self.menu().iter().any(|page| page == name);
+        let all = self.window.query_all_by_label(name).filter(|n| n.accesskit_node().role() != Role::Label);
+        let node = all.min_by_key(|n| in_menu && n.accesskit_node().role() == Role::ListBoxOption);
         node.unwrap_or_else(|| panic!("no button {name} among {:?}", self.buttons()))
     }
     /// Presses a button, a tick box or a line of a list by its name. Scrolls there first, if it is out of view.
@@ -347,7 +341,8 @@ impl Rig {
         let all = Event::Key { key: Key::A, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::CTRL | Modifiers::COMMAND };
         self.window.input_mut().events.push(all);
         self.frames(1);
-        self.window.input_mut().events.push(Event::Text(text.into()));
+        let none = Event::Key { key: Key::Backspace, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        self.window.input_mut().events.push(if text.is_empty() { none } else { Event::Text(text.into()) });
         self.frames(2);
     }
     /// The names of everything that can be used.
@@ -375,10 +370,11 @@ impl Rig {
 
     // ---------- the pages for the system's own tools ----------
 
-    /// The lines of the list. The menu, which has only capitals, is one, too.
+    /// The lines of the list, without those of the menu.
     pub fn lines(&self) -> Vec<String> {
+        let menu = self.menu();
         let all = self.window.query_all_by(|n| n.role() == Role::ListBoxOption);
-        all.filter_map(|n| n.accesskit_node().label()).filter(|l| l.chars().any(char::is_lowercase)).collect()
+        all.filter_map(|n| n.accesskit_node().label()).filter(|line| !menu.contains(line)).collect()
     }
     /// Draws until the list was read and is like this.
     pub fn read(&mut self, what: &str, test: impl Fn(&[String]) -> bool) {
@@ -393,12 +389,21 @@ impl Rig {
     }
     /// Chooses the line that has this in it.
     pub fn choose(&mut self, part: &str) {
-        let line = self.lines().into_iter().find(|l| l.contains(part));
-        self.press(&line.unwrap_or_else(|| panic!("no {part} in {:#?}", self.lines())));
+        let end = Instant::now() + Duration::from_secs(20);
+        let line = loop {
+            if let Some(line) = self.lines().into_iter().find(|l| l.contains(part)) {
+                break line;
+            }
+            assert!(Instant::now() < end, "no {part} in {:#?}", self.lines());
+            std::thread::sleep(Duration::from_millis(5));
+            self.frames(1);
+        };
+        self.press(&line);
     }
     /// Takes another one of a list that opens.
     pub fn take(&mut self, name: &str, one: &str) {
         self.press(name);
+        self.until_usable(one);
         self.press(one);
     }
 }

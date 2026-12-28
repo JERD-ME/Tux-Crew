@@ -3,7 +3,7 @@ members = ["crates/base", "crates/crew", "crates/crew-helper", "crates/paint", "
 resolver = "3"
 
 [workspace.package]
-version = "1.1.0"                                       # the name of it is in crates/base/src/names.rs
+version = "1.2.0"                                       # the name of it is in crates/base/src/names.rs
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/JERD-ME/Tux-Crew"
@@ -24,6 +24,7 @@ ruzstd = "0.9"
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
 ureq = { version = "3", features = ["socks-proxy"] }                                              # HTTPS: newer releases, leaked passwords, tools for games. Each only after a button or a tick box
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] } # already part of the window, for screen readers
 
 [workspace.lints.rust]
 unused_must_use = "deny"

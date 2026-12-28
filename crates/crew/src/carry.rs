@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The app's settings in one file, for another PC or for later: the look and other small choices, the never-touch list, the profiles, and the
+//! The app's settings in one file, for another PC or for later: the text size and other small choices, the never-touch list, the profiles, and the
 //! temperatures from which on it warns. Nothing that runs by itself is in it: neither the schedule nor the alerts turn themselves on somewhere else.
 
 use std::collections::BTreeMap;
@@ -17,21 +17,10 @@ use crate::{files, names, text, tr, trn, words};
 const FORM: u64 = 1;
 const LARGEST: u64 = 4 << 20;
 /// The choices that go along. All others are about this PC, such as which services were turned off here.
-const NAMES: [&str; 13] = [
-    "check-up-at-start",
-    "colour",
-    "menu-open",
-    "restore-points",
-    "retro-frame",
-    "retro-look",
-    "retro-pointer",
-    "screen-effects",
-    "show-look-ups",
-    "sounds",
-    "startup-screen",
-    "text-size",
-    "text-size-plain",
-];
+const NAMES: [&str; 5] = ["check-up-at-start", "menu-open", "restore-points", "show-look-ups", SIZE];
+/// The size of the text, and another name under which it can be in the settings.
+pub const SIZE: &str = "text-size-plain";
+pub const ALSO_SIZE: &str = "text-size";
 
 /// The names and values of settings.
 pub type Chosen = BTreeMap<String, String>;
@@ -91,7 +80,9 @@ fn understood(pc: &Pc, data: &str) -> Result<Carried, String> {
     }
     let settings = all["settings"].as_object().ok_or_else(wrong)?;
     let one = |(name, value): (&String, &Value)| Some((name.clone(), value.as_str()?.to_string()));
-    let settings = settings.iter().filter_map(one).filter(|(name, value)| NAMES.contains(&name.as_str()) && value.len() < 200).collect();
+    let size = settings.get(ALSO_SIZE).filter(|_| !settings.contains_key(SIZE)).and_then(|v| Some((SIZE.to_string(), v.as_str()?.to_string())));
+    let settings = settings.iter().filter_map(one).filter(|(name, _)| NAMES.contains(&name.as_str())).chain(size);
+    let settings = settings.filter(|(_, value)| value.len() < 200).collect();
     let mut kept = all["never touch"].as_str().unwrap_or_default().to_string();
     let quoted = |path: &str| serde_json::to_string(path).unwrap_or_default().trim_matches('"').to_string();
     let (old, new) = (quoted(all["home"].as_str().unwrap_or_default()), quoted(&pc.home.to_string_lossy()));
@@ -114,7 +105,7 @@ fn understood(pc: &Pc, data: &str) -> Result<Carried, String> {
 impl Carried {
     /// What is in it, in words.
     pub fn about(&self) -> String {
-        let mut parts = vec![tr!("the look and other choices of the page Settings")];
+        let mut parts = vec![tr!("the text size and other choices of the page Settings")];
         if !self.kept.is_empty() {
             parts.push(trn!("{n} entry for the never-touch list", "{n} entries for the never-touch list", self.kept.len()));
         }
@@ -187,7 +178,7 @@ mod tests {
     fn to_another_pc_and_back() {
         let (one, two) = (Home::new(), Home::new());
         let settings = Settings::of(&one.pc);
-        settings.set("colour", "amber");
+        settings.set("text-size-plain", "24");
         settings.set("another-one", "x");
         keep::save(&one.pc, &[keep::folder(&one.pc.home.join("Work \"a\"")), keep::folder(Path::new("/srv/data"))]).unwrap();
         profiles::save(&one.pc, &[profile("Weekly", "trash"), profile("Monthly", "caches")]).unwrap();
@@ -196,22 +187,36 @@ mod tests {
         save(&one.pc, &settings.all(), &file).unwrap();
 
         let there = Settings::of(&two.pc);
-        there.set("colour", "blue");
+        there.set("text-size-plain", "16");
         there.set("another-one", "y");
-        there.set("sounds", "yes");
+        there.set("show-look-ups", "no");
         keep::save(&two.pc, &[keep::folder(Path::new("/srv/data")), keep::folder(Path::new("/srv/mine"))]).unwrap();
         profiles::save(&two.pc, &[profile("weekly", "logs")]).unwrap();
         let carried = read(&two.pc, &file).unwrap();
         assert!(carried.about().contains("2 entries for the never-touch list") && carried.about().contains("2 profiles"), "{}", carried.about());
         carried.choose(&there);
         assert_eq!(carried.apply(&two.pc), Vec::<String>::new());
-        assert_eq!(there.get("sounds"), None, "it was never changed on the other one");
-        assert_eq!((there.or("colour", ""), there.or("another-one", "")), ("amber".into(), "y".into()));
+        assert_eq!(there.get("show-look-ups"), None, "it was never changed on the other one");
+        assert_eq!((there.or("text-size-plain", ""), there.or("another-one", "")), ("24".into(), "y".into()));
         let paths: Vec<PathBuf> = keep::load(&two.pc).unwrap().into_iter().flat_map(|k| k.paths).collect();
         assert_eq!(paths, [PathBuf::from("/srv/data"), "/srv/mine".into(), two.pc.home.join("Work \"a\"")]);
         assert_eq!(profiles::load(&two.pc).unwrap(), [profile("Weekly", "trash"), profile("Monthly", "caches")]);
         assert_eq!(alerts::load(&two.pc).limits, Limits { cpu: 91, gpu: 82, ssd: 73 });
         assert!(!alerts::load(&two.pc).on());
+    }
+
+    #[test]
+    fn a_choice_that_the_app_does_not_know_is_left_out() {
+        let home = Home::new();
+        let file = home.pc.home.join("x.json");
+        let text = r#"{"app":"NAME","form":1,"settings":{"sounds":"yes","text-size":"32","text-size-plain":"24","another-one":"x"},"profiles":[]}"#;
+        std::fs::write(&file, text.replace("NAME", names::NAME)).unwrap();
+        let settings = Settings::of(&home.pc);
+        read(&home.pc, &file).unwrap().choose(&settings);
+        assert_eq!(settings.all(), [("text-size-plain".to_string(), "24".to_string())].into());
+        std::fs::write(&file, text.replace("NAME", names::NAME).replace(r#""text-size-plain":"24","#, "")).unwrap();
+        read(&home.pc, &file).unwrap().choose(&settings);
+        assert_eq!(settings.all(), [("text-size-plain".to_string(), "32".to_string())].into());
     }
 
     #[test]

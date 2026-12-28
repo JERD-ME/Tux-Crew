@@ -1,6 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! What the user's own desktop looks like, as far as an app can find out: light or dark, its colours and its fonts. Only asked while the retro
-//! look is off.
+//! What the user's own desktop looks like, as far as an app can find out: light or dark, its colours and its fonts.
 //!
 //! KDE Plasma: from its files. The colours are written there, or only the name of a scheme. GNOME and its relatives, Xfce and others: whether it's
 //! dark and the accent come from the portal, which is the way that is meant for apps, and the rest from the settings and the theme of the desktop.

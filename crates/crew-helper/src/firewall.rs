@@ -458,9 +458,7 @@ fn add_ufw_rule(h: &Helper, wish: &Wish, rule: &[String], ports: Option<&[Span]>
     let tell = |words: &[&str], rule: &[String]| {
         let cmd: Vec<&str> = ["ufw"].iter().chain(words).copied().chain(rule.iter().map(String::as_str)).collect();
         let said = h.ask_how(&cmd, How { join: true, ..How::default() });
-        if h.token.is_none() {
-            said.lines().iter().for_each(|line| h.say(line)); // the app has seen it already
-        }
+        h.shown(&said);
         said
     };
     for again in [false, true] {

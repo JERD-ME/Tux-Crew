@@ -1,12 +1,13 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The drives of this PC and what is on them: mounting, unlocking and taking away with udisks. The rest is only shown: fstab, crypttab, RAID, LVM.
+//! The drives of this PC and what is on them: mounting, unlocking and taking away with udisks. LVM is only shown.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crew_base::stick::COMES_AND_GOES;
+use crew_base::disk::{COMES_AND_GOES, No};
 use serde_json::Value;
 
+use crate::cleanup::shown;
 use crate::odd;
 use crate::pc::{Emit, Pc, Stopper};
 use crate::step::{Job, ended, job};
@@ -24,6 +25,8 @@ pub struct Block {
     /// The file system, such as "ext4". "" when there is none.
     pub holds: String,
     pub label: String,
+    /// The id of what is on it. "" when lsblk knows none.
+    pub uuid: String,
     pub places: Vec<String>,
     /// How much of it is in use.
     pub used: Option<u64>,
@@ -49,6 +52,14 @@ pub enum Can {
     /// The test that is built into it. The page knows whether it can, and whether one runs.
     Test,
     StopTest,
+    /// Erases it, and sets it up with a password.
+    Encrypt,
+    /// Changes the passwords of an encrypted one.
+    Passwords,
+    /// Has it mounted at each start of the PC.
+    AtStart,
+    /// Copies all of it that can still be read.
+    Rescue,
 }
 
 impl Block {
@@ -67,19 +78,49 @@ impl Block {
         (self.kind == "disk" && ["sd", "nvme", "hd"].iter().any(|start| name.starts_with(start))).then_some(name)
     }
 
+    /// The kernel's name of it, such as "sda1". None for what lies on something else, such as LVM and what an encrypted drive holds.
+    pub fn plain(&self) -> Option<&str> {
+        let plain = ["disk", "part"].contains(&self.kind.as_str()) || self.kind.starts_with("raid");
+        self.path.strip_prefix("/dev/").filter(|name| plain && !name.contains('/'))
+    }
+
+    fn has_files(&self) -> bool {
+        !["", "crypto_LUKS", "BitLocker", "swap", "LVM2_member", "zfs_member"].contains(&self.holds.as_str()) && !self.holds.ends_with("_raid_member")
+    }
+
+    /// What the admin helper can do with it. Whether it may, is said when it is asked for.
+    pub fn can_be_set_up(&self) -> Vec<Can> {
+        let mut can = vec![];
+        if self.plain().is_none() {
+            return can;
+        }
+        can.push(Can::Encrypt);
+        if self.holds == "crypto_LUKS" {
+            can.push(Can::Passwords);
+        }
+        if self.has_files() && !["iso9660", "udf", "squashfs"].contains(&self.holds.as_str()) {
+            can.push(Can::AtStart);
+        }
+        can.push(Can::Rescue);
+        can
+    }
+
     /// Udisks opens these with a password.
     fn is_encrypted(&self) -> bool {
         ["crypto_LUKS", "BitLocker"].contains(&self.holds.as_str())
     }
 
+    /// Is it mounted nowhere, or only where drives come and go?
+    pub fn is_free(&self) -> bool {
+        self.places.iter().all(|place| COMES_AND_GOES.iter().any(|folder| place.starts_with(folder)))
+    }
+
     pub fn can(&self) -> Vec<Can> {
         let mut can = vec![];
-        let files = !["", "crypto_LUKS", "BitLocker", "swap", "LVM2_member", "linux_raid_member", "zfs_member", "isw_raid_member"]
-            .contains(&self.holds.as_str());
-        if files && !self.busy && self.places.is_empty() && self.inside.is_empty() {
+        if self.has_files() && !self.busy && self.places.is_empty() && self.inside.is_empty() {
             can.push(Can::Mount);
         }
-        if !self.places.is_empty() && self.places.iter().all(|place| COMES_AND_GOES.iter().any(|folder| place.starts_with(folder))) {
+        if !self.places.is_empty() && self.is_free() {
             can.push(Can::Unmount);
         }
         if self.is_encrypted() {
@@ -138,6 +179,7 @@ fn block(pc: &Pc, row: &Value, plugged: bool) -> Option<Block> {
         busy: is_busy(pc, &word("fstype"), &word("uuid"), &places, !inside.is_empty()),
         size,
         holds: word("fstype"),
+        uuid: word("uuid"),
         label: Some(word("label")).filter(|text| !text.is_empty()).unwrap_or_else(|| word("partlabel")),
         places,
         used: number("fsused").filter(|used| !shared && *used <= size),
@@ -169,90 +211,20 @@ pub fn read(pc: &Pc) -> Option<Vec<Block>> {
     Some(found)
 }
 
-// ---------- what is only shown ----------------------------------------------------
-
-/// A line of fstab or crypttab in words: what, where, and how.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Row {
-    pub what: String,
-    pub place: String,
-    pub how: String,
-    /// It isn't there right now, and the PC may wait for it at the next start.
-    pub gone: bool,
-}
-
-/// Names such as UUID=… stand below /dev/disk.
-fn is_there(pc: &Pc, name: &str) -> bool {
-    let Some((key, value)) = name.split_once('=') else { return !name.starts_with("/dev/") || pc.exists(name) };
-    let folder = match key {
-        "UUID" => "by-uuid",
-        "LABEL" => "by-label",
-        "PARTUUID" => "by-partuuid",
-        "PARTLABEL" => "by-partlabel",
-        _ => return true,
-    };
-    let value = value.trim_matches('"');
-    let folder = format!("/dev/disk/{folder}");
-    !pc.exists(&folder) || pc.exists(format!("{folder}/{value}")) || value.contains(['\\', ' ', '/'])
-}
-
-pub fn table(pc: &Pc) -> Vec<Row> {
-    let mut rows = vec![];
-    for line in pc.read("/etc/fstab").unwrap_or_default().lines().filter(|line| !line.trim_start().starts_with('#')) {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let [what, place, kind, options, ..] = words[..] else { continue };
-        let gone = !is_there(pc, what) && !options.split(',').any(|o| ["nofail", "noauto"].contains(&o));
-        rows.push(Row { what: what.into(), place: place.replace("\\040", " "), how: format!("{kind}, {options}"), gone });
+/// Why a drive may not be erased.
+pub fn why_not(pc: &Pc, no: &No) -> String {
+    match no {
+        No::ReadOnly => tr!("Nothing can be written to it. Some have a switch for that."),
+        No::Used(place) => tr!("The system uses it, at {place}.", place = shown(pc, place)),
+        No::Swap => tr!("The system uses it as swap space."),
+        No::Held(what) => tr!("Something on it is at work: {what}. If it is encrypted, lock it first.", what),
+        No::Raid(name) => tr!("It belongs to the RAID {name}. Delete the RAID first.", name),
+        No::AtStart(file) => tr!("It belongs to this PC: {file} names it, for each start.", file),
+        No::Known("lvm") => tr!("It belongs to LVM. Take it out there first."),
+        No::Known("zpool") => tr!("It belongs to a pool of ZFS. Take it out there first."),
+        No::Known(_) => tr!("It belongs to a RAID of the mainboard, which is set up before Linux starts."),
+        No::Starts => tr!("A PC starts from this part."),
     }
-    for line in pc.read("/etc/crypttab").unwrap_or_default().lines().filter(|line| !line.trim_start().starts_with('#')) {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let [name, what, rest @ ..] = &words[..] else { continue };
-        let gone = !is_there(pc, what) && !rest.iter().any(|o| o.contains("nofail") || o.contains("noauto"));
-        let by_hand = rest.get(1).is_some_and(|options| options.split(',').any(|o| o == "noauto"));
-        let when = if by_hand { tr!("unlocked by hand") } else { tr!("unlocked at the start") };
-        let how = rest.get(1).map_or_else(|| when.clone(), |options| format!("{when}, {options}"));
-        rows.push(Row { what: (*what).into(), place: format!("/dev/mapper/{name}"), how, gone });
-    }
-    rows
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RaidState {
-    Whole,
-    /// It works without one of its disks, or without several.
-    Lacks,
-    Stopped,
-}
-
-/// A software RAID from /proc/mdstat: its name, its kind, and how it is.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Raid {
-    pub name: String,
-    pub about: String,
-    pub state: RaidState,
-}
-
-pub fn raids(pc: &Pc) -> Vec<Raid> {
-    let text = pc.read("/proc/mdstat").unwrap_or_default();
-    let lines: Vec<&str> = text.lines().collect();
-    let mut found = vec![];
-    for (n, line) in lines.iter().enumerate() {
-        let Some((name, about)) = line.split_once(" : ").filter(|(name, _)| name.starts_with("md")) else { continue };
-        let below: Vec<&str> = lines[n + 1..].iter().take_while(|line| line.starts_with(' ')).map(|line| line.trim()).collect();
-        // such as [UU_]: one of three is missing
-        let state = below.iter().flat_map(|line| line.split_whitespace()).rfind(|w| w.starts_with("[U") || w.starts_with("[_"));
-        let runs = about.starts_with("active");
-        if !runs && below.first().is_some_and(|line| line.contains("external:")) {
-            continue; // only the frame around the arrays of a mainboard's RAID, which never starts itself
-        }
-        let state = match state {
-            _ if !runs => RaidState::Stopped,
-            Some(state) if state.contains('_') => RaidState::Lacks,
-            _ => RaidState::Whole,
-        };
-        found.push(Raid { name: name.into(), about: format!("{about}, {}", below.join(", ")).trim_end_matches(", ").into(), state });
-    }
-    found
 }
 
 /// The action of the admin helper for what only root can see.
@@ -278,6 +250,15 @@ fn udisks(pc: &Pc, emit: &mut dyn Emit, words: &[&str], input: Option<&str>) -> 
     pc.stream_with(&cmd, emit, input, &Stopper::default()) == 0
 }
 
+pub(crate) fn is_same(now: &Block, old: &Block) -> bool {
+    let of = |b: &Block| (b.size, b.kind.clone(), b.model.clone(), b.holds.clone(), b.label.clone(), b.uuid.clone());
+    of(now) == of(old)
+}
+
+pub(crate) fn other() -> String {
+    tr!("Another drive is in its place now, so nothing was done. Rescan first.")
+}
+
 /// This one, as it is now. The list can be older than the stick that is in the PC now, and that has the same path.
 fn still(pc: &Pc, old: &Block, emit: &mut dyn Emit) -> Option<Block> {
     let all = read(pc)?;
@@ -285,9 +266,8 @@ fn still(pc: &Pc, old: &Block, emit: &mut dyn Emit) -> Option<Block> {
         emit.line(&tr!("It isn't there any more."));
         return None;
     };
-    let same = |b: &Block| (b.size, b.kind.clone(), b.model.clone(), b.holds.clone(), b.label.clone());
-    if same(now) != same(old) {
-        emit.line(&tr!("Another drive is in its place now, so nothing was done. Rescan first."));
+    if !is_same(now, old) {
+        emit.line(&other());
         return None;
     }
     Some(now.clone())
@@ -594,29 +574,21 @@ mod tests {
     }
 
     #[test]
-    fn tables_and_raids() {
-        let (_home, pc, _) = pc();
-        pc.put("/dev/disk/by-uuid/11-22", "");
-        pc.put("/etc/fstab", "# x\nUUID=11-22 / btrfs defaults 0 0\nUUID=99 /data\\040two ext4 defaults 0 2\nUUID=98 /x ext4 nofail 0 2\nbad\n");
-        pc.put("/etc/crypttab", "home UUID=11-22 none discard\n");
-        let rows = table(&pc);
-        let short: Vec<_> = rows.iter().map(|r| (r.place.as_str(), r.gone)).collect();
-        assert_eq!(short, [("/", false), ("/data two", true), ("/x", false), ("/dev/mapper/home", false)]);
-        assert_eq!(rows[3].how, "unlocked at the start, discard");
-        pc.put(
-            "/proc/mdstat",
-            "Personalities : [raid1]\nmd0 : active raid1 sdb1[1] sda1[0]\n      976630464 blocks super 1.2 [2/2] [UU]\n\nmd1 : active raid1 sdc1[0]\n      1000 blocks [2/1] [U_]\n\nunused devices: <none>\n",
-        );
-        let found = || raids(&pc).into_iter().map(|r| (r.name, r.state)).collect::<Vec<_>>();
-        assert_eq!(found(), [("md0".into(), RaidState::Whole), ("md1".into(), RaidState::Lacks)]);
-        // the RAID of a mainboard has a frame that is never active, and md3 didn't start
-        pc.put(
-            "/proc/mdstat",
-            "md126 : active raid1 sda[1] sdb[0]\n      1000 blocks super external:/md127/0 [2/2] [UU]\n\nmd127 : inactive sdb[1](S) sda[0](S)\n      \
-             6306 blocks super external:imsm\n\nmd3 : inactive sdc[0](S)\n      1000 blocks super 1.2\n",
-        );
-        assert_eq!(found(), [("md126".into(), RaidState::Whole), ("md3".into(), RaidState::Stopped)]);
+    fn what_only_root_sees() {
         let said = ["@@ lvm", "VG", "@@ crypt", "", "@@ crypt home", "  type: LUKS2"].map(String::from);
         assert_eq!(rest(&said).iter().map(|(t, b)| (t.as_str(), b.len())).collect::<Vec<_>>(), [("lvm", 1), ("crypt home", 1)]);
+    }
+
+    #[test]
+    fn what_the_admin_helper_can_do_with_each() {
+        let (_home, pc, _) = pc();
+        for (path, can) in [
+            ("/dev/sda", vec![Can::Encrypt, Can::Rescue]),
+            ("/dev/sda1", vec![Can::Encrypt, Can::AtStart, Can::Rescue]),
+            ("/dev/sda2", vec![Can::Encrypt, Can::Passwords, Can::Rescue]),
+            ("/dev/mapper/luks-1", vec![]),
+        ] {
+            assert_eq!(of(&pc, path).can_be_set_up(), can, "{path}");
+        }
     }
 }

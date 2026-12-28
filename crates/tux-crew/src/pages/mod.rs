@@ -3,6 +3,7 @@
 
 pub mod accounts;
 pub mod alerts;
+pub mod atstart;
 pub mod backups;
 pub mod bigfiles;
 pub mod bluetooth;
@@ -26,9 +27,11 @@ pub mod helpreport;
 pub mod history;
 pub mod info;
 pub mod keep;
+pub mod kernel;
 pub mod leaks;
 pub mod logs;
 pub mod loose;
+pub mod modems;
 pub mod netcheck;
 pub mod network;
 pub mod newapps;
@@ -41,11 +44,13 @@ pub mod power;
 pub mod printers;
 pub mod privacy;
 pub mod profiles;
+pub mod raids;
 pub mod repairs;
 mod rollback;
 pub mod saves;
 pub mod schedule;
 pub mod security;
+pub mod serverdrives;
 pub mod services;
 pub mod settings;
 pub mod sources;
@@ -53,6 +58,7 @@ pub mod startup;
 pub mod sticks;
 pub mod tasks;
 pub mod timers;
+pub mod tuning;
 pub mod undoing;
 pub mod uninstall;
 pub mod virus;
@@ -96,10 +102,11 @@ const JOINED: &[(&str, &[&str])] = &[
     ("SECURITY", &["SECURITY CHECK", "VIRUS SCAN", "BLOCKED PROGRAMS", "CAMERA AND MIC", "APP PERMISSIONS", "BROWSER EXTENSIONS"]),
     ("ACCOUNTS", &["ACCOUNTS", "LEAKED PASSWORDS"]),
     ("STARTUP", &["STARTUP", "TIMERS", "DEFAULT APPS"]),
-    ("CONNECTIONS", &["NETWORK", "NETWORK CHECK", "BLUETOOTH", "PRINTERS"]),
+    ("CONNECTIONS", &["NETWORK", "NETWORK CHECK", "MOBILE MODEM", "BLUETOOTH", "PRINTERS"]),
     ("SCHEDULE", &["SCHEDULE", "PROFILES"]),
-    ("DRIVES", &["DRIVES", "WRITE A USB STICK"]),
-    ("GAMING", &["GAMES", "GAME SAVES", "LEFTOVER GAME DATA"]),
+    ("DRIVES", &["DRIVES", "AT EACH START", "RAID", "SERVER DRIVES", "WRITE A USB STICK"]),
+    ("GAMING", &["GAMES", "GAME SAVES", "LEFTOVER GAME DATA", "MEMORY & LIMITS"]),
+    ("SYSTEM INFO", &["SYSTEM INFO", "KERNEL SETTINGS"]),
 ];
 
 /// All parts of all pages, also those that are of no use on this PC.
@@ -140,14 +147,20 @@ pub struct Pages {
     pub keep: keep::Keep,
     pub tasks: tasks::Tasks,
     pub info: info::Info,
+    pub kernel: kernel::Kernel,
     pub alerts: alerts::Alerts,
     pub startup: startup::Startup,
     pub timers: timers::Timers,
     pub gaming: gaming::Gaming,
     pub saves: saves::Saves,
     pub oldgames: oldgames::OldGames,
+    pub tuning: tuning::Tuning,
     pub power: power::Power,
     pub drives: drives::Drives,
+    pub atstart: atstart::AtStart,
+    pub raids: raids::Raids,
+    pub serverdrives: serverdrives::ServerDrives,
+    pub modems: modems::MobileModems,
     pub sticks: sticks::Sticks,
     pub network: network::Network,
     pub netcheck: netcheck::NetCheck,
@@ -203,12 +216,17 @@ impl Pages {
             keep: keep::Keep::new(bridge),
             tasks: tasks::Tasks::new(bridge),
             info: info::Info::new(bridge),
+            kernel: kernel::Kernel::new(bridge),
             alerts: alerts::Alerts::new(bridge),
             startup: startup::Startup::new(bridge),
             timers: timers::Timers::new(bridge),
             gaming: gaming::Gaming::default(),
             power: power::Power::new(bridge),
             drives: drives::Drives::new(bridge),
+            atstart: atstart::AtStart::new(bridge),
+            raids: raids::Raids::new(bridge),
+            serverdrives: serverdrives::ServerDrives::new(bridge),
+            modems: modems::MobileModems::new(bridge),
             sticks: sticks::Sticks::new(bridge),
             network: network::Network::new(bridge),
             netcheck: netcheck::NetCheck::new(),
@@ -224,6 +242,7 @@ impl Pages {
             backups: backups::Backups::new(bridge),
             saves: saves::Saves::new(bridge),
             oldgames: oldgames::OldGames::default(),
+            tuning: tuning::Tuning::new(bridge),
             history: history::History::new(bridge),
             settings: settings::SettingsPage::new(bridge),
             left_out: vec![],
@@ -292,6 +311,7 @@ impl Pages {
             "NEVER TOUCH" => &mut self.keep,
             "TASK MANAGER" => &mut self.tasks,
             "SYSTEM INFO" => &mut self.info,
+            "KERNEL SETTINGS" => &mut self.kernel,
             "ALERTS" => &mut self.alerts,
             "STARTUP" => &mut self.startup,
             "BROWSER EXTENSIONS" => &mut self.extensions,
@@ -301,11 +321,16 @@ impl Pages {
             "GAMES" => &mut self.gaming,
             "GAME SAVES" => &mut self.saves,
             "LEFTOVER GAME DATA" => &mut self.oldgames,
+            "MEMORY & LIMITS" => &mut self.tuning,
             "POWER" => &mut self.power,
             "DRIVES" => &mut self.drives,
+            "AT EACH START" => &mut self.atstart,
+            "RAID" => &mut self.raids,
+            "SERVER DRIVES" => &mut self.serverdrives,
             "WRITE A USB STICK" => &mut self.sticks,
             "NETWORK" => &mut self.network,
             "NETWORK CHECK" => &mut self.netcheck,
+            "MOBILE MODEM" => &mut self.modems,
             "BLUETOOTH" => &mut self.bluetooth,
             "PRINTERS" => &mut self.printers,
             "DATE & TIME" => &mut self.clock,
@@ -393,13 +418,15 @@ fn not_understood(ui: &mut Ui, bridge: &mut Bridge, part: &str) {
 }
 
 fn left_out(pc: &Pc, pm: Pm, pages: &Pages) -> Vec<&'static str> {
+    let games = crew::gametools::any(pc);
     let useful = [
         ("CLIPBOARD", crew::clipboard::any(pc)),
         ("CONTAINERS", crew::containers::any(pc)),
         ("DEVELOPER FILES", crew::devfiles::any(pc)),
         ("BLUETOOTH", !pc.list("/sys/class/bluetooth").is_empty()),
         ("PRINTERS", crew::printers::any(pc)),
-        ("GAMES", crew::gametools::any(pc)),
+        ("GAMES", games),
+        ("MEMORY & LIMITS", games),
         ("GAME SAVES", crew::steam::library::any(pc)),
         ("LEFTOVER GAME DATA", crew::steam::left::any(pc)),
         ("RESTORE POINTS", pages.points.is_some()),

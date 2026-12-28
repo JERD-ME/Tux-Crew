@@ -225,6 +225,122 @@ msgstr "Para esto la app debe ejecutarse como el propio AppImage."
 msgid "The desktop can't start the app from where it is now: a folder's name has a line break or broken letters in it. Rename that folder first."
 msgstr "El escritorio no puede iniciar la aplicación desde donde está ahora: el nombre de una carpeta contiene un salto de línea o letras dañadas. Antes hay que cambiar el nombre de esa carpeta."
 
+#: atstart.rs
+msgid "unlocked by hand"
+msgstr "desbloqueado a mano"
+
+#: atstart.rs
+msgid "unlocked at the start"
+msgstr "desbloqueada al arrancar"
+
+#: atstart.rs
+msgid "Take a folder below /mnt, /media or /srv, such as /mnt/data."
+msgstr "Elige una carpeta dentro de /mnt, /media o /srv, como /mnt/datos."
+
+#: atstart.rs
+msgid "This drive has no id by which the PC would know it again. Give it a new file system first."
+msgstr "Esta unidad no tiene un identificador con el que el PC pueda reconocerla. Dale primero un sistema de archivos nuevo."
+
+#: atstart.rs
+msgid "This kind of file system can't be mounted from here."
+msgstr "Este tipo de sistema de archivos no se puede montar desde aquí."
+
+#: atstart.rs
+msgid "These options can't be written like that. They are words with commas between them, such as noatime,compress=zstd."
+msgstr "Estas opciones no se pueden escribir así. Son palabras separadas por comas, como noatime,compress=zstd."
+
+#: atstart.rs
+msgid "The option nofail has to stay. Without it, the PC wouldn't start when the drive isn't there."
+msgstr "La opción nofail tiene que quedarse. Sin ella, el PC no arrancaría cuando la unidad no esté."
+
+#: atstart.rs
+msgid "Another drive is mounted in this folder already."
+msgstr "En esta carpeta ya hay otra unidad montada."
+
+#: atstart.rs
+msgid "The line in {file}:"
+msgstr "La línea en {file}:"
+
+#: atstart.rs
+msgid "A line for this drive is there already. Change that one."
+msgstr "Ya hay una línea para esta unidad. Cambia esa."
+
+#: atstart.rs
+msgid "It isn't there any more."
+msgstr "Ya no está."
+
+#: atstart.rs
+msgid "There is something in this folder already, and nobody could see it any more. Take another one."
+msgstr "En esta carpeta ya hay algo, y nadie podría verlo después. Elige otra."
+
+#: atstart.rs
+msgid "Until now it is mounted at {place}. That ends, so close its files first."
+msgstr "Hasta ahora está montada en {place}. Eso termina, así que cierra antes sus archivos."
+
+#: atstart.rs
+msgid "It is mounted at {place} at each start of the PC, and right now. When the drive isn't there, the PC starts without it."
+msgstr "Se monta en {place} en cada arranque del PC, y también ahora mismo. Si la unidad no está, el PC arranca sin ella."
+
+#: atstart.rs
+msgid "The line is checked and tried out first. If it doesn't work, the file is again as it was."
+msgstr "La línea se revisa y se prueba primero. Si no funciona, el archivo queda como estaba."
+
+#: atstart.rs
+msgid "The top folder of the drive gets you as its owner. The files and folders in it stay as they are."
+msgstr "La carpeta principal de la unidad pasa a ser tuya. Los archivos y carpetas que contiene se quedan como están."
+
+#: atstart.rs
+msgid "Mount {name} at each start"
+msgstr "Montar {name} en cada arranque"
+
+#: atstart.rs
+msgid "That is how it is already."
+msgstr "Ya está así."
+
+#: atstart.rs
+msgid "The drive is unmounted, and mounted again as the new line says. Close its files first."
+msgstr "La unidad se desmonta y se vuelve a montar como dice la línea nueva. Cierra antes sus archivos."
+
+#: atstart.rs
+msgid "The drive isn't there now, so this can't be tried out."
+msgstr "La unidad no está ahora, así que esto no se puede probar."
+
+#: atstart.rs
+msgid "Change how {place} is mounted"
+msgstr "Cambiar cómo se monta {place}"
+
+#: atstart.rs
+msgid "The line stays in the file, but doesn't count any more. You can turn it on again here."
+msgstr "La línea se queda en el archivo, pero ya no cuenta. Puedes volver a activarla aquí."
+
+#: atstart.rs
+msgid "The drive stays mounted until the PC is turned off."
+msgstr "La unidad sigue montada hasta que se apague el PC."
+
+#: atstart.rs
+msgid "Don't mount {place} at the start any more"
+msgstr "No montar más {place} en el arranque"
+
+#: atstart.rs
+msgid "It is tried out right now. If it doesn't work, the line stays turned off."
+msgstr "Se prueba ahora mismo. Si no funciona, la línea sigue desactivada."
+
+#: atstart.rs
+msgid "Mount {place} at each start again"
+msgstr "Volver a montar {place} en cada arranque"
+
+#: atstart.rs
+msgid "The files on the drive stay as they are."
+msgstr "Los archivos de la unidad se quedan como están."
+
+#: atstart.rs
+msgid "A copy of the file from before is kept."
+msgstr "Se guarda una copia del archivo anterior."
+
+#: atstart.rs
+msgid "Take the line for {place} out of the file"
+msgstr "Quitar del archivo la línea de {place}"
+
 #: backups.rs
 msgid "It is there, but its settings can't be read without a password."
 msgstr "Está ahí, pero su configuración no se puede leer sin contraseña."
@@ -720,8 +836,8 @@ msgid "it was saved by a newer version of the app"
 msgstr "lo guardó una versión más nueva de la aplicación"
 
 #: carry.rs
-msgid "the look and other choices of the page Settings"
-msgstr "el aspecto y otras opciones de la página Ajustes"
+msgid "the text size and other choices of the page Settings"
+msgstr "el tamaño del texto y otras opciones de la página Ajustes"
 
 #: carry.rs
 msgid "{n} entry for the never-touch list"
@@ -3170,16 +3286,44 @@ msgstr[0] ", y hay {n} dispositivo más que conviene mirar"
 msgstr[1] ", y hay {n} dispositivos más que conviene mirar"
 
 #: drives.rs
-msgid "unlocked by hand"
-msgstr "desbloqueado a mano"
+msgid "Nothing can be written to it. Some have a switch for that."
+msgstr "No se puede escribir en ella. Algunas tienen un interruptor para eso."
 
 #: drives.rs
-msgid "unlocked at the start"
-msgstr "desbloqueada al arrancar"
+msgid "The system uses it, at {place}."
+msgstr "El sistema la usa, en {place}."
 
 #: drives.rs
-msgid "It isn't there any more."
-msgstr "Ya no está."
+msgid "The system uses it as swap space."
+msgstr "El sistema la usa como espacio de intercambio."
+
+#: drives.rs
+msgid "Something on it is at work: {what}. If it is encrypted, lock it first."
+msgstr "Algo en ella está en uso: {what}. Si está cifrada, bloquéala primero."
+
+#: drives.rs
+msgid "It belongs to the RAID {name}. Delete the RAID first."
+msgstr "Pertenece al RAID {name}. Elimina primero el RAID."
+
+#: drives.rs
+msgid "It belongs to this PC: {file} names it, for each start."
+msgstr "Pertenece a este PC: {file} la menciona para cada arranque."
+
+#: drives.rs
+msgid "It belongs to LVM. Take it out there first."
+msgstr "Pertenece a LVM. Sácala de ahí primero."
+
+#: drives.rs
+msgid "It belongs to a pool of ZFS. Take it out there first."
+msgstr "Pertenece a un grupo de ZFS. Sácala de ahí primero."
+
+#: drives.rs
+msgid "It belongs to a RAID of the mainboard, which is set up before Linux starts."
+msgstr "Pertenece a un RAID de la placa base, que se prepara antes de que arranque Linux."
+
+#: drives.rs
+msgid "A PC starts from this part."
+msgstr "Un PC arranca desde esta parte."
 
 #: drives.rs
 msgid "Another drive is in its place now, so nothing was done. Rescan first."
@@ -3267,6 +3411,78 @@ msgid_plural "Move {n} duplicates into the Trash"
 msgstr[0] "Mover {n} duplicado a la papelera"
 msgstr[1] "Mover {n} duplicados a la papelera"
 
+#: encrypt.rs
+msgid "Type the password first."
+msgstr "Escribe antes la contraseña."
+
+#: encrypt.rs
+msgid "Take at least {n} letters or numbers. Some words in a row are good."
+msgstr "Usa al menos {n} letras o números. Varias palabras seguidas van bien."
+
+#: encrypt.rs
+msgid "This password can't be used. Take a shorter one."
+msgstr "Esta contraseña no se puede usar. Elige una más corta."
+
+#: encrypt.rs
+msgid "A drive can't be encrypted while the system runs from it. That is chosen when Linux is installed."
+msgstr "Una unidad no se puede cifrar mientras el sistema funciona desde ella. Eso se elige al instalar Linux."
+
+#: encrypt.rs
+msgid "{name} is too small for that."
+msgstr "{name} es demasiado pequeña para eso."
+
+#: encrypt.rs
+msgid "The drive gets a password (LUKS 2) and an empty file system of the kind {kind}."
+msgstr "La unidad recibe una contraseña (LUKS 2) y un sistema de archivos vacío de tipo {kind}."
+
+#: encrypt.rs
+msgid "After that, open it with “Unlock” and “Mount” here, or with a click in the file manager. Other Linux PCs can open it, too. Windows can't."
+msgstr "Después, ábrela aquí con «Desbloquear» y «Montar», o con un clic en el gestor de archivos. Otros PC con Linux también pueden abrirla. Windows no."
+
+#: encrypt.rs
+msgid "Without the password, nobody can bring back its files. No program can help then, and this one doesn't keep the password."
+msgstr "Sin la contraseña, nadie puede recuperar sus archivos. Ningún programa puede ayudar entonces, y este no guarda la contraseña."
+
+#: encrypt.rs
+msgid "Its name can be read without the password."
+msgstr "Su nombre se puede leer sin la contraseña."
+
+#: encrypt.rs
+msgid "Encrypt {name}"
+msgstr "Cifrar {name}"
+
+#: encrypt.rs
+msgid "Type both passwords first."
+msgstr "Escribe primero las dos contraseñas."
+
+#: encrypt.rs
+msgid "Both passwords are the same."
+msgstr "Las dos contraseñas son iguales."
+
+#: encrypt.rs
+msgid "Change the password of {name}"
+msgstr "Cambiar la contraseña de {name}"
+
+#: encrypt.rs
+msgid "The old password doesn't open the drive after that. Its files stay as they are."
+msgstr "La contraseña antigua ya no abre la unidad después de eso. Sus archivos se quedan como están."
+
+#: encrypt.rs
+msgid "Add a password to {name}"
+msgstr "Añadir una contraseña a {name}"
+
+#: encrypt.rs
+msgid "After that, each of the passwords opens the drive. Its files stay as they are."
+msgstr "Después, cada una de las contraseñas abre la unidad. Sus archivos se quedan como están."
+
+#: encrypt.rs
+msgid "Remove a password of {name}"
+msgstr "Quitar una contraseña de {name}"
+
+#: encrypt.rs
+msgid "That password doesn't open the drive after that. It is only removed when the other one opens the drive."
+msgstr "Esa contraseña ya no abre la unidad después de eso. Solo se quita si la otra abre la unidad."
+
 #: energy.rs
 msgid "sleep"
 msgstr "la suspensión"
@@ -3278,6 +3494,74 @@ msgstr "que se suspenda y que la pantalla se apague solas"
 #: energy.rs
 msgid "shutting down"
 msgstr "el apagado"
+
+#: erase.rs
+msgid "Nothing that this PC can read."
+msgstr "Nada que este PC pueda leer."
+
+#: erase.rs
+msgid "It couldn't be found out what is on it."
+msgstr "No se pudo averiguar qué contiene."
+
+#: erase.rs
+msgid "Your backup \"{name}\" is on it."
+msgstr "Tu copia de seguridad «{name}» está en ella."
+
+#: erase.rs
+msgid "Not all of it is mounted now. Your backup \"{name}\" could be on it."
+msgstr "Ahora no está montada entera. Tu copia de seguridad «{name}» podría estar en ella."
+
+#: erase.rs
+msgid "The copies of your game saves are on it."
+msgstr "Las copias de tus partidas guardadas están en ella."
+
+#: erase.rs
+msgid "Not all of it is mounted now. The copies of your game saves could be on it."
+msgstr "Ahora no está montada entera. Las copias de tus partidas guardadas podrían estar en ella."
+
+#: erase.rs
+msgid "It is on your never-touch list, or a folder on it is."
+msgstr "Está en tu lista de no tocar nunca, o lo está una carpeta suya."
+
+#: erase.rs
+msgid "A folder on your never-touch list isn't there now, and could be on this drive. Mount it first, so that the app can look."
+msgstr "Una carpeta de tu lista de no tocar nunca no está ahora, y podría estar en esta unidad. Móntala primero, para que la aplicación pueda mirar."
+
+#: erase.rs
+msgid "A PC can start from it. If it is this one, it won't start any more."
+msgstr "Un PC puede arrancar desde ella. Si es este, ya no arrancará."
+
+#: erase.rs
+msgid "ext4: the usual one, every Linux knows it"
+msgstr "ext4: el habitual, todos los Linux lo conocen"
+
+#: erase.rs
+msgid "btrfs: notices damaged files, and can have snapshots"
+msgstr "btrfs: detecta archivos dañados y puede tener instantáneas"
+
+#: erase.rs
+msgid "xfs: fast with large files"
+msgstr "xfs: rápido con archivos grandes"
+
+#: erase.rs
+msgid "The name is too long. With {kind}, it can have {n} letters."
+msgstr "El nombre es demasiado largo. Con {kind} puede tener {n} letras."
+
+#: erase.rs
+msgid "The name can't have a slash in it, or start with a hyphen or a blank."
+msgstr "El nombre no puede contener una barra ni empezar con un guion o un espacio."
+
+#: erase.rs
+msgid "The whole drive is erased, and nothing brings back what is on it now:"
+msgstr "Se borra toda la unidad, y nada recupera lo que contiene ahora:"
+
+#: erase.rs
+msgid "This part of the drive is erased, and nothing brings back what is on it now:"
+msgstr "Esta parte de la unidad se borra, y nada recupera lo que hay ahora en ella:"
+
+#: erase.rs
+msgid "These drives are erased, and nothing brings back what is on them now:"
+msgstr "Estas unidades se borran, y nada recupera lo que hay ahora en ellas:"
 
 #: extensions.rs
 msgid "official store"
@@ -5156,24 +5440,72 @@ msgid "Memory of programs in random places"
 msgstr "Memoria de los programas en lugares aleatorios"
 
 #: kernel.rs
+msgid "partly"
+msgstr "en parte"
+
+#: kernel.rs
 msgid "Kernel addresses hidden"
 msgstr "Direcciones del kernel ocultas"
+
+#: kernel.rs
+msgid "no"
+msgstr "no"
+
+#: kernel.rs
+msgid "from normal programs"
+msgstr "para los programas normales"
+
+#: kernel.rs
+msgid "from all"
+msgstr "para todos"
 
 #: kernel.rs
 msgid "Kernel messages only for the administrator"
 msgstr "Mensajes del kernel solo para el administrador"
 
 #: kernel.rs
+msgid "yes"
+msgstr "sí"
+
+#: kernel.rs
 msgid "Programs may look into other programs"
 msgstr "Los programas pueden mirar dentro de otros programas"
+
+#: kernel.rs
+msgid "all of the same user"
+msgstr "todos los del mismo usuario"
+
+#: kernel.rs
+msgid "only into those they started"
+msgstr "solo en los que han iniciado"
+
+#: kernel.rs
+msgid "only the administrator"
+msgstr "solo el administrador"
+
+#: kernel.rs
+msgid "never"
+msgstr "nunca"
 
 #: kernel.rs
 msgid "Small programs in the kernel (BPF) only for the administrator"
 msgstr "Pequeños programas en el kernel (BPF) solo para el administrador"
 
 #: kernel.rs
+msgid "yes, until the next start"
+msgstr "sí, hasta el próximo arranque"
+
+#: kernel.rs
 msgid "Sandboxes without the administrator"
 msgstr "Entornos aislados sin el administrador"
+
+#: kernel.rs
+msgid "not allowed"
+msgstr "no permitido"
+
+#: kernel.rs
+msgid "allowed"
+msgstr "permitido"
 
 #: kernel.rs
 msgid "Sandboxes only for programs that AppArmor knows"
@@ -5188,6 +5520,10 @@ msgid "Emergency keys (SysRq)"
 msgstr "Teclas de emergencia (SysRq)"
 
 #: kernel.rs
+msgid "all on"
+msgstr "todas activadas"
+
+#: kernel.rs
 msgid "Protection against planted links"
 msgstr "Protección contra enlaces trampa"
 
@@ -5200,20 +5536,52 @@ msgid "Crash files of programs with more rights"
 msgstr "Archivos de fallo de programas con más permisos"
 
 #: kernel.rs
+msgid "always"
+msgstr "siempre"
+
+#: kernel.rs
+msgid "only for the administrator"
+msgstr "solo para el administrador"
+
+#: kernel.rs
 msgid "Protection against floods of connections"
 msgstr "Protección contra avalanchas de conexiones"
+
+#: kernel.rs
+msgid "when needed"
+msgstr "cuando hace falta"
 
 #: kernel.rs
 msgid "Checks where packets come from"
 msgstr "Comprueba de dónde vienen los paquetes"
 
 #: kernel.rs
+msgid "off, or set for each network card"
+msgstr "desactivado, o ajustado para cada tarjeta de red"
+
+#: kernel.rs
+msgid "strictly"
+msgstr "de forma estricta"
+
+#: kernel.rs
+msgid "loosely"
+msgstr "de forma laxa"
+
+#: kernel.rs
 msgid "Others may change the route"
 msgstr "Otros pueden cambiar la ruta"
 
 #: kernel.rs
+msgid "no, or set for each network card"
+msgstr "no, o ajustado para cada tarjeta de red"
+
+#: kernel.rs
 msgid "Passes on packets of other devices"
 msgstr "Reenvía paquetes de otros dispositivos"
+
+#: kernel.rs
+msgid "yes, as virtual machines, containers and hotspots need it"
+msgstr "sí, como lo necesitan las máquinas virtuales, los contenedores y los puntos de acceso"
 
 #: kernel.rs
 msgid "How early memory moves to swap (0 to 200)"
@@ -5236,12 +5604,20 @@ msgid "Unwritten data before programs wait, in bytes"
 msgstr "Datos sin escribir antes de que los programas esperen, en bytes"
 
 #: kernel.rs
+msgid "the % counts"
+msgstr "cuenta el %"
+
+#: kernel.rs
 msgid "Unwritten data before writing starts, in bytes"
 msgstr "Datos sin escribir antes de empezar a escribir, en bytes"
 
 #: kernel.rs
 msgid "Programs may ask for more memory than there is"
 msgstr "Los programas pueden pedir más memoria de la que hay"
+
+#: kernel.rs
+msgid "within reason"
+msgstr "dentro de lo razonable"
 
 #: kernel.rs
 msgid "Pieces of memory for one program (some games need many)"
@@ -5272,8 +5648,20 @@ msgid "Most open files"
 msgstr "Máximo de archivos abiertos"
 
 #: kernel.rs
+msgid "no limit"
+msgstr "sin límite"
+
+#: kernel.rs
 msgid "Files that the programs of one user can watch"
 msgstr "Archivos que pueden vigilar los programas de un usuario"
+
+#: kernel.rs
+msgid "Watchers that the programs of one user can have"
+msgstr "Vigilantes que pueden tener los programas de un usuario"
+
+#: kernel.rs
+msgid "Changes that can wait for one watcher"
+msgstr "Cambios que pueden esperar a un vigilante"
 
 #: kernel.rs
 msgid "How connections find their speed"
@@ -6043,6 +6431,58 @@ msgstr "está en tu lista de no tocar nunca"
 msgid "Your never-touch list can't be read, so nothing is deleted. Open \"Never touch\" in the menu."
 msgstr "No se puede leer tu lista de no tocar nunca, así que no se elimina nada. Abre «No tocar nunca» en el menú."
 
+#: kernelset.rs
+msgid "Type the new value first: numbers or words, without special letters."
+msgstr "Escribe primero el valor nuevo: números o palabras, sin caracteres especiales."
+
+#: kernelset.rs
+msgid "The kernel doesn't take 0 for this one. Change {name} instead, and this one becomes 0 by itself."
+msgstr "El kernel no acepta 0 para este ajuste. Cambia {name} en su lugar, y este pasará a 0 por sí solo."
+
+#: kernelset.rs
+msgid "It is {value} now."
+msgstr "Ahora es {value}."
+
+#: kernelset.rs
+msgid "With the new value, the PC is protected less than now. Only do this if something needs it."
+msgstr "Con el valor nuevo, el PC está menos protegido que ahora. Hazlo solo si algo lo necesita."
+
+#: kernelset.rs
+msgid "Only one of the two counts, so the kernel sets {name} to 0 with it."
+msgstr "Solo cuenta una de las dos, así que el kernel pone {name} a 0 al mismo tiempo."
+
+#: kernelset.rs
+msgid "The kernel doesn't go back from this value until the PC is started again."
+msgstr "El kernel no vuelve atrás desde este valor hasta que se reinicie el PC."
+
+#: kernelset.rs
+msgid "A wrong value can make programs or the whole PC fail. So it is only tried out at first: without another yes within 30 seconds, it goes back by itself."
+msgstr "Un valor equivocado puede hacer que fallen programas o el PC entero. Por eso primero solo se prueba: sin otro sí en 30 segundos, vuelve atrás por sí solo."
+
+#: kernelset.rs
+msgid "It is set again at each start of the PC. “Put back” takes that away."
+msgstr "Se vuelve a poner en cada arranque del PC. «Restaurar» lo quita."
+
+#: kernelset.rs
+msgid "It ends with the next start of the PC."
+msgstr "Termina con el próximo arranque del PC."
+
+#: kernelset.rs
+msgid "Set {name} to {value}"
+msgstr "Poner {name} a {value}"
+
+#: kernelset.rs
+msgid "Put {name} back"
+msgstr "Restaurar {name}"
+
+#: kernelset.rs
+msgid "This kernel doesn't have it, so only the line for it is taken out of the file."
+msgstr "Este kernel no lo tiene, así que solo se quita su línea del archivo."
+
+#: kernelset.rs
+msgid "It is {now} now, and was {before} before it was changed here."
+msgstr "Ahora es {now}, y antes de cambiarlo aquí era {before}."
+
 #: leaks.rs
 msgid "The service answered with the error {code}. Try again later."
 msgstr "El servicio respondió con el error {code}. Vuelve a intentarlo más tarde."
@@ -6130,6 +6570,118 @@ msgstr "Sus datos pueden contener partidas guardadas, documentos e inicios de se
 #: leftovers.rs
 msgid "{name}: data of an uninstalled Flatpak app"
 msgstr "{name}: datos de una aplicación Flatpak desinstalada"
+
+#: links.rs
+msgid "One works, another takes over when it fails"
+msgstr "Una trabaja, y otra la releva cuando falla"
+
+#: links.rs
+msgid "All share the work, in both directions"
+msgstr "Todas se reparten el trabajo, en ambos sentidos"
+
+#: links.rs
+msgid "All share what is sent, one receives"
+msgstr "Todas se reparten lo que se envía, una recibe"
+
+#: links.rs
+msgid "LACP: all share the work (set up the switch too)"
+msgstr "LACP: todas se reparten el trabajo (hay que configurar también el switch)"
+
+#: links.rs
+msgid "A fixed cable for each other device (set up the switch too)"
+msgstr "Un cable fijo para cada otro dispositivo (hay que configurar también el switch)"
+
+#: links.rs
+msgid "In turns, packet by packet (set up the switch too)"
+msgstr "Por turnos, paquete a paquete (hay que configurar también el switch)"
+
+#: links.rs
+msgid "Everything through all cables (set up the switch too)"
+msgstr "Todo por todos los cables (hay que configurar también el switch)"
+
+#: links.rs
+msgid "Write the address with the size of its network, such as {example}"
+msgstr "Escribe la dirección con el tamaño de su red, como {example}"
+
+#: links.rs
+msgid "Write the way out in numbers, such as {example}"
+msgstr "Escribe la salida en números, como {example}"
+
+#: links.rs
+msgid "The way out has to be another address in the same network."
+msgstr "La salida tiene que ser otra dirección de la misma red."
+
+#: links.rs
+msgid "Write the DNS in numbers, such as {example}"
+msgstr "Escribe el DNS en números, como {example}"
+
+#: links.rs
+msgid "Choose a shorter name, in one line."
+msgstr "Elige un nombre más corto, en una sola línea."
+
+#: links.rs
+msgid "The number has to be between 1 and 4094. The one who runs the network knows it."
+msgstr "El número tiene que estar entre 1 y 4094. Quien administra la red lo sabe."
+
+#: links.rs
+msgid "Choose the cable that it is in."
+msgstr "Elige el cable por el que va."
+
+#: links.rs
+msgid "There is one with this number in this cable already: {name}"
+msgstr "En este cable ya hay una con este número: {name}"
+
+#: links.rs
+msgid "There is a device with the name {name} already."
+msgstr "Ya hay un dispositivo con el nombre {name}."
+
+#: links.rs
+msgid "A bond needs at least two network cards."
+msgstr "Un bond necesita al menos dos tarjetas de red."
+
+#: links.rs
+msgid "Choose how the cards share the work."
+msgstr "Elige cómo se reparten el trabajo las tarjetas."
+
+#: links.rs
+msgid "This system can't store which card is used first. Choose “{any}”."
+msgstr "Este sistema no puede guardar qué tarjeta se usa primero. Elige «{any}»."
+
+#: links.rs
+msgid "Any"
+msgstr "Cualquiera"
+
+#: links.rs
+msgid "NetworkManager doesn't answer right now, so nothing was changed."
+msgstr "NetworkManager no responde ahora mismo, así que no se cambió nada."
+
+#: links.rs
+msgid "NetworkManager didn't take this, so nothing was changed."
+msgstr "NetworkManager no aceptó esto, así que no se cambió nada."
+
+#: links.rs
+msgid "It didn't connect."
+msgstr "No se conectó."
+
+#: links.rs
+msgid "The way out, {address}, doesn't answer."
+msgstr "La salida, {address}, no responde."
+
+#: links.rs
+msgid "Whether the way out, {address}, answers couldn't be checked, because the program ping isn't there."
+msgstr "No se pudo comprobar si la salida, {address}, responde, porque falta el programa ping."
+
+#: links.rs
+msgid "It isn't connected now, so this couldn't be tried out."
+msgstr "Ahora no está conectado, así que esto no se pudo probar."
+
+#: links.rs
+msgid "Everything is again as it was."
+msgstr "Todo está otra vez como estaba."
+
+#: links.rs
+msgid "Not all of it could be put back. Look at the connections in the list."
+msgstr "No se pudo restaurar todo. Mira las conexiones de la lista."
 
 #: live.rs
 msgid "building the boot image"
@@ -6757,6 +7309,142 @@ msgstr "Instalador"
 msgid "Installer for Windows"
 msgstr "Instalador para Windows"
 
+#: modem.rs
+msgid "Getting ready"
+msgstr "Preparándose"
+
+#: modem.rs
+msgid "Locked"
+msgstr "Bloqueado"
+
+#: modem.rs
+msgid "Turning off"
+msgstr "Apagándose"
+
+#: modem.rs
+msgid "Turning on"
+msgstr "Encendiéndose"
+
+#: modem.rs
+msgid "On, without a network"
+msgstr "Encendido, sin red"
+
+#: modem.rs
+msgid "Looking for a network"
+msgstr "Buscando una red"
+
+#: modem.rs
+msgid "In a network"
+msgstr "En una red"
+
+#: modem.rs
+msgid "Disconnecting"
+msgstr "Desconectándose"
+
+#: modem.rs
+msgid "Connecting"
+msgstr "Conectando"
+
+#: modem.rs
+msgid "Connected with the internet"
+msgstr "Conectado a internet"
+
+#: modem.rs
+msgid "Doesn't work"
+msgstr "No funciona"
+
+#: modem.rs
+msgid "no SIM in it"
+msgstr "sin SIM"
+
+#: modem.rs
+msgid "the SIM wants its PIN"
+msgstr "la SIM pide su PIN"
+
+#: modem.rs
+msgid "the SIM wants its PUK"
+msgstr "la SIM pide su PUK"
+
+#: modem.rs
+msgid "{all}, {one} preferred"
+msgstr "{all}, preferido {one}"
+
+#: modem.rs
+msgid "A PIN has 4 to 8 digits."
+msgstr "Un PIN tiene de 4 a 8 cifras."
+
+#: modem.rs
+msgid "The access point is one word, such as {example}."
+msgstr "El punto de acceso es una sola palabra, como {example}."
+
+#: modem.rs
+msgid "With a name or a password, the access point (APN) is needed, too."
+msgstr "Con un nombre o una contraseña también hace falta el punto de acceso (APN)."
+
+#: modem.rs
+msgid "The SIM is unlocked."
+msgstr "La SIM está desbloqueada."
+
+#: modem.rs
+msgid "Mobile internet"
+msgstr "Internet móvil"
+
+#: modem.rs
+msgid "The new connection couldn't be taken away again. Look at the list on the page “Connections”."
+msgstr "No se pudo quitar de nuevo la conexión nueva. Mira la lista de la página «Conexiones»."
+
+#: modem.rs
+msgid "The connection from before is there again."
+msgstr "La conexión de antes está otra vez ahí."
+
+#: modem.rs
+msgid "The connection from before didn't connect again, either."
+msgstr "La conexión de antes tampoco volvió a conectarse."
+
+#: modem.rs
+msgid "It didn't connect. Look at the access point (APN) that your provider names, and whether there is a signal."
+msgstr "No se conectó. Mira el punto de acceso (APN) que indica tu proveedor, y si hay cobertura."
+
+#: modem.rs
+msgid "The SIM is unlocked, and has the new PIN."
+msgstr "La SIM está desbloqueada y tiene el PIN nuevo."
+
+#: modem.rs
+msgid "The SIM wants its PIN at each start now."
+msgstr "Ahora la SIM pide su PIN en cada arranque."
+
+#: modem.rs
+msgid "The SIM doesn't want its PIN any more."
+msgstr "La SIM ya no pide su PIN."
+
+#: modem.rs
+msgid "The SIM has the new PIN."
+msgstr "La SIM tiene el PIN nuevo."
+
+#: modem.rs
+msgid "If an old PIN is saved in the connection {name}, take it out by hand. Otherwise the SIM can lock itself."
+msgstr "Si hay un PIN antiguo guardado en la conexión {name}, quítalo a mano. Si no, la SIM puede bloquearse."
+
+#: modem.rs
+msgid "That was wrong. The SIM locks itself after a few wrong tries, so look it up before the next one."
+msgstr "Eso era incorrecto. La SIM se bloquea tras unos pocos intentos fallidos, así que consúltalo antes del siguiente."
+
+#: modem.rs
+msgid "The SIM has locked itself, and wants its PUK now. Your provider has it."
+msgstr "La SIM se ha bloqueado y ahora pide su PUK. Lo tiene tu proveedor."
+
+#: modem.rs
+msgid "The system didn't allow it."
+msgstr "El sistema no lo permitió."
+
+#: modem.rs
+msgid "It isn't known whether the message was sent. Ask before you send it again."
+msgstr "No se sabe si el mensaje se envió. Pregunta antes de volver a enviarlo."
+
+#: modem.rs
+msgid "The message wasn't sent."
+msgstr "El mensaje no se envió."
+
 #: moving.rs
 msgid "the never-touch list"
 msgstr "la lista de no tocar nunca"
@@ -7070,6 +7758,10 @@ msgid "Way out"
 msgstr "Salida"
 
 #: network.rs
+msgid "The settings of this connection couldn't be read, so nothing was changed. Rescan, then try again."
+msgstr "No se pudieron leer los ajustes de esta conexión, así que no se cambió nada. Pulsa «Volver a buscar» e inténtalo de nuevo."
+
+#: network.rs
 msgid "It didn't connect. Most of the time the password is wrong or the signal is too weak."
 msgstr "No se conectó. Casi siempre la contraseña es incorrecta o la señal es demasiado débil."
 
@@ -7096,10 +7788,6 @@ msgstr "{name} ya está en la lista. Solo se usa cuando lo conectas."
 #: network.rs
 msgid "{name} is in the list now, but it couldn't be set to wait for you. It may connect by itself, so look at it there."
 msgstr "{name} ya está en la lista, pero no se pudo configurar para que te espere. Puede que se conecte sola, así que míralo ahí."
-
-#: network.rs
-msgid "The settings of this connection couldn't be read, so nothing was changed. Rescan, then try again."
-msgstr "No se pudieron leer los ajustes de esta conexión, así que no se cambió nada. Pulsa «Volver a buscar» e inténtalo de nuevo."
 
 #: network.rs
 msgid "Names are looked up this way now."
@@ -8603,6 +9291,230 @@ msgstr "Todo lo que esté en la Papelera en ese momento. Esto no se puede deshac
 msgid "Emptying the Trash deletes everything in it for good."
 msgstr "Vaciar la Papelera elimina definitivamente todo su contenido."
 
+#: raids.rs
+msgid "RAID 0: fast, but when one drive breaks, all files are gone"
+msgstr "RAID 0: rápido, pero si una unidad se estropea, se pierden todos los archivos"
+
+#: raids.rs
+msgid "RAID 1: the same on each drive"
+msgstr "RAID 1: lo mismo en cada unidad"
+
+#: raids.rs
+msgid "RAID 5: one drive can break"
+msgstr "RAID 5: puede estropearse una unidad"
+
+#: raids.rs
+msgid "RAID 6: two drives can break"
+msgstr "RAID 6: pueden estropearse dos unidades"
+
+#: raids.rs
+msgid "RAID 10: fast, and one drive can break"
+msgstr "RAID 10: rápido, y puede estropearse una unidad"
+
+#: raids.rs
+msgid "Drives one after the other. When one breaks, files are gone"
+msgstr "Unidades una detrás de otra. Si una se estropea, se pierden archivos"
+
+#: raids.rs
+msgid "{kind} (from {n} drives on)"
+msgstr "{kind} (a partir de {n} unidades)"
+
+#: raids.rs
+msgid "Not started"
+msgstr "Sin iniciar"
+
+#: raids.rs
+msgid "{n} of {all} drives missing. It still works"
+msgstr "Faltan {n} de {all} unidades. Todavía funciona"
+
+#: raids.rs
+msgid "{n} of {all} drives missing. If another one breaks, files are gone"
+msgstr "Faltan {n} de {all} unidades. Si se estropea otra, se pierden archivos"
+
+#: raids.rs
+msgid "Whole"
+msgstr "Completo"
+
+#: raids.rs
+msgid "it is being checked"
+msgstr "se está comprobando"
+
+#: raids.rs
+msgid "its drives are being compared"
+msgstr "se están comparando sus unidades"
+
+#: raids.rs
+msgid "a drive is being filled"
+msgstr "se está llenando una unidad"
+
+#: raids.rs
+msgid "it is being repaired"
+msgstr "se está reparando"
+
+#: raids.rs
+msgid "it is being rebuilt"
+msgstr "se está reorganizando"
+
+#: raids.rs
+msgid "{doing}: {done}, about {n} minutes left"
+msgstr "{doing}: {done}, faltan unos {n} minutos"
+
+#: raids.rs
+msgid "Broken, or it didn't answer any more"
+msgstr "Estropeada, o dejó de responder"
+
+#: raids.rs
+msgid "Belongs to it"
+msgstr "Forma parte"
+
+#: raids.rs
+msgid "Works"
+msgstr "Funciona"
+
+#: raids.rs
+msgid "Is being filled"
+msgstr "Se está llenando"
+
+#: raids.rs
+msgid "Waits as a spare"
+msgstr "Espera como repuesto"
+
+#: raids.rs
+msgid "The name can have letters, numbers and hyphens, and starts with a letter."
+msgstr "El nombre puede tener letras, números y guiones, y empieza por una letra."
+
+#: raids.rs
+msgid "There is a RAID of that name already."
+msgstr "Ya hay un RAID con ese nombre."
+
+#: raids.rs
+msgid "This kind needs at least {n} drives."
+msgstr "Este tipo necesita al menos {n} unidades."
+
+#: raids.rs
+msgid "Two of them are on the same drive. When that one breaks, both are gone."
+msgstr "Dos de ellas están en la misma unidad. Si esa se estropea, se pierden las dos."
+
+#: raids.rs
+msgid "There will be about {size} for files."
+msgstr "Habrá unos {size} para archivos."
+
+#: raids.rs
+msgid "Its drives are compared once in the background, which can take hours. The RAID can be used meanwhile."
+msgstr "Sus unidades se comparan una vez en segundo plano, lo que puede tardar horas. Mientras tanto, el RAID se puede usar."
+
+#: raids.rs
+msgid "The drives aren't of the same size. Of the larger ones, a part stays unused."
+msgstr "Las unidades no son del mismo tamaño. De las más grandes, una parte queda sin usar."
+
+#: raids.rs
+msgid "At least one of them is plugged in from outside. A loose cable is then like a drive that breaks."
+msgstr "Al menos una está conectada por fuera. Un cable flojo es entonces como una unidad que se estropea."
+
+#: raids.rs
+msgid "A RAID isn't a backup: what is deleted or damaged is so on all drives at once."
+msgstr "Un RAID no es una copia de seguridad: lo que se elimina o se daña lo está en todas las unidades a la vez."
+
+#: raids.rs
+msgid "Make the RAID {name}"
+msgstr "Crear el RAID {name}"
+
+#: raids.rs
+msgid "It becomes a spare: when another drive breaks, the RAID takes this one by itself."
+msgstr "Queda como repuesto: cuando otra unidad se estropee, el RAID usará esta por sí solo."
+
+#: raids.rs
+msgid "The RAID fills it with data in the background, which can take hours. The PC can be used meanwhile."
+msgstr "El RAID la llena de datos en segundo plano, lo que puede tardar horas. Mientras tanto, el PC se puede usar."
+
+#: raids.rs
+msgid "Add {drive} to the RAID {name}"
+msgstr "Añadir {drive} al RAID {name}"
+
+#: raids.rs
+msgid "The RAID doesn't run. Start it first."
+msgstr "El RAID no está en marcha. Inícialo primero."
+
+#: raids.rs
+msgid "The RAID is at work. Wait until that is done."
+msgstr "El RAID está trabajando. Espera a que termine."
+
+#: raids.rs
+msgid "All drives of this kind of RAID are needed for its files."
+msgstr "En este tipo de RAID hacen falta todas las unidades para sus archivos."
+
+#: raids.rs
+msgid "Without this drive, files would be gone. Add another one first, and wait until it is filled."
+msgstr "Sin esta unidad se perderían archivos. Añade primero otra y espera a que esté llena."
+
+#: raids.rs
+msgid "After that, no other drive may break until the RAID has a new one."
+msgstr "Después, no puede estropearse ninguna otra unidad hasta que el RAID tenga una nueva."
+
+#: raids.rs
+msgid "After that, the RAID has one drive less."
+msgstr "Después, el RAID tiene una unidad menos."
+
+#: raids.rs
+msgid "The files of the RAID stay as they are."
+msgstr "Los archivos del RAID se quedan como están."
+
+#: raids.rs
+msgid "Take {drive} out of the RAID {name}"
+msgstr "Sacar {drive} del RAID {name}"
+
+#: raids.rs
+msgid "Start the RAIDs that wait"
+msgstr "Iniciar los RAID que esperan"
+
+#: raids.rs
+msgid "mdadm looks at all drives, and puts together those that belong to each other."
+msgstr "mdadm mira todas las unidades y junta las que van juntas."
+
+#: raids.rs
+msgid "It didn't start by itself, most of the time because a drive is missing. If you can plug that one in again, do so first."
+msgstr "No se inició por sí solo, casi siempre porque falta una unidad. Si puedes volver a conectarla, hazlo primero."
+
+#: raids.rs
+msgid "Start the RAID {name}"
+msgstr "Iniciar el RAID {name}"
+
+#: raids.rs
+msgid "All drives are read and compared, in the background. That finds places that can't be read before a drive breaks. It can take hours, and the PC is a little slower meanwhile."
+msgstr "Todas las unidades se leen y se comparan en segundo plano. Eso encuentra zonas ilegibles antes de que una unidad se estropee. Puede tardar horas, y mientras tanto el PC va un poco más lento."
+
+#: raids.rs
+msgid "Check the RAID {name}"
+msgstr "Comprobar el RAID {name}"
+
+#: raids.rs
+msgid "Stop the check of the RAID {name}"
+msgstr "Detener la comprobación del RAID {name}"
+
+#: raids.rs
+msgid "Its files can't be opened after that, but they stay. It starts again with the PC, or here. Close its files first."
+msgstr "Sus archivos no se pueden abrir después de eso, pero se conservan. Vuelve a iniciarse con el PC, o aquí. Cierra antes sus archivos."
+
+#: raids.rs
+msgid "Stop the RAID {name}"
+msgstr "Detener el RAID {name}"
+
+#: raids.rs
+msgid "The RAID is taken apart, and nothing brings back what is on it now:"
+msgstr "El RAID se deshace, y nada recupera lo que hay ahora en él:"
+
+#: raids.rs
+msgid "The RAID doesn't run, so nobody can look into it. It can have files, also some that this PC needs at each start."
+msgstr "El RAID no está en marcha, así que nadie puede mirar dentro. Puede tener archivos, también algunos que este PC necesita en cada arranque."
+
+#: raids.rs
+msgid "Its drives are free after that: {names}."
+msgstr "Sus unidades quedan libres después de eso: {names}."
+
+#: raids.rs
+msgid "Delete the RAID {name}"
+msgstr "Eliminar el RAID {name}"
+
 #: renew.rs
 msgid "The app is in {folder}, where you can't change files. Download the new version and put it there yourself."
 msgstr "La aplicación está en {folder}, donde no puedes cambiar archivos. Descarga la versión nueva y ponla ahí tú."
@@ -8828,6 +9740,58 @@ msgstr ""
 #: repairs.rs
 msgid "Reset the software store"
 msgstr "Restablecer la tienda de software"
+
+#: rescue.rs
+msgid "The system uses it, at {place}. What changes while it is copied doesn't fit together. Start the PC from a USB stick with Linux, and copy the drive from there."
+msgstr "El sistema la usa, en {place}. Lo que cambia mientras se copia no encaja entre sí. Arranca el PC desde una memoria USB con Linux y copia la unidad desde ahí."
+
+#: rescue.rs
+msgid "ddrescue first copies all that can be read well, and then tries the bad places several times. The failing drive is only read."
+msgstr "ddrescue copia primero todo lo que se lee bien, y luego prueba varias veces las zonas malas. La unidad que falla solo se lee."
+
+#: rescue.rs
+msgid "For {size}, that can take from some minutes to days. You can stop it at any time: start the same copy again, and it goes on there."
+msgstr "Con {size}, eso puede tardar desde unos minutos hasta días. Puedes detenerlo cuando quieras: inicia la misma copia otra vez y seguirá donde estaba."
+
+#: rescue.rs
+msgid "Copy {name} with ddrescue"
+msgstr "Copiar {name} con ddrescue"
+
+#: rescue.rs
+msgid "This folder isn't there."
+msgstr "Esta carpeta no existe."
+
+#: rescue.rs
+msgid "This folder is on the failing drive itself. Take one on another drive."
+msgstr "Esta carpeta está en la propia unidad que falla. Elige una en otra unidad."
+
+#: rescue.rs
+msgid "The drive with this folder is formatted with FAT, where a file can't be larger than 4 GB. Take a folder on another drive."
+msgstr "La unidad con esta carpeta está formateada con FAT, donde un archivo no puede pasar de 4 GB. Elige una carpeta en otra unidad."
+
+#: rescue.rs
+msgid "The file needs {size}, and there are only {free} free."
+msgstr "El archivo necesita {size}, y solo hay {free} libres."
+
+#: rescue.rs
+msgid "The name of this file isn't text."
+msgstr "El nombre de este archivo no es texto."
+
+#: rescue.rs
+msgid "The copy goes into {file}. It is an image of the whole drive, with the file system in it."
+msgstr "La copia va a {file}. Es una imagen de toda la unidad, con su sistema de archivos dentro."
+
+#: rescue.rs
+msgid "Both are on the same drive."
+msgstr "Las dos están en la misma unidad."
+
+#: rescue.rs
+msgid "This drive is too small for it."
+msgstr "Esta unidad es demasiado pequeña para eso."
+
+#: rescue.rs
+msgid "After that, both drives have the same ids. Take the failing one out before the next start, or the PC can mix them up."
+msgstr "Después, las dos unidades tienen los mismos identificadores. Quita la que falla antes del próximo arranque, o el PC puede confundirlas."
 
 #: restore.rs
 msgid "Make a restore point"
@@ -10095,6 +11059,66 @@ msgstr "Alrededor de dos minutos."
 msgid "From ten minutes up to some hours, depending on the drive."
 msgstr "Desde diez minutos hasta varias horas, según la unidad."
 
+#: serverdrives.rs
+msgid "Type the address of the server, such as 192.168.1.5 or nas.local."
+msgstr "Escribe la dirección del servidor, como 192.168.1.5 o nas.local."
+
+#: serverdrives.rs
+msgid "The server is asked which drives it has for this PC. Nothing is connected yet."
+msgstr "Se le pregunta al servidor qué unidades tiene para este PC. Todavía no se conecta nada."
+
+#: serverdrives.rs
+msgid "Look for drives on {server}"
+msgstr "Buscar unidades en {server}"
+
+#: serverdrives.rs
+msgid "Type both, the name and the password, or none of them."
+msgstr "Escribe las dos cosas, el nombre y la contraseña, o ninguna."
+
+#: serverdrives.rs
+msgid "The name and the password can't start or end with a blank."
+msgstr "El nombre y la contraseña no pueden empezar ni terminar con un espacio."
+
+#: serverdrives.rs
+msgid "Its drives appear on the page “Drives” after that, and can be used like those in the PC."
+msgstr "Sus unidades aparecen después en la página «Unidades», y se pueden usar como las del PC."
+
+#: serverdrives.rs
+msgid "Only one PC at a time may use such a drive, unless its file system is made for several. Otherwise its files get damaged."
+msgstr "Solo un PC a la vez puede usar una unidad así, salvo que su sistema de archivos esté hecho para varios. Si no, sus archivos se dañan."
+
+#: serverdrives.rs
+msgid "The password is kept in a file that only the administrator can read."
+msgstr "La contraseña se guarda en un archivo que solo puede leer el administrador."
+
+#: serverdrives.rs
+msgid "Connect the drives {name}"
+msgstr "Conectar las unidades {name}"
+
+#: serverdrives.rs
+msgid "What is mounted of them is unmounted first. Close their files before that."
+msgstr "Lo que esté montado de ellas se desmonta primero. Cierra antes sus archivos."
+
+#: serverdrives.rs
+msgid "Disconnect the drives {name}"
+msgstr "Desconectar las unidades {name}"
+
+#: serverdrives.rs
+msgid "Connect {name} at each start"
+msgstr "Conectar {name} en cada arranque"
+
+#: serverdrives.rs
+msgid "Don't connect {name} at the start any more"
+msgstr "No conectar más {name} en el arranque"
+
+#: serverdrives.rs
+msgid "The PC doesn't know these drives any more, nor the password for them. On the server, nothing changes."
+msgstr "El PC deja de conocer estas unidades y también su contraseña. En el servidor no cambia nada."
+
+#: serverdrives.rs
+msgid "Forget the drives {name}"
+msgstr "Olvidar las unidades {name}"
+
 #: services.rs
 msgid "Failed"
 msgstr "Con error"
@@ -11128,60 +12152,8 @@ msgid "That isn't the image of a drive that a PC can start from."
 msgstr "No es la imagen de una unidad desde la que pueda arrancar un PC."
 
 #: sticks.rs
-msgid "Nothing can be written to it. Some have a switch for that."
-msgstr "No se puede escribir en ella. Algunas tienen un interruptor para eso."
-
-#: sticks.rs
-msgid "The system uses it, at {place}."
-msgstr "El sistema la usa, en {place}."
-
-#: sticks.rs
-msgid "The system uses it as swap space."
-msgstr "El sistema la usa como espacio de intercambio."
-
-#: sticks.rs
-msgid "Something on it is at work: {what}. If it is encrypted, lock it first."
-msgstr "Algo en ella está en uso: {what}. Si está cifrada, bloquéala primero."
-
-#: sticks.rs
-msgid "It belongs to this PC: {file} names it, for each start."
-msgstr "Pertenece a este PC: {file} la menciona para cada arranque."
-
-#: sticks.rs
-msgid "Nothing that this PC can read."
-msgstr "Nada que este PC pueda leer."
-
-#: sticks.rs
-msgid "It couldn't be found out what is on it."
-msgstr "No se pudo averiguar qué contiene."
-
-#: sticks.rs
-msgid "Your backup \"{name}\" is on it."
-msgstr "Tu copia de seguridad «{name}» está en ella."
-
-#: sticks.rs
-msgid "Not all of it is mounted now. Your backup \"{name}\" could be on it."
-msgstr "Ahora no está montada entera. Tu copia de seguridad «{name}» podría estar en ella."
-
-#: sticks.rs
-msgid "The copies of your game saves are on it."
-msgstr "Las copias de tus partidas guardadas están en ella."
-
-#: sticks.rs
-msgid "Not all of it is mounted now. The copies of your game saves could be on it."
-msgstr "Ahora no está montada entera. Las copias de tus partidas guardadas podrían estar en ella."
-
-#: sticks.rs
 msgid "With {size}, it is larger than most sticks. Is it a drive with your files?"
 msgstr "Con {size}, es más grande que la mayoría de las memorias USB. ¿Es una unidad con tus archivos?"
-
-#: sticks.rs
-msgid "It is on your never-touch list, or a folder on it is."
-msgstr "Está en tu lista de no tocar nunca, o lo está una carpeta suya."
-
-#: sticks.rs
-msgid "A folder on your never-touch list isn't there now, and could be on this drive. Mount it first, so that the app can look."
-msgstr "Una carpeta de tu lista de no tocar nunca no está ahora, y podría estar en esta unidad. Móntala primero, para que la aplicación pueda mirar."
 
 #: sticks.rs
 msgid "The image has {image}, and the drive only {drive}."
@@ -11190,10 +12162,6 @@ msgstr "La imagen ocupa {image} y la unidad solo tiene {drive}."
 #: sticks.rs
 msgid "The image is on this drive itself. Copy it to another one first."
 msgstr "La imagen está en esta misma unidad. Cópiala antes a otra."
-
-#: sticks.rs
-msgid "The whole drive is erased, and nothing brings back what is on it now:"
-msgstr "Se borra toda la unidad, y nada recupera lo que contiene ahora:"
 
 #: sticks.rs
 msgid "The image has {size}. It is written with dd, then read back and compared, which takes some minutes. Leave the drive in until that is done."
@@ -12004,6 +12972,26 @@ msgid "The proxy that is set for your session can't be used, so nothing was aske
 msgstr "No se puede usar el proxy configurado para tu sesión, así que no se consultó nada: una consulta sin pasar por él revelaría tu dirección."
 
 #: words.rs
+msgid "Health"
+msgstr "Salud"
+
+#: words.rs
+msgid "Cleanup"
+msgstr "Limpieza"
+
+#: words.rs
+msgid "Monitoring"
+msgstr "Supervisión"
+
+#: words.rs
+msgid "Network and time"
+msgstr "Red y hora"
+
+#: words.rs
+msgid "Automation"
+msgstr "Automatización"
+
+#: words.rs
 msgid "Power (page)"
 msgstr "Energía"
 
@@ -12020,12 +13008,28 @@ msgid "Apps & Sources"
 msgstr "Aplicaciones y fuentes"
 
 #: words.rs
+msgid "Memory & limits"
+msgstr "Memoria y límites"
+
+#: words.rs
 msgid "Move to a new PC"
 msgstr "Pasar a un PC nuevo"
 
 #: words.rs
 msgid "Write a USB stick"
 msgstr "Grabar una memoria USB"
+
+#: words.rs
+msgid "At each start (fstab)"
+msgstr "En cada arranque (fstab)"
+
+#: words.rs
+msgid "Server drives (iSCSI)"
+msgstr "Unidades de servidor (iSCSI)"
+
+#: words.rs
+msgid "Mobile modem"
+msgstr "Módem móvil"
 
 #: about.rs
 msgid "Copyright (C) 2026 JERD-ME. Tux Crew is free software: you may use, share and change it under the GNU General Public License, version 3 or any later version (GPL-3.0-or-later). It comes without any warranty."
@@ -12218,18 +13222,6 @@ msgid "Close the window"
 msgstr "Cerrar la ventana"
 
 #: header.rs
-msgid "> READY"
-msgstr "> LISTO"
-
-#: header.rs
-msgid "> WORKING"
-msgstr "> TRABAJANDO"
-
-#: header.rs
-msgid "> YOUR ANSWER, Y OR N?"
-msgstr "> TU RESPUESTA, ¿S O N?"
-
-#: header.rs
 msgid "Working"
 msgstr "Trabajando"
 
@@ -12238,20 +13230,12 @@ msgid "Waiting for your answer"
 msgstr "Esperando tu respuesta"
 
 #: header.rs
-msgid "{upper}  /  PACKAGES: {pm}"
-msgstr "{upper}  /  PAQUETES: {pm}"
-
-#: header.rs
-msgid "NOT SUPPORTED HERE"
-msgstr "NO COMPATIBLE AQUÍ"
+msgid "{name}, its package manager is not supported"
+msgstr "{name}, su gestor de paquetes no es compatible"
 
 #: header.rs
 msgid "{name}, packages: {pm}"
 msgstr "{name}, paquetes: {pm}"
-
-#: header.rs
-msgid "{name}, its package manager is not supported"
-msgstr "{name}, su gestor de paquetes no es compatible"
 
 #: kit.rs
 msgid "Progress"
@@ -12268,34 +13252,6 @@ msgstr "Todos los gráficos"
 #: loads.rs
 msgid "Each thread"
 msgstr "Cada hilo"
-
-#: logo.rs
-msgid "finds out what's wrong, and fixes it"
-msgstr "averigua qué va mal y lo arregla"
-
-#: logo.rs
-msgid "cleans up"
-msgstr "limpia"
-
-#: logo.rs
-msgid "keeps strangers out"
-msgstr "no deja pasar a extraños"
-
-#: logo.rs
-msgid "shows what the PC is doing"
-msgstr "muestra lo que hace el PC"
-
-#: logo.rs
-msgid "sets up the machine"
-msgstr "pone a punto la máquina"
-
-#: logo.rs
-msgid "keeps you connected"
-msgstr "te mantiene conectado"
-
-#: logo.rs
-msgid "takes care of things on time"
-msgstr "se ocupa de todo a su hora"
 
 #: logo.rs
 msgid "A penguin: {name}"
@@ -12326,46 +13282,6 @@ msgid "Largest"
 msgstr "El más grande"
 
 #: look.rs
-msgid "Red"
-msgstr "Rojo"
-
-#: look.rs
-msgid "Orange"
-msgstr "Naranja"
-
-#: look.rs
-msgid "Amber"
-msgstr "Ámbar"
-
-#: look.rs
-msgid "Yellow"
-msgstr "Amarillo"
-
-#: look.rs
-msgid "Green"
-msgstr "Verde"
-
-#: look.rs
-msgid "Blue"
-msgstr "Azul"
-
-#: look.rs
-msgid "Indigo"
-msgstr "Índigo"
-
-#: look.rs
-msgid "Violet"
-msgstr "Violeta"
-
-#: look.rs
-msgid "Light"
-msgstr "Suave"
-
-#: look.rs
-msgid "Strong"
-msgstr "Fuerte"
-
-#: look.rs
 msgid "INFO"
 msgstr "INFO"
 
@@ -12378,40 +13294,12 @@ msgid "SKIP"
 msgstr "OMITIDO"
 
 #: menu.rs
-msgid "Doctor"
-msgstr "Médico"
-
-#: menu.rs
 msgid "open"
 msgstr "abierto"
 
 #: menu.rs
 msgid "closed"
 msgstr "cerrado"
-
-#: menu.rs
-msgid "Janitor"
-msgstr "Conserje"
-
-#: menu.rs
-msgid "Guard"
-msgstr "Guardia"
-
-#: menu.rs
-msgid "Watchman"
-msgstr "Vigilante"
-
-#: menu.rs
-msgid "Mechanic"
-msgstr "Mecánico"
-
-#: menu.rs
-msgid "Operator"
-msgstr "Operador"
-
-#: menu.rs
-msgid "Butler"
-msgstr "Mayordomo"
 
 #: menu.rs
 msgid "The check-up, help when something is wrong, repairs for sound, network and more, why programs crashed, and what the system wrote down."
@@ -12792,10 +13680,6 @@ msgid "Saved passwords in KDE Wallet or the GNOME keyring keep the old one, and 
 msgstr "Las contraseñas guardadas en KDE Wallet o en el llavero de GNOME conservan la antigua, y la piden."
 
 #: accounts.rs
-msgid "Change the password of {name}"
-msgstr "Cambiar la contraseña de {name}"
-
-#: accounts.rs
 msgid "Members of this group can take over the PC."
 msgstr "Los miembros de este grupo pueden tomar el control del PC."
 
@@ -12971,6 +13855,122 @@ msgstr "Alertas hasta ahora"
 msgid "None."
 msgstr "Ninguna."
 
+#: atstart.rs
+msgid "Folder"
+msgstr "Carpeta"
+
+#: atstart.rs
+msgid "Only for reading"
+msgstr "Solo para leer"
+
+#: atstart.rs
+msgid "Let me write to it"
+msgstr "Permitirme escribir en ella"
+
+#: atstart.rs
+msgid "More options"
+msgstr "Más opciones"
+
+#: atstart.rs
+msgid "such as noatime"
+msgstr "como noatime"
+
+#: atstart.rs
+msgid "The drive is mounted in this folder at each start of the PC. The PC also starts when the drive isn't there."
+msgstr "La unidad se monta en esta carpeta en cada arranque del PC. El PC también arranca cuando la unidad no está."
+
+#: atstart.rs
+msgid "Go on…"
+msgstr "Seguir…"
+
+#: atstart.rs
+msgid "Turned off: {how}"
+msgstr "Desactivada: {how}"
+
+#: atstart.rs
+msgid "not there right now"
+msgstr "ahora mismo no está"
+
+#: atstart.rs
+msgid "Extra drives"
+msgstr "Unidades adicionales"
+
+#: atstart.rs
+msgid "Encrypted drives (crypttab)"
+msgstr "Unidades cifradas (crypttab)"
+
+#: atstart.rs
+msgid "The system's own"
+msgstr "Las propias del sistema"
+
+#: atstart.rs
+msgid "Lines of crypttab are only shown. The page Drives unlocks drives, and can change their passwords."
+msgstr "Las líneas de crypttab solo se muestran. La página Unidades desbloquea unidades y puede cambiar sus contraseñas."
+
+#: atstart.rs
+msgid "This one isn't there, and the PC may wait for it at the next start. Turn the line off, or change it."
+msgstr "Esta no está, y el PC puede quedarse esperándola en el próximo arranque. Desactiva la línea o cámbiala."
+
+#: atstart.rs
+msgid "This one isn't there, and the PC may wait for it at the next start."
+msgstr "Esta no está, y el PC puede quedarse esperándola en el próximo arranque."
+
+#: atstart.rs
+msgid "The system needs this line, so it is only shown: with a mistake in it, the PC may not start any more."
+msgstr "El sistema necesita esta línea, así que solo se muestra: con un error en ella, puede que el PC ya no arranque."
+
+#: atstart.rs
+msgid "What is mounted at each start"
+msgstr "Lo que se monta en cada arranque"
+
+#: atstart.rs
+msgid "How"
+msgstr "Cómo"
+
+#: atstart.rs
+msgid "Drives that are mounted by themselves when the PC starts, from the files fstab and crypttab. The lines of the system itself are only shown."
+msgstr "Unidades que se montan solas cuando arranca el PC, según los archivos fstab y crypttab. Las líneas del propio sistema solo se muestran."
+
+#: atstart.rs
+msgid "Add a drive…"
+msgstr "Añadir una unidad…"
+
+#: atstart.rs
+msgid "Change…"
+msgstr "Cambiar…"
+
+#: atstart.rs
+msgid "Turn off…"
+msgstr "Desactivar…"
+
+#: atstart.rs
+msgid "Turn on…"
+msgstr "Activar…"
+
+#: atstart.rs
+msgid "Take out…"
+msgstr "Quitar…"
+
+#: atstart.rs
+msgid "The file fstab has no lines."
+msgstr "El archivo fstab no tiene líneas."
+
+#: atstart.rs
+msgid "There is no other drive with files here. Plug it in first. Encrypted drives can't be added here."
+msgstr "No hay otra unidad con archivos aquí. Conéctala primero. Las unidades cifradas no se pueden añadir aquí."
+
+#: atstart.rs
+msgid "Mount a drive at each start"
+msgstr "Montar una unidad en cada arranque"
+
+#: atstart.rs
+msgid "Options"
+msgstr "Opciones"
+
+#: atstart.rs
+msgid "The options stand between commas, as in the file. With nofail, the PC also starts when the drive isn't there."
+msgstr "Las opciones van separadas por comas, como en el archivo. Con nofail, el PC también arranca cuando la unidad no está."
+
 #: backups.rs
 msgid "Keep the old ones in a folder beside the copy"
 msgstr "Conservar los antiguos en una carpeta junto a la copia"
@@ -12986,10 +13986,6 @@ msgstr "Eliminarlos y reemplazarlos, una copia exacta"
 #: backups.rs
 msgid "failed, {when}"
 msgstr "falló, {when}"
-
-#: backups.rs
-msgid "never"
-msgstr "nunca"
 
 #: backups.rs
 msgid "{from}, copied to {to}"
@@ -13112,10 +14108,6 @@ msgid "Add it to the list"
 msgstr "Añadirla a la lista"
 
 #: backups.rs
-msgid "Folder"
-msgstr "Carpeta"
-
-#: backups.rs
 msgid "Where to"
 msgstr "Adónde"
 
@@ -13166,10 +14158,6 @@ msgstr "Recuperar archivos…"
 #: backups.rs
 msgid "Open the copy"
 msgstr "Abrir la copia"
-
-#: backups.rs
-msgid "Change…"
-msgstr "Cambiar…"
 
 #: backups.rs
 msgid "Take off the list…"
@@ -13544,10 +14532,6 @@ msgstr "Ahora mismo nada está anotando. Puede que tu escritorio no inicie progr
 #: capture.rs
 msgid "Apps that aren't sandboxed"
 msgstr "Aplicaciones sin aislamiento (sandbox)"
-
-#: capture.rs
-msgid "allowed"
-msgstr "permitido"
 
 #: capture.rs
 msgid "refused"
@@ -14458,36 +15442,60 @@ msgid "Not mounted"
 msgstr "Sin montar"
 
 #: drives.rs
-msgid "not there right now"
-msgstr "ahora mismo no está"
+msgid "New password"
+msgstr "Contraseña nueva"
 
 #: drives.rs
-msgid "Mounted at each start (fstab, crypttab)"
-msgstr "Se montan en cada arranque (fstab, crypttab)"
+msgid "New password again"
+msgstr "Contraseña nueva otra vez"
 
 #: drives.rs
-msgid "This one isn't there, and the PC may wait for it at the next start. If it is gone for good, take its line out of the file with an editor."
-msgstr "Esta no está, y puede que el PC la espere en el próximo arranque. Si se ha ido para siempre, quita su línea del archivo con un editor."
+msgid "File system"
+msgstr "Sistema de archivos"
 
 #: drives.rs
-msgid "This page only shows these lines: with a mistake in them, the PC may not start any more."
-msgstr "Esta página solo muestra estas líneas: con un error en ellas, puede que el PC ya no arranque."
+msgid "Name of the drive"
+msgstr "Nombre de la unidad"
 
 #: drives.rs
-msgid "Whole"
-msgstr "Completo"
+msgid "can stay empty"
+msgstr "puede quedar vacío"
 
 #: drives.rs
-msgid "A disk is missing"
-msgstr "Falta un disco"
+msgid "This erases everything on it. If you want to keep files that are on it, copy them to another drive first."
+msgstr "Esto borra todo lo que contiene. Si quieres conservar archivos que están en ella, cópialos antes a otra unidad."
 
 #: drives.rs
-msgid "Not started"
-msgstr "Sin iniciar"
+msgid "Change a password"
+msgstr "Cambiar una contraseña"
 
 #: drives.rs
-msgid "RAID"
-msgstr "RAID"
+msgid "Add another password"
+msgstr "Añadir otra contraseña"
+
+#: drives.rs
+msgid "Remove a password"
+msgstr "Quitar una contraseña"
+
+#: drives.rs
+msgid "What to do"
+msgstr "Qué hacer"
+
+#: drives.rs
+msgid "Password of the drive"
+msgstr "Contraseña de la unidad"
+
+#: drives.rs
+msgid "Password that goes"
+msgstr "Contraseña que se quita"
+
+#: drives.rs
+msgid "One that stays"
+msgstr "Una que se queda"
+
+#: drives.rs
+msgid "Passwords of {name}"
+msgstr "Contraseñas de {name}"
 
 #: drives.rs
 msgid "What is on it"
@@ -14498,8 +15506,8 @@ msgid "Where it is mounted"
 msgstr "Dónde está montada"
 
 #: drives.rs
-msgid "The drives of this PC and what is on them. What the system itself uses can't be taken away here."
-msgstr "Las unidades de este PC y lo que contienen. Lo que usa el propio sistema no se puede quitar aquí."
+msgid "The drives of this PC and what is on them. What the system itself uses can't be taken away or erased here."
+msgstr "Las unidades de este PC y lo que contienen. Lo que usa el propio sistema no se puede quitar ni borrar aquí."
 
 #: drives.rs
 msgid "Mount…"
@@ -14532,6 +15540,38 @@ msgstr "La prueba que lleva incorporada. Solo lee, y no cambia nada de lo que co
 #: drives.rs
 msgid "Stop the test…"
 msgstr "Detener la prueba…"
+
+#: drives.rs
+msgid "Mount at each start…"
+msgstr "Montar en cada arranque…"
+
+#: drives.rs
+msgid "Writes a line into the file fstab, so that it is always there."
+msgstr "Escribe una línea en el archivo fstab, para que esté siempre ahí."
+
+#: drives.rs
+msgid "Encrypt…"
+msgstr "Cifrar…"
+
+#: drives.rs
+msgid "Erases the drive, and sets it up so that it only opens with a password."
+msgstr "Borra la unidad y la prepara para que solo se abra con una contraseña."
+
+#: drives.rs
+msgid "Passwords…"
+msgstr "Contraseñas…"
+
+#: drives.rs
+msgid "Change, add or remove a password of this encrypted drive."
+msgstr "Cambiar, añadir o quitar una contraseña de esta unidad cifrada."
+
+#: drives.rs
+msgid "Rescue its data…"
+msgstr "Rescatar sus datos…"
+
+#: drives.rs
+msgid "Copies a drive that is failing, with ddrescue: all that can still be read."
+msgstr "Copia una unidad que falla, con ddrescue: todo lo que aún se puede leer."
 
 #: drives.rs
 msgid "lsblk gave no answer that can be read."
@@ -14610,16 +15650,44 @@ msgid "Stop the test of {name}"
 msgstr "Detener la prueba de {name}"
 
 #: drives.rs
+msgid "Encrypting a drive needs cryptsetup: {how}"
+msgstr "Cifrar una unidad necesita cryptsetup: {how}"
+
+#: drives.rs
+msgid "Changing the password of a drive needs cryptsetup: {how}"
+msgstr "Cambiar la contraseña de una unidad necesita cryptsetup: {how}"
+
+#: drives.rs
+msgid "Copying a failing drive needs ddrescue: {how}"
+msgstr "Copiar una unidad que falla necesita ddrescue: {how}"
+
+#: drives.rs
+msgid "A file on another drive"
+msgstr "Un archivo en otra unidad"
+
+#: drives.rs
+msgid "This drive, which is erased: {name}"
+msgstr "Esta unidad, que se borra: {name}"
+
+#: drives.rs
+msgid "Copies all of it that can still be read. Do this before you try to repair a drive that is failing: each further try can damage it more."
+msgstr "Copia todo lo que aún se puede leer. Hazlo antes de intentar reparar una unidad que falla: cada nuevo intento puede dañarla más."
+
+#: drives.rs
+msgid "Rescue the data of {name}"
+msgstr "Rescatar los datos de {name}"
+
+#: drives.rs
+msgid "Copy it to"
+msgstr "Copiar a"
+
+#: drives.rs
 msgid "Unlock {name}"
 msgstr "Desbloquear {name}"
 
 #: drives.rs
 msgid "Unlock"
 msgstr "Desbloquear"
-
-#: drives.rs
-msgid "Password of the drive"
-msgstr "Contraseña de la unidad"
 
 #: drives.rs
 msgid "The drive reads itself. Nothing on it changes, and you can go on using the PC. It can be a little slower until that is done."
@@ -14634,8 +15702,8 @@ msgid "The result stands on this page under “Self-tests”."
 msgstr "El resultado aparece en esta página, en «Autopruebas»."
 
 #: drives.rs
-msgid "Type the password first."
-msgstr "Escribe antes la contraseña."
+msgid "Where the copy goes"
+msgstr "Dónde va la copia"
 
 #: duplicates.rs
 msgid "Stopped, so nothing is listed."
@@ -15090,10 +16158,6 @@ msgid "For what"
 msgstr "Para qué"
 
 #: firewall.rs
-msgid "How"
-msgstr "Cómo"
-
-#: firewall.rs
 msgid "Direction"
 msgstr "Sentido"
 
@@ -15546,16 +16610,8 @@ msgid "Launch options"
 msgstr "Parámetros de lanzamiento"
 
 #: gaming.rs
-msgid "What to do"
-msgstr "Qué hacer"
-
-#: gaming.rs
 msgid "Launch options of the ticked games"
 msgstr "Parámetros de lanzamiento de los juegos marcados"
-
-#: gaming.rs
-msgid "Go on…"
-msgstr "Seguir…"
 
 #: gaming.rs
 msgid "Steam puts the game where %command% stands: settings and helpers go before it, options of the game itself after it. Without %command%, all of it goes to the game."
@@ -15944,6 +17000,10 @@ msgid "Nothing found"
 msgstr "No se encontró nada"
 
 #: info.rs
+msgid "This page only reads. The view “Kernel settings”, at the top, can change them."
+msgstr "Esta página solo lee. La vista «Ajustes del kernel», arriba, puede cambiarlos."
+
+#: info.rs
 msgid "This page only reads. Ctrl+C copies the lines you select."
 msgstr "Esta página solo lee. Ctrl+C copia las líneas seleccionadas."
 
@@ -16138,6 +17198,90 @@ msgstr "Añadir"
 #: keep.rs
 msgid "Cancel"
 msgstr "Cancelar"
+
+#: kernel.rs
+msgid "Changed here"
+msgstr "Cambiado aquí"
+
+#: kernel.rs
+msgid "Changed here, until the next start"
+msgstr "Cambiado aquí, hasta el próximo arranque"
+
+#: kernel.rs
+msgid "This kernel doesn't have this setting."
+msgstr "Este kernel no tiene este ajuste."
+
+#: kernel.rs
+msgid "It was {value} before it was changed here."
+msgstr "Era {value} antes de cambiarlo aquí."
+
+#: kernel.rs
+msgid "{file} sets it at each start."
+msgstr "{file} lo pone en cada arranque."
+
+#: kernel.rs
+msgid "{file} sets it to {value} at each start."
+msgstr "{file} lo pone a {value} en cada arranque."
+
+#: kernel.rs
+msgid "New value"
+msgstr "Valor nuevo"
+
+#: kernel.rs
+msgid "Another value"
+msgstr "Otro valor"
+
+#: kernel.rs
+msgid "Which one"
+msgstr "Cuál"
+
+#: kernel.rs
+msgid "Now and at each start"
+msgstr "Ahora y en cada arranque"
+
+#: kernel.rs
+msgid "Only until the next start"
+msgstr "Solo hasta el próximo arranque"
+
+#: kernel.rs
+msgid "How long"
+msgstr "Cuánto tiempo"
+
+#: kernel.rs
+msgid "Setting"
+msgstr "Ajuste"
+
+#: kernel.rs
+msgid "Value now"
+msgstr "Valor actual"
+
+#: kernel.rs
+msgid "Set by"
+msgstr "Lo pone"
+
+#: kernel.rs
+msgid "What the kernel does with memory, files, the network and protection (sysctl). Only change what you know, or what a guide that you trust asks for."
+msgstr "Lo que hace el kernel con la memoria, los archivos, la red y la protección (sysctl). Cambia solo lo que conozcas, o lo que pida una guía de confianza."
+
+#: kernel.rs
+msgid "Find a setting"
+msgstr "Buscar un ajuste"
+
+#: kernel.rs
+msgid "Put back…"
+msgstr "Restaurar…"
+
+#: kernel.rs
+msgid "Speed and limits"
+msgstr "Velocidad y límites"
+
+#: kernel.rs
+msgid "All others"
+msgstr "Todos los demás"
+
+#: kernel.rs
+msgid "not there"
+msgstr "no existe"
 
 #: leaks.rs
 msgid "This password isn't in any known leak. That alone doesn't make it a good one: long, and used in one place only, is what counts."
@@ -16501,6 +17645,286 @@ msgstr "Nada en la lista coincide con lo que escribiste."
 msgid "Rescan"
 msgstr "Volver a buscar"
 
+#: modems.rs
+msgid "{provider}, roaming"
+msgstr "{provider}, en itinerancia"
+
+#: modems.rs
+msgid "Phone number"
+msgstr "Número de teléfono"
+
+#: modems.rs
+msgid "Networks that it uses"
+msgstr "Redes que usa"
+
+#: modems.rs
+msgid "Tries left for the PIN or PUK"
+msgstr "Intentos que quedan para el PIN o el PUK"
+
+#: modems.rs
+msgid "Modem"
+msgstr "Módem"
+
+#: modems.rs
+msgid "To {number}"
+msgstr "Para {number}"
+
+#: modems.rs
+msgid "Text messages"
+msgstr "Mensajes de texto"
+
+#: modems.rs
+msgid "if the provider has one"
+msgstr "si el proveedor lo pide"
+
+#: modems.rs
+msgid "empty: the saved one stays"
+msgstr "vacío: se queda la guardada"
+
+#: modems.rs
+msgid "Access point (APN)"
+msgstr "Punto de acceso (APN)"
+
+#: modems.rs
+msgid "PIN of the SIM"
+msgstr "PIN de la SIM"
+
+#: modems.rs
+msgid "Also abroad (roaming)"
+msgstr "También en el extranjero (itinerancia)"
+
+#: modems.rs
+msgid "Connect by itself"
+msgstr "Conectar automáticamente"
+
+#: modems.rs
+msgid "Your provider names the access point. Without one, it is looked up."
+msgstr "Tu proveedor indica el punto de acceso. Sin él, se busca automáticamente."
+
+#: modems.rs
+msgid "What goes through it can cost money, above all abroad."
+msgstr "Lo que pasa por ahí puede costar dinero, sobre todo en el extranjero."
+
+#: modems.rs
+msgid "After {n} wrong try, the SIM can never be used again."
+msgid_plural "After {n} wrong tries, the SIM can never be used again."
+msgstr[0] "Tras {n} intento fallido, la SIM no se podrá usar nunca más."
+msgstr[1] "Tras {n} intentos fallidos, la SIM no se podrá usar nunca más."
+
+#: modems.rs
+msgid "After {n} wrong try, the SIM wants its PUK."
+msgid_plural "After {n} wrong tries, the SIM wants its PUK."
+msgstr[0] "Tras {n} intento fallido, la SIM pide su PUK."
+msgstr[1] "Tras {n} intentos fallidos, la SIM pide su PUK."
+
+#: modems.rs
+msgid "New PIN"
+msgstr "PIN nuevo"
+
+#: modems.rs
+msgid "New PIN again"
+msgstr "PIN nuevo otra vez"
+
+#: modems.rs
+msgid "Don't ask for the PIN any more"
+msgstr "No pedir más el PIN"
+
+#: modems.rs
+msgid "Ask for the PIN at each start"
+msgstr "Pedir el PIN en cada arranque"
+
+#: modems.rs
+msgid "Change the PIN"
+msgstr "Cambiar el PIN"
+
+#: modems.rs
+msgid "A PUK has 8 digits. Your provider has it."
+msgstr "Un PUK tiene 8 cifras. Lo tiene tu proveedor."
+
+#: modems.rs
+msgid "The new PIN isn't the same both times."
+msgstr "El PIN nuevo no es el mismo las dos veces."
+
+#: modems.rs
+msgid "Unlock the SIM with its PUK"
+msgstr "Desbloquear la SIM con su PUK"
+
+#: modems.rs
+msgid "Unlock the SIM"
+msgstr "Desbloquear la SIM"
+
+#: modems.rs
+msgid "Change the PIN of the SIM"
+msgstr "Cambiar el PIN de la SIM"
+
+#: modems.rs
+msgid "Ask for the PIN of the SIM at each start"
+msgstr "Pedir el PIN de la SIM en cada arranque"
+
+#: modems.rs
+msgid "Whoever finds or steals the SIM can't use it then."
+msgstr "Quien encuentre o robe la SIM no podrá usarla."
+
+#: modems.rs
+msgid "Don't ask for the PIN of the SIM any more"
+msgstr "No pedir más el PIN de la SIM"
+
+#: modems.rs
+msgid "Whoever finds or steals the SIM can use it then, and you pay for it."
+msgstr "Quien encuentre o robe la SIM podrá usarla, y tú lo pagas."
+
+#: modems.rs
+msgid "Number"
+msgstr "Número"
+
+#: modems.rs
+msgid "Text"
+msgstr "Texto"
+
+#: modems.rs
+msgid "New text message"
+msgstr "Mensaje de texto nuevo"
+
+#: modems.rs
+msgid "Send…"
+msgstr "Enviar…"
+
+#: modems.rs
+msgid "Modem or number"
+msgstr "Módem o número"
+
+#: modems.rs
+msgid "State or text"
+msgstr "Estado o texto"
+
+#: modems.rs
+msgid "Provider or time"
+msgstr "Proveedor o fecha"
+
+#: modems.rs
+msgid "The internet and text messages over a modem with a SIM, built in or as a USB stick."
+msgstr "Internet y mensajes de texto a través de un módem con una SIM, integrado o como memoria USB."
+
+#: modems.rs
+msgid "Mobile internet…"
+msgstr "Internet móvil…"
+
+#: modems.rs
+msgid "Disconnect…"
+msgstr "Desconectar…"
+
+#: modems.rs
+msgid "2G to 5G…"
+msgstr "2G a 5G…"
+
+#: modems.rs
+msgid "PIN of the SIM…"
+msgstr "PIN de la SIM…"
+
+#: modems.rs
+msgid "New message…"
+msgstr "Mensaje nuevo…"
+
+#: modems.rs
+msgid "Delete the message…"
+msgstr "Eliminar el mensaje…"
+
+#: modems.rs
+msgid "Turn mobile networks on"
+msgstr "Activar las redes móviles"
+
+#: modems.rs
+msgid "Turn mobile networks off…"
+msgstr "Desactivar las redes móviles…"
+
+#: modems.rs
+msgid "Mobile modems need the program ModemManager, and it isn't installed."
+msgstr "Los módems móviles necesitan el programa ModemManager, y no está instalado."
+
+#: modems.rs
+msgid "ModemManager doesn't answer. Its service has the name ModemManager.service, and can be started on the page Task Manager, under Services."
+msgstr "ModemManager no responde. Su servicio se llama ModemManager.service, y se puede iniciar en la página Administrador de tareas, en Servicios."
+
+#: modems.rs
+msgid "There is no mobile modem in this PC. One that you plug in can take half a minute to appear here."
+msgstr "No hay ningún módem móvil en este PC. Uno que conectes puede tardar medio minuto en aparecer aquí."
+
+#: modems.rs
+msgid "New messages are in the list after a rescan."
+msgstr "Los mensajes nuevos aparecen en la lista después de «Volver a buscar»."
+
+#: modems.rs
+msgid "Connect to {name}"
+msgstr "Conectar a {name}"
+
+#: modems.rs
+msgid "It isn't used again until you connect it, or start the PC again."
+msgstr "No se vuelve a usar hasta que lo conectes o reinicies el PC."
+
+#: modems.rs
+msgid "Networks to use"
+msgstr "Redes que se usan"
+
+#: modems.rs
+msgid "With fewer of them, it saves power or stays in the fast ones. Where there is none of these, it has no network at all."
+msgstr "Con menos de ellas ahorra energía o se queda en las rápidas. Donde no haya ninguna de estas, no tiene red."
+
+#: modems.rs
+msgid "Networks of {name}"
+msgstr "Redes de {name}"
+
+#: modems.rs
+msgid "Delete the message of {time}, {number}"
+msgstr "Eliminar el mensaje de {time}, {number}"
+
+#: modems.rs
+msgid "It is gone from the modem or the SIM after that. This can't be undone."
+msgstr "Desaparece del módem o de la SIM. Esto no se puede deshacer."
+
+#: modems.rs
+msgid "Turn mobile networks off"
+msgstr "Desactivar las redes móviles"
+
+#: modems.rs
+msgid "A connection over them ends right away. They stay off, also after the next start, until you turn them on."
+msgstr "Una conexión a través de ellas termina enseguida. Siguen desactivadas, también después del próximo arranque, hasta que las actives."
+
+#: modems.rs
+msgid "Networks of other providers are used too."
+msgstr "También se usan redes de otros proveedores."
+
+#: modems.rs
+msgid "Connect to the internet over {name}"
+msgstr "Conectar a internet a través de {name}"
+
+#: modems.rs
+msgid "It is set like this already."
+msgstr "Ya está puesto así."
+
+#: modems.rs
+msgid "Use {networks} with {name}"
+msgstr "Usar {networks} con {name}"
+
+#: modems.rs
+msgid "The connection is gone for a moment."
+msgstr "La conexión desaparece un momento."
+
+#: modems.rs
+msgid "Type the number with digits only, such as {example}"
+msgstr "Escribe el número solo con cifras, como {example}"
+
+#: modems.rs
+msgid "Type the text first."
+msgstr "Escribe primero el texto."
+
+#: modems.rs
+msgid "Send a text message to {number}"
+msgstr "Enviar un mensaje de texto a {number}"
+
+#: modems.rs
+msgid "Your provider may charge for it."
+msgstr "Tu proveedor puede cobrar por ello."
+
 #: netcheck.rs
 msgid "Finds out where it hangs: this PC, the router, the provider, DNS or the web. It changes nothing."
 msgstr "Averigua dónde se atasca: este PC, el router, el proveedor, el DNS o la web. No cambia nada."
@@ -16518,16 +17942,16 @@ msgid "Bridge for virtual machines"
 msgstr "Puente para máquinas virtuales"
 
 #: network.rs
+msgid "Bond"
+msgstr "Bond"
+
+#: network.rs
 msgid "Mobile network"
 msgstr "Red móvil"
 
 #: network.rs
 msgid "Connected: {name}"
 msgstr "Conectado: {name}"
-
-#: network.rs
-msgid "Connecting"
-msgstr "Conectando"
 
 #: network.rs
 msgid "No cable"
@@ -16602,12 +18026,124 @@ msgid "address set by hand"
 msgstr "dirección puesta a mano"
 
 #: network.rs
+msgid "Number {number} in {device}"
+msgstr "Número {number} en {device}"
+
+#: network.rs
 msgid "Saved connections"
 msgstr "Conexiones guardadas"
 
 #: network.rs
-msgid "Connect to {name}"
-msgstr "Conectar a {name}"
+msgid "One of the cards of the bond {name}. It is connected, changed and forgotten together with that."
+msgstr "Una de las tarjetas del bond {name}. Se conecta, se cambia y se olvida junto con él."
+
+#: network.rs
+msgid "The network gives it one"
+msgstr "La red le da una"
+
+#: network.rs
+msgid "By hand"
+msgstr "A mano"
+
+#: network.rs
+msgid "None (only VLANs or virtual machines use it)"
+msgstr "Ninguna (solo lo usan VLAN o máquinas virtuales)"
+
+#: network.rs
+msgid "Such as {example}"
+msgstr "Como {example}"
+
+#: network.rs
+msgid "Address and size"
+msgstr "Dirección y tamaño"
+
+#: network.rs
+msgid "In the cable of"
+msgstr "En el cable de"
+
+#: network.rs
+msgid "1 to 4094"
+msgstr "1 a 4094"
+
+#: network.rs
+msgid "such as Guests"
+msgstr "como Invitados"
+
+#: network.rs
+msgid "New VLAN"
+msgstr "VLAN nueva"
+
+#: network.rs
+msgid "A network of its own in the same cable. The switch or the router has to know the number too: ask who runs the network."
+msgstr "Una red propia en el mismo cable. El switch o el router también tiene que conocer el número: pregunta a quien administra la red."
+
+#: network.rs
+msgid "such as Two cables"
+msgstr "como Dos cables"
+
+#: network.rs
+msgid "How they share the work"
+msgstr "Cómo se reparten el trabajo"
+
+#: network.rs
+msgid "The one to use first"
+msgstr "La que se usa primero"
+
+#: network.rs
+msgid "New bond"
+msgstr "Bond nuevo"
+
+#: network.rs
+msgid "Several network cards that work as one. Tick the cards for it."
+msgstr "Varias tarjetas de red que funcionan como una sola. Marca las tarjetas para ello."
+
+#: network.rs
+msgid "Its other addresses stay: {addresses}"
+msgstr "Sus otras direcciones se quedan: {addresses}"
+
+#: network.rs
+msgid "Its other addresses go, too: {addresses}"
+msgstr "Sus otras direcciones también se quitan: {addresses}"
+
+#: network.rs
+msgid "Change the VLAN {name}"
+msgstr "Cambiar la VLAN {name}"
+
+#: network.rs
+msgid "Set up the VLAN {number} in {device}"
+msgstr "Configurar la VLAN {number} en {device}"
+
+#: network.rs
+msgid "Its connection is gone for a moment. If it doesn't work, everything is put back."
+msgstr "Su conexión se corta un momento. Si no funciona, todo vuelve a como estaba."
+
+#: network.rs
+msgid "It isn't connected now, so this can't be tried out."
+msgstr "Ahora no está conectado, así que esto no se puede probar."
+
+#: network.rs
+msgid "It connects right away, and at each start of the PC. If it doesn't work, it is taken away again. The other connections stay as they are."
+msgstr "Se conecta enseguida, y en cada arranque del PC. Si no funciona, se vuelve a quitar. Las demás conexiones se quedan como están."
+
+#: network.rs
+msgid "Tick {card} too, or choose another one to use first."
+msgstr "Marca también {card}, o elige otra para usar primero."
+
+#: network.rs
+msgid "Change the bond {name}"
+msgstr "Cambiar el bond {name}"
+
+#: network.rs
+msgid "Set up a bond of {cards}"
+msgstr "Configurar un bond de {cards}"
+
+#: network.rs
+msgid "The network of this PC is gone meanwhile, and downloads break off. That can take a few minutes if it doesn't work."
+msgstr "Mientras tanto, este PC se queda sin red y las descargas se cortan. Si no funciona, eso puede tardar unos minutos."
+
+#: network.rs
+msgid "If the bond doesn't connect, everything is put back."
+msgstr "Si el bond no se conecta, todo vuelve a como estaba."
 
 #: network.rs
 msgid "This network has no password. Everybody nearby can read along what isn't encrypted by itself."
@@ -16616,10 +18152,6 @@ msgstr "Esta red no tiene contraseña. Cualquiera que esté cerca puede leer lo 
 #: network.rs
 msgid "How this PC is connected, and who can follow which websites it asks for."
 msgstr "Cómo está conectado este PC, y quién puede seguir qué sitios web pide."
-
-#: network.rs
-msgid "Disconnect…"
-msgstr "Desconectar…"
 
 #: network.rs
 msgid "Encrypted DNS…"
@@ -16646,6 +18178,14 @@ msgid "Add a VPN from a file…"
 msgstr "Añadir una VPN desde un archivo…"
 
 #: network.rs
+msgid "New VLAN…"
+msgstr "VLAN nueva…"
+
+#: network.rs
+msgid "New bond…"
+msgstr "Bond nuevo…"
+
+#: network.rs
 msgid "NetworkManager doesn't connect this PC, and this page only works with it."
 msgstr "NetworkManager no conecta este PC, y esta página solo funciona con él."
 
@@ -16658,16 +18198,28 @@ msgid "Password of the network"
 msgstr "Contraseña de la red"
 
 #: network.rs
-msgid "It isn't used again until you connect it, or start the PC again."
-msgstr "No se vuelve a usar hasta que lo conectes o reinicies el PC."
-
-#: network.rs
 msgid "The settings of this connection aren't saved. End it at the line of the network card instead."
 msgstr "Los ajustes de esta conexión no están guardados. Córtala desde la línea de la tarjeta de red."
 
 #: network.rs
+msgid "A VLAN is in the cable of a network card, and this PC has none that NetworkManager looks after."
+msgstr "Una VLAN va en el cable de una tarjeta de red, y este PC no tiene ninguna que gestione NetworkManager."
+
+#: network.rs
+msgid "A bond needs at least two network cards for a cable that no other bond has. This PC doesn't have them."
+msgstr "Un bond necesita al menos dos tarjetas de red con cable que no tenga otro bond. Este PC no las tiene."
+
+#: network.rs
+msgid "The settings of this connection couldn't be read. Rescan, then try again."
+msgstr "No se pudieron leer los ajustes de esta conexión. Pulsa «Volver a buscar» e inténtalo de nuevo."
+
+#: network.rs
 msgid "Its password and settings are gone after that. This can't be undone."
 msgstr "Después desaparecen su contraseña y sus ajustes. Esto no se puede deshacer."
+
+#: network.rs
+msgid "These VLANs don't work without it: {names}"
+msgstr "Estas VLAN no funcionan sin ella: {names}"
 
 #: network.rs
 msgid "You are connected with it now, and that ends right away."
@@ -16688,10 +18240,6 @@ msgstr "Siempre (si eso falla, no se abre ningún sitio web)"
 #: network.rs
 msgid "If possible"
 msgstr "Si es posible"
-
-#: network.rs
-msgid "Such as {example}"
-msgstr "Como {example}"
 
 #: network.rs
 msgid "Who looks names up"
@@ -16766,10 +18314,6 @@ msgid "Type the name first."
 msgstr "Escribe antes el nombre."
 
 #: network.rs
-msgid "It is set like this already."
-msgstr "Ya está puesto así."
-
-#: network.rs
 msgid "With a made-up address, nobody can recognise this PC from one place to the next. A network that only lets known devices in then shuts it out."
 msgstr "Con una dirección inventada, nadie puede reconocer este PC de un lugar a otro. Una red que solo deja entrar a dispositivos conocidos lo deja entonces fuera."
 
@@ -16780,10 +18324,6 @@ msgstr "Entonces, cada red a la que se conecta este PC ve la misma dirección y 
 #: network.rs
 msgid "The settings of the system decide then whether the address is a made-up one."
 msgstr "Entonces la configuración del sistema decide si la dirección es inventada."
-
-#: network.rs
-msgid "The connection is gone for a moment."
-msgstr "La conexión desaparece un momento."
 
 #: network.rs
 msgid "Change the Wi-Fi address in {name}"
@@ -17034,10 +18574,6 @@ msgstr "La dirección de una fuente puede llevar una clave en la ruta, que parec
 #: newpc.rs
 msgid "On the same distribution, nearly everything can be found again. What came from a downloaded file, and AppImages, you have to get yourself. On another one, Flatpak and Snap apps fit, and packages as far as they have the same name there."
 msgstr "En la misma distribución se puede volver a encontrar casi todo. Lo que vino de un archivo descargado, y los AppImage, tienes que conseguirlo tú. En otra valen las aplicaciones Flatpak y Snap, y los paquetes que se llamen igual ahí."
-
-#: newpc.rs
-msgid "By hand"
-msgstr "A mano"
 
 #: oldgames.rs
 msgid "Finds what games of Steam have left after you uninstalled them: the folder that Proton made for each, and the shader cache. Connect every drive and memory card with games first: Steam forgets the ones that aren't there. Looking changes nothing."
@@ -17969,6 +19505,110 @@ msgstr "Nombre del perfil"
 msgid "For example: Weekend"
 msgstr "Por ejemplo: Fin de semana"
 
+#: raids.rs
+msgid "The mainboard has set up this RAID, so it is only shown. It is changed in the settings of the mainboard."
+msgstr "Este RAID lo configuró la placa base, así que solo se muestra. Se cambia en los ajustes de la placa base."
+
+#: raids.rs
+msgid "{kind}, {size} of each drive"
+msgstr "{kind}, {size} de cada unidad"
+
+#: raids.rs
+msgid "Drive of this RAID"
+msgstr "Unidad de este RAID"
+
+#: raids.rs
+msgid "RAIDs"
+msgstr "RAID"
+
+#: raids.rs
+msgid "RAID or drive"
+msgstr "RAID o unidad"
+
+#: raids.rs
+msgid "How it is"
+msgstr "Cómo está"
+
+#: raids.rs
+msgid "Several drives that work as one, so that files stay when a drive breaks. The program mdadm does this."
+msgstr "Varias unidades que funcionan como una sola, para que los archivos se conserven cuando una se estropea. Lo hace el programa mdadm."
+
+#: raids.rs
+msgid "New RAID…"
+msgstr "RAID nuevo…"
+
+#: raids.rs
+msgid "Start those that wait…"
+msgstr "Iniciar los que esperan…"
+
+#: raids.rs
+msgid "Start it…"
+msgstr "Iniciar…"
+
+#: raids.rs
+msgid "Check it…"
+msgstr "Comprobar…"
+
+#: raids.rs
+msgid "Stop the check…"
+msgstr "Detener la comprobación…"
+
+#: raids.rs
+msgid "Take the drive out…"
+msgstr "Sacar la unidad…"
+
+#: raids.rs
+msgid "Stop it…"
+msgstr "Detener…"
+
+#: raids.rs
+msgid "Delete it…"
+msgstr "Eliminar…"
+
+#: raids.rs
+msgid "RAIDs need the program mdadm, and it isn't installed."
+msgstr "Los RAID necesitan el programa mdadm, y no está instalado."
+
+#: raids.rs
+msgid "Drives of a RAID that hasn't started"
+msgstr "Unidades de un RAID que no se ha iniciado"
+
+#: raids.rs
+msgid "Waits"
+msgstr "Espera"
+
+#: raids.rs
+msgid "This PC has no RAID. A new one needs at least two free drives."
+msgstr "Este PC no tiene ningún RAID. Uno nuevo necesita al menos dos unidades libres."
+
+#: raids.rs
+msgid "This needs mdadm: {how}"
+msgstr "Esto necesita mdadm: {how}"
+
+#: raids.rs
+msgid "A RAID needs at least two free drives. What the system uses, and what is mounted at each start, isn't free."
+msgstr "Un RAID necesita al menos dos unidades libres. Lo que usa el sistema, y lo que se monta en cada arranque, no está libre."
+
+#: raids.rs
+msgid "none: I set it up myself, such as with encryption"
+msgstr "ninguno: lo preparo yo, por ejemplo con cifrado"
+
+#: raids.rs
+msgid "Tick the drives that should work together. All of them are erased."
+msgstr "Marca las unidades que deben trabajar juntas. Todas ellas se borran."
+
+#: raids.rs
+msgid "New RAID"
+msgstr "RAID nuevo"
+
+#: raids.rs
+msgid "There is no free drive that is large enough. It needs {size}."
+msgstr "No hay ninguna unidad libre lo bastante grande. Necesita {size}."
+
+#: raids.rs
+msgid "Add a drive to the RAID {name}"
+msgstr "Añadir una unidad al RAID {name}"
+
 #: repairs.rs
 msgid "Use these when something is broken. Press one to read what it does. You are asked before it starts."
 msgstr "Úsalas cuando algo no funcione bien. Pulsa una para leer qué hace. Se te pregunta antes de que empiece."
@@ -18522,10 +20162,6 @@ msgid "Run now…"
 msgstr "Ejecutar ahora…"
 
 #: schedule.rs
-msgid "Turn off…"
-msgstr "Desactivar…"
-
-#: schedule.rs
 msgid "Leaves out the admin steps this time. They run again next time."
 msgstr "Deja fuera los pasos de administrador esta vez. Se vuelven a ejecutar la próxima."
 
@@ -18544,6 +20180,82 @@ msgstr "La comprobación solo mira. Cuando puede arreglar algo, un botón explic
 #: security.rs
 msgid "Run security check"
 msgstr "Comprobar seguridad"
+
+#: serverdrives.rs
+msgid "Connected, but without a drive"
+msgstr "Conectado, pero sin unidades"
+
+#: serverdrives.rs
+msgid "Connected: {drives}"
+msgstr "Conectado: {drives}"
+
+#: serverdrives.rs
+msgid "Drives of a server"
+msgstr "Unidades de un servidor"
+
+#: serverdrives.rs
+msgid "At each start"
+msgstr "En cada arranque"
+
+#: serverdrives.rs
+msgid "Drives that a server or a NAS lends to this PC over the network, with iSCSI. For the PC, they are like drives that are built in."
+msgstr "Unidades que un servidor o un NAS presta a este PC a través de la red, con iSCSI. Para el PC son como unidades integradas."
+
+#: serverdrives.rs
+msgid "Look on a server…"
+msgstr "Buscar en un servidor…"
+
+#: serverdrives.rs
+msgid "Connect…"
+msgstr "Conectar…"
+
+#: serverdrives.rs
+msgid "Connect at each start…"
+msgstr "Conectar en cada arranque…"
+
+#: serverdrives.rs
+msgid "Not at the start any more…"
+msgstr "No más en el arranque…"
+
+#: serverdrives.rs
+msgid "Forget it…"
+msgstr "Olvidar…"
+
+#: serverdrives.rs
+msgid "iSCSI needs the program iscsiadm, and it isn't installed."
+msgstr "iSCSI necesita el programa iscsiadm, y no está instalado."
+
+#: serverdrives.rs
+msgid "The servers know this PC as {name}. Some only lend drives to PCs whose name they have."
+msgstr "Los servidores conocen este PC como {name}. Algunos solo prestan unidades a los PC cuyo nombre tienen."
+
+#: serverdrives.rs
+msgid "Nothing is connected. What this PC knows already can only be seen with your password."
+msgstr "No hay nada conectado. Lo que este PC ya conoce solo se puede ver con tu contraseña."
+
+#: serverdrives.rs
+msgid "Address of the server"
+msgstr "Dirección del servidor"
+
+#: serverdrives.rs
+msgid "such as 192.168.1.5"
+msgstr "como 192.168.1.5"
+
+#: serverdrives.rs
+msgid "Look for drives on a server"
+msgstr "Buscar unidades en un servidor"
+
+#: serverdrives.rs
+msgid "Look…"
+msgstr "Buscar…"
+
+#: serverdrives.rs
+msgid "if the server asks for one, and it isn't stored yet"
+msgstr "si el servidor lo pide y aún no está guardado"
+
+#: serverdrives.rs
+msgid "Connect at each start of the PC"
+msgstr "Conectar en cada arranque del PC"
 
 #: services.rs
 msgid "The list of services needs systemd, which this system doesn't use."
@@ -18862,40 +20574,8 @@ msgid "Start a check-up when the app opens"
 msgstr "Iniciar una revisión al abrir la aplicación"
 
 #: settings.rs
-msgid "Retro look, like an old computer"
-msgstr "Aspecto retro, como un ordenador antiguo"
-
-#: settings.rs
-msgid "Turned off, the app takes the colors, light or dark, the fonts and the window frame from your desktop."
-msgstr "Desactivado, la app toma de su escritorio los colores, claros u oscuros, las letras y el marco de la ventana."
-
-#: settings.rs
-msgid "Screen color"
-msgstr "Color de la pantalla"
-
-#: settings.rs
 msgid "Text size"
 msgstr "Tamaño del texto"
-
-#: settings.rs
-msgid "Old-screen effects"
-msgstr "Efectos de pantalla antigua"
-
-#: settings.rs
-msgid "Startup screen"
-msgstr "Pantalla de inicio"
-
-#: settings.rs
-msgid "Two seconds like on an old computer. Any key skips it."
-msgstr "Dos segundos, como en un ordenador antiguo. Cualquier tecla la salta."
-
-#: settings.rs
-msgid "Terminal sounds"
-msgstr "Sonidos de terminal"
-
-#: settings.rs
-msgid "At the start, when something that took a while is done or has failed, and when a run waits for your answer."
-msgstr "Al iniciar, cuando algo que tardó un rato ha terminado o ha fallado, y cuando una ejecución espera tu respuesta."
 
 #: settings.rs
 msgid "Translated by a program, and not checked by a person yet. If a text is unclear, switch to English before you delete or remove something. The output of system tools and the admin steps stays in English."
@@ -18906,16 +20586,8 @@ msgid "Screen"
 msgstr "Pantalla"
 
 #: settings.rs
-msgid "Old-screen effects: scan lines, a glow in the middle, dark corners, and the small block after READY at the top of the window blinks."
-msgstr "Efectos de pantalla antigua: líneas de barrido, un resplandor en el centro, esquinas oscuras, y parpadea el pequeño bloque tras LISTO en la parte superior de la ventana."
-
-#: settings.rs
-msgid "Retro mouse pointer in the color of the screen"
-msgstr "Puntero de ratón retro del color de la pantalla"
-
-#: settings.rs
-msgid "Retro window frame, instead of the one of your desktop"
-msgstr "Marco de ventana retro, en lugar del de tu escritorio"
+msgid "The app takes the colors, light or dark, and the fonts from your desktop."
+msgstr "La aplicación toma los colores, claros u oscuros, y las fuentes de tu escritorio."
 
 #: settings.rs
 msgid "Show the welcome screen again"
@@ -19068,10 +20740,6 @@ msgstr "Fuente"
 #: sources.rs
 msgid "Where programs and updates come from. Whoever runs a source can put anything on this PC with the next update, so turn off or remove those you don't need."
 msgstr "De dónde vienen los programas y las actualizaciones. Quien lleva una fuente puede poner cualquier cosa en este PC con la próxima actualización, así que desactiva o quita las que no necesites."
-
-#: sources.rs
-msgid "Turn on…"
-msgstr "Activar…"
 
 #: sources.rs
 msgid "Remove…"
@@ -19480,6 +21148,82 @@ msgstr ""
 #: timers.rs
 msgid "Remove the job {name}"
 msgstr "Quitar la tarea {name}"
+
+#: tuning.rs
+msgid "How early the kernel moves memory that nothing uses right now to swap, from 0 to 200. With a low number, games and programs stay in memory for as long as possible."
+msgstr "Lo pronto que el kernel mueve a la swap la memoria que nada usa en ese momento, de 0 a 200. Con un número bajo, los juegos y programas se quedan en la memoria el mayor tiempo posible."
+
+#: tuning.rs
+msgid "The swap of this PC is compressed memory (zram). That is fast, so high numbers are usual for it, such as 100 to 180."
+msgstr "La swap de este PC es memoria comprimida (zram). Eso es rápido, así que son habituales números altos, como de 100 a 180."
+
+#: tuning.rs
+msgid "The swap of this PC is on a drive. That is slow, so a low number such as 10 can help games."
+msgstr "La swap de este PC está en una unidad. Eso es lento, así que un número bajo como 10 puede ayudar a los juegos."
+
+#: tuning.rs
+msgid "This PC has no swap, so nothing changes by it."
+msgstr "Este PC no tiene swap, así que esto no cambia nada."
+
+#: tuning.rs
+msgid "{n} (only when memory is nearly full)"
+msgstr "{n} (solo cuando la memoria está casi llena)"
+
+#: tuning.rs
+msgid "{n} (late)"
+msgstr "{n} (tarde)"
+
+#: tuning.rs
+msgid "{n} (what the kernel itself uses)"
+msgstr "{n} (lo que usa el propio kernel)"
+
+#: tuning.rs
+msgid "{n} (early)"
+msgstr "{n} (pronto)"
+
+#: tuning.rs
+msgid "{n} (for compressed memory)"
+msgstr "{n} (para memoria comprimida)"
+
+#: tuning.rs
+msgid "How early memory moves to swap (swappiness)"
+msgstr "Lo pronto que la memoria pasa a la swap (swappiness)"
+
+#: tuning.rs
+msgid "Files that can be watched (max_user_watches)"
+msgstr "Archivos que se pueden vigilar (max_user_watches)"
+
+#: tuning.rs
+msgid "How many files and folders the programs of one user can watch for changes. Game launchers, mod managers, editors and cloud storage do that. With too few, they miss changes or say “no space left on device”. Each one that is in use takes about 1 KB of memory."
+msgstr "Cuántos archivos y carpetas pueden vigilar los programas de un usuario por si cambian. Lo hacen los lanzadores de juegos, los gestores de mods, los editores y el almacenamiento en la nube. Con muy pocos, se pierden cambios o dicen «no space left on device». Cada uno en uso ocupa cerca de 1 KB de memoria."
+
+#: tuning.rs
+msgid "Watchers (max_user_instances)"
+msgstr "Vigilantes (max_user_instances)"
+
+#: tuning.rs
+msgid "How many watchers the programs of one user can have. Each program that watches files needs at least one, and Windows games in Proton need some, too. With too few, they say “too many open files”."
+msgstr "Cuántos vigilantes pueden tener los programas de un usuario. Cada programa que vigila archivos necesita al menos uno, y los juegos de Windows en Proton también necesitan algunos. Con muy pocos, dicen «too many open files»."
+
+#: tuning.rs
+msgid "Changes that can wait (max_queued_events)"
+msgstr "Cambios que pueden esperar (max_queued_events)"
+
+#: tuning.rs
+msgid "How many changes can wait for one watcher. When many files change at once, such as in the update of a game, the ones above this number are lost, and the program doesn't hear of them."
+msgstr "Cuántos cambios pueden esperar a un vigilante. Cuando cambian muchos archivos a la vez, como al actualizar un juego, los que pasan de este número se pierden, y el programa no se entera."
+
+#: tuning.rs
+msgid "Watching files (inotify)"
+msgstr "Vigilar archivos (inotify)"
+
+#: tuning.rs
+msgid "Settings of the kernel that games and their launchers can profit from. They count for the whole PC."
+msgstr "Ajustes del kernel de los que pueden beneficiarse los juegos y sus lanzadores. Cuentan para todo el PC."
+
+#: tuning.rs
+msgid "Type a number from {from} to {to}."
+msgstr "Escribe un número de {from} a {to}."
 
 #: undoing.rs
 msgid "{n} changed"
@@ -19914,10 +21658,6 @@ msgid "Checksum from the website"
 msgstr "Suma de comprobación del sitio web"
 
 #: virus.rs
-msgid "can stay empty"
-msgstr "puede quedar vacío"
-
-#: virus.rs
 msgid "Check it"
 msgstr "Comprobar"
 
@@ -20110,10 +21850,6 @@ msgid "y"
 msgstr "s"
 
 #: prompt.rs
-msgid "yes"
-msgstr "sí"
-
-#: prompt.rs
 msgid "n"
 msgstr "n"
 
@@ -20140,26 +21876,6 @@ msgstr "Detalles: {title}"
 #: rows.rs
 msgid "ticked"
 msgstr "marcados"
-
-#: rows.rs
-msgid "Health"
-msgstr "Salud"
-
-#: rows.rs
-msgid "Cleanup"
-msgstr "Limpieza"
-
-#: rows.rs
-msgid "Monitoring"
-msgstr "Supervisión"
-
-#: rows.rs
-msgid "Network and time"
-msgstr "Red y hora"
-
-#: rows.rs
-msgid "Automation"
-msgstr "Automatización"
 
 #: run.rs
 msgid "A scheduled run, or a step of a window that was closed, is still at work. Try again when it has finished."
@@ -20364,6 +22080,10 @@ msgstr "Detener Topgrade"
 #: run.rs
 msgid "Stop writing"
 msgstr "Detener la grabación"
+
+#: run.rs
+msgid "Stop the copy"
+msgstr "Detener la copia"
 
 #: run.rs
 msgid ""
@@ -20778,8 +22498,52 @@ msgid "Mount and unmount drives"
 msgstr "Montar y desmontar unidades"
 
 #: search.rs
-msgid "usb stick disk partition fstab eject udisks luks unlock raid mdadm lvm lsblk"
-msgstr "usb memoria disco partición fstab expulsar udisks luks desbloquear raid mdadm lvm lsblk stick disk eject unlock mount"
+msgid "usb stick disk partition eject udisks luks unlock lvm lsblk"
+msgstr "memoria usb disco unidad partición expulsar udisks luks desbloquear lvm lsblk stick eject unlock"
+
+#: search.rs
+msgid "Encrypt a drive"
+msgstr "Cifrar una unidad"
+
+#: search.rs
+msgid "password luks cryptsetup lock protect secret external internal disk stick"
+msgstr "contraseña luks cryptsetup bloquear proteger secreto externo interno disco memoria stick password lock"
+
+#: search.rs
+msgid "Password of an encrypted drive"
+msgstr "Contraseña de una unidad cifrada"
+
+#: search.rs
+msgid "change add remove luks cryptsetup passphrase key"
+msgstr "cambiar añadir quitar luks cryptsetup frase clave passphrase key"
+
+#: search.rs
+msgid "Rescue the data of a failing drive"
+msgstr "Rescatar los datos de una unidad que falla"
+
+#: search.rs
+msgid "ddrescue copy image clone broken bad sectors damaged recover backup disk"
+msgstr "ddrescue copiar imagen clonar roto sectores defectuosos dañado recuperar copia disco clone recover"
+
+#: search.rs
+msgid "fstab crypttab automatic boot nofail folder options permanent mount"
+msgstr "fstab crypttab automático arranque nofail carpeta opciones permanente montar boot mount"
+
+#: search.rs
+msgid "Several drives as one (RAID)"
+msgstr "Varias unidades como una sola (RAID)"
+
+#: search.rs
+msgid "mdadm raid0 raid1 raid5 raid6 raid10 mirror stripe array spare rebuild degraded"
+msgstr "mdadm raid0 raid1 raid5 raid6 raid10 espejo stripe array repuesto reconstruir degraded mirror spare rebuild"
+
+#: search.rs
+msgid "Drives of a server over the network"
+msgstr "Unidades de un servidor a través de la red"
+
+#: search.rs
+msgid "iscsi nas san target initiator iscsiadm open-iscsi storage"
+msgstr "iscsi nas san target initiator iscsiadm open-iscsi almacenamiento red storage"
 
 #: search.rs
 msgid "Battery and power profile"
@@ -20830,6 +22594,22 @@ msgid "compatdata shadercache shader cache proton prefix pfx steam orphan disk s
 msgstr "compatdata shadercache caché de sombreadores proton prefix pfx steam huérfano espacio en disco limpiar shader cache"
 
 #: search.rs
+msgid "Swappiness and how many files can be watched"
+msgstr "Swappiness y cuántos archivos se pueden vigilar"
+
+#: search.rs
+msgid "swap ram memory inotify watches instances max_user_watches max_user_instances max_queued_events zram sysctl games"
+msgstr "swap ram memoria inotify watches instances max_user_watches max_user_instances max_queued_events zram sysctl juegos games memory"
+
+#: search.rs
+msgid "Change settings of the kernel"
+msgstr "Cambiar ajustes del kernel"
+
+#: search.rs
+msgid "sysctl proc sys vm net tuning tweak parameter hardening swappiness dirty_ratio max_map_count bbr"
+msgstr "sysctl proc sys vm net tuning ajustar parámetro reforzar swappiness dirty_ratio max_map_count bbr tweak hardening"
+
+#: search.rs
 msgid "Time zone and clock"
 msgstr "Zona horaria y reloj"
 
@@ -20852,6 +22632,22 @@ msgstr "Averiguar por qué no funciona internet"
 #: search.rs
 msgid "network test ping router dns provider offline connection slow wifi"
 msgstr "red prueba test ping router dns proveedor sin conexión lento wifi network"
+
+#: search.rs
+msgid "Set up a VLAN or a bond of network cards"
+msgstr "Configurar una VLAN o un bond de tarjetas de red"
+
+#: search.rs
+msgid "vlan bond bonding lacp 802.3ad 802.1q teaming aggregation failover tag trunk nmcli static address"
+msgstr "vlan bond bonding lacp 802.3ad 802.1q teaming agregación failover tag trunk nmcli dirección fija static address"
+
+#: search.rs
+msgid "Mobile internet and text messages"
+msgstr "Internet móvil y mensajes de texto"
+
+#: search.rs
+msgid "modem sim pin puk apn lte 4g 5g umts gsm wwan sms mmcli modemmanager roaming provider surf stick"
+msgstr "módem modem sim pin puk apn lte 4g 5g umts gsm wwan sms mmcli modemmanager itinerancia proveedor operador roaming provider"
 
 #: search.rs
 msgid "Pair Bluetooth devices"
@@ -20942,16 +22738,12 @@ msgid "tour first start help introduction"
 msgstr "recorrido primer inicio ayuda introducción"
 
 #: search.rs
-msgid "Startup screen and sounds"
-msgstr "Pantalla de inicio y sonidos"
+msgid "Colors, light or dark"
+msgstr "Colores, claros u oscuros"
 
 #: search.rs
-msgid "boot beep retro intro audio"
-msgstr "arranque pitido retro intro audio"
-
-#: search.rs
-msgid "theme style system desktop default normal light dark mode colors font turn off"
-msgstr "tema estilo sistema escritorio predeterminado normal claro oscuro modo colores letra desactivar apagar"
+msgid "theme style system desktop default mode colour font look screen"
+msgstr "tema estilo sistema escritorio predeterminado modo color fuente aspecto pantalla oscuro claro"
 
 #: search.rs
 msgid "What SELinux or AppArmor blocked"
@@ -21226,32 +23018,12 @@ msgid "protect exclude exception ignore whitelist keep safe"
 msgstr "proteger excluir excepción ignorar lista blanca conservar a salvo"
 
 #: search.rs
-msgid "Color of the screen"
-msgstr "Color de la pantalla"
-
-#: search.rs
-msgid "colour theme red orange amber yellow green blue indigo violet dark look"
-msgstr "color tema rojo naranja ámbar amarillo verde azul índigo violeta oscuro aspecto"
-
-#: search.rs
 msgid "translation german spanish french portuguese english"
 msgstr "idioma traducción alemán español francés portugués inglés"
 
 #: search.rs
 msgid "font bigger smaller large zoom read scale letters"
 msgstr "fuente letra más grande pequeña zoom leer escala"
-
-#: search.rs
-msgid "scan lines glow crt blinking animation"
-msgstr "líneas de barrido resplandor crt parpadeo animación"
-
-#: search.rs
-msgid "Mouse pointer and window frame"
-msgstr "Puntero del ratón y marco de ventana"
-
-#: search.rs
-msgid "cursor title bar retro"
-msgstr "cursor barra de título retro"
 
 #: search.rs
 msgid "commands terminal shell output console show typed"
@@ -21272,22 +23044,6 @@ msgstr "Tux Crew ya está abierto. Su ventana pasa al frente."
 #: shell.rs
 msgid "Tux Crew is already open, but its window doesn't answer."
 msgstr "Tux Crew ya está abierto, pero su ventana no responde."
-
-#: startscreen.rs
-msgid "Processors"
-msgstr "Procesadores"
-
-#: startscreen.rs
-msgid "Tux Crew is starting. Any key skips this."
-msgstr "Tux Crew se está iniciando. Cualquier tecla salta esto."
-
-#: startscreen.rs
-msgid "Any key skips this"
-msgstr "Cualquier tecla salta esto"
-
-#: startscreen.rs
-msgid "SWEPT AND READY"
-msgstr "LIMPIO Y LISTO"
 
 #: table.rs
 msgid "{name}, from low to high"
@@ -21370,18 +23126,6 @@ msgid "Tux Crew collects nothing about you or your PC. It only goes online for w
 msgstr "Tux Crew no recopila nada sobre ti ni sobre tu PC. Solo se conecta a internet para lo que inicies tú y para buscar actualizaciones."
 
 #: welcome.rs
-msgid "Color"
-msgstr "Color"
-
-#: welcome.rs
-msgid "Scan lines and dark corners of an old screen"
-msgstr "Líneas de barrido y esquinas oscuras de una pantalla antigua"
-
-#: welcome.rs
-msgid "All of this is in Settings as well."
-msgstr "Todo esto está también en Ajustes."
-
-#: welcome.rs
 msgid "The box above the menu, or Ctrl+F, finds any setting, fix or check by its name."
 msgstr "El cuadro sobre el menú, o Ctrl+F, encuentra cualquier ajuste, arreglo o comprobación por su nombre."
 
@@ -21416,10 +23160,6 @@ msgstr "Cierra esto y abre la página {name}"
 #: welcome.rs
 msgid "Welcome to Tux Crew"
 msgstr "Te damos la bienvenida a Tux Crew"
-
-#: welcome.rs
-msgid "How should the screen look?"
-msgstr "¿Qué aspecto debe tener la pantalla?"
 
 #: welcome.rs
 msgid "Where things are"

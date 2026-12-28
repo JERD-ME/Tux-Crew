@@ -31,25 +31,22 @@ impl Rig {
 fn the_menu_opens_and_closes_and_remembers() {
     let mut rig = rig();
     assert_eq!(rig.page(), "CHECK-UP");
-    assert!(rig.sees("Doctor: finds out what's wrong, and fixes it") && !rig.can_use("PRIVACY"));
-    rig.press("Janitor, closed");
-    assert!(rig.can_use("PRIVACY") && rig.page() == "CHECK-UP");
-    rig.press("FILES");
+    assert!(rig.sees("A penguin: Health") && !rig.can_use("Privacy"));
+    rig.press("Cleanup, closed");
+    assert!(rig.can_use("Privacy") && rig.page() == "CHECK-UP");
+    rig.press("Files");
     assert_eq!(rig.page(), "FILES");
-    rig.press("Janitor, open");
-    assert!(!rig.can_use("PRIVACY") && rig.page() == "FILES");
+    rig.press("Cleanup, open");
+    assert!(!rig.can_use("Privacy") && rig.page() == "FILES");
     assert_eq!(rig.app().bridge.settings.get("menu-open").as_deref(), Some("DOCTOR"));
     rig.app().go_to("SCHEDULE");
     rig.frames(2);
-    assert!(rig.can_use("SCHEDULE") && rig.can_use("Butler, open"));
+    assert!(rig.can_use("Schedule") && rig.can_use("Automation, open"));
 }
 
 #[test]
-fn without_the_old_screen_the_sections_have_ordinary_names() {
+fn every_section_opens() {
     let mut rig = rig();
-    rig.app().bridge.settings.set(tux_crew::look::RETRO, "no");
-    rig.app().bridge.redress = true;
-    rig.frames(3);
     for (closed, page) in [
         ("Cleanup, closed", "Privacy"),
         ("Security, closed", "Protection"),
@@ -61,9 +58,9 @@ fn without_the_old_screen_the_sections_have_ordinary_names() {
         rig.press(closed);
         assert!(rig.can_use(page), "{closed}");
     }
-    assert!(rig.can_use("Health, open") && !rig.buttons().iter().any(|name| name.contains("Doctor") || name.contains("Guard")));
-    // both names lead there
-    for (text, page) in [("guard", "Firewall"), ("butler", "Backups"), ("cleanup", "Files")] {
+    assert!(rig.can_use("Health, open"));
+    // the name of a section leads to its pages
+    for (text, page) in [("automation", "Backups, Menu"), ("cleanup", "Files, Menu")] {
         rig.write("Search", text);
         rig.frames(3);
         assert!(rig.sees(page), "{text}");
@@ -73,17 +70,17 @@ fn without_the_old_screen_the_sections_have_ordinary_names() {
 #[test]
 fn the_keyboard_goes_through_the_menu() {
     let mut rig = rig();
-    rig.press("CHECK-UP");
+    rig.press("Check-up");
     rig.key(Key::ArrowDown);
     rig.frames(2);
     assert_eq!(rig.page(), "FIX SOMETHING");
     rig.key(Key::ArrowLeft); // to its section
     rig.key(Key::ArrowLeft);
     rig.frames(2);
-    assert!(rig.can_use("Doctor, closed") && !rig.can_use("FIX SOMETHING"));
+    assert!(rig.can_use("Health, closed") && !rig.can_use("Fix something"));
     rig.key(Key::ArrowRight);
     rig.frames(2);
-    assert!(rig.can_use("Doctor, open"));
+    assert!(rig.can_use("Health, open"));
     rig.app().go_to("SETTINGS");
     rig.hold(Modifiers::CTRL, Key::Tab);
     assert_eq!(rig.page(), "CHECK-UP");
@@ -100,7 +97,7 @@ fn the_page_that_is_open_can_be_seen_in_the_menu() {
     for page in ["PRIVACY", "SECURITY", "TASK MANAGER", "STARTUP", "SCHEDULE", "SETTINGS", "CHECK-UP", "HISTORY", "CRASHES AND LOGS"] {
         rig.app().go_to(page);
         rig.frames(3);
-        let place = rig.place_of(page);
+        let place = rig.place_of(&crew::words::page_name(page));
         assert!(place.bottom() < 512.0 && place.top() > 100.0, "{page}: {place:?}");
     }
 }
@@ -112,7 +109,7 @@ fn the_menu_folds_away() {
     let arrow = rig.place_of("Hide the menu (F9)");
     rig.press("Hide the menu (F9)");
     rig.frames(2);
-    assert!(!rig.can_use("FIX SOMETHING") && !rig.can_use("Janitor, closed") && !rig.can_use("Search"));
+    assert!(!rig.can_use("Fix something") && !rig.can_use("Cleanup, closed") && !rig.can_use("Search"));
     assert!(rig.place_of("Run check-up").left() < wide - 100.0, "the page takes the room");
     assert_eq!(rig.app().bridge.settings.get("menu-folded").as_deref(), Some("yes"));
     let folded = rig.place_of("Show the menu (F9)");
@@ -121,20 +118,20 @@ fn the_menu_folds_away() {
     // what leads to other pages goes on as before
     rig.app().go_to("FILES");
     rig.frames(2);
-    assert!(rig.page() == "FILES" && !rig.can_use("PRIVACY") && rig.sees("FILES"), "the top says where we are");
+    assert!(rig.page() == "FILES" && !rig.can_use("Privacy") && rig.sees("Files"), "the top says where we are");
     rig.hold(Modifiers::CTRL, Key::Tab);
     assert_ne!(rig.page(), "FILES");
     // the search brings it back until something was chosen, or until nobody wants it any more
     rig.look_for("firewall");
-    assert!(rig.can_use("Search") && rig.can_use("Janitor, open"));
+    assert!(rig.can_use("Search") && rig.can_use("Cleanup, open"));
     rig.window.key_press(Key::Enter);
     rig.frames(3);
     assert!(rig.page() == "FIREWALL" && rig.can_use("Show the menu (F9)") && !rig.can_use("Search"));
     rig.hold(Modifiers::CTRL, Key::K);
     assert!(rig.can_use("Search"));
-    rig.press("Butler, closed");
+    rig.press("Automation, closed");
     assert!(rig.can_use("Search"), "a section only opens");
-    rig.press("HISTORY");
+    rig.press("History");
     assert!(rig.page() == "HISTORY" && !rig.can_use("Search"));
     rig.hold(Modifiers::CTRL, Key::K);
     rig.window.key_press(Key::Escape);
@@ -142,7 +139,7 @@ fn the_menu_folds_away() {
     assert!(!rig.can_use("Search"));
     rig.window.key_press(Key::F9);
     rig.frames(2);
-    assert!(rig.can_use("Butler, open") && rig.can_use("Hide the menu (F9)"));
+    assert!(rig.can_use("Automation, open") && rig.can_use("Hide the menu (F9)"));
     assert_eq!(rig.app().bridge.settings.get("menu-folded").as_deref(), Some("no"));
 }
 
@@ -181,12 +178,12 @@ fn a_page_with_several_views() {
     assert!(rig.can_use("Look in your home folder"), "{:?}", rig.buttons());
     // the menu goes to what was open last
     rig.app().go_to("LOOSE ENDS");
-    rig.press("PRIVACY");
+    rig.press("Privacy");
     assert_eq!(rig.page(), "PRIVACY");
-    rig.press("FILES");
+    rig.press("Files");
     assert_eq!(rig.app().pages.in_view("FILES"), "LOOSE ENDS");
     // one view alone needs no button
-    assert!(rig.app().pages.parts("FIX SOMETHING").len() < 2 || rig.can_use("FIX SOMETHING"));
+    assert!(rig.app().pages.parts("FIX SOMETHING").len() < 2 || rig.can_use("Fix something"));
 }
 
 /// Every name that leads somewhere, from the search and from other pages.
@@ -212,21 +209,19 @@ fn the_search_finds_what_is_on_a_view_of_a_page() {
         assert_eq!((rig.page(), rig.app().pages.in_view(page)), (page, part), "{text}");
     }
     rig.look_for("photos");
-    assert!(rig.sees("Privacy"), "the page is named beside it");
+    assert!(rig.sees("Photos, Privacy"), "the page is named beside it");
 }
 
 /// With big letters, the smallest page and the smallest output need more than there is.
 #[test]
 fn a_low_window_has_room_for_the_output() {
     let mut rig = rig_with(|pc| pc, 480.0, 420.0);
-    for retro in [true, false] {
-        rig.app().bridge.settings.turn(tux_crew::look::RETRO, retro);
-        for size in ["20", "32"] {
-            rig.app().bridge.settings.set(tux_crew::look::size_name(retro), size);
-            for share in [0.1, 0.4, 0.9] {
-                rig.app().bridge.low = tux_crew::bridge::Low { shown: true, share };
-                rig.frames(3);
-            }
+    for size in ["20", "32"] {
+        rig.app().bridge.settings.set(crew::carry::SIZE, size);
+        rig.app().bridge.redress = true;
+        for share in [0.1, 0.4, 0.9] {
+            rig.app().bridge.low = tux_crew::bridge::Low { shown: true, share };
+            rig.frames(3);
         }
     }
 }
@@ -277,7 +272,7 @@ fn the_search_finds_settings_and_lights_them_up() {
 #[test]
 fn going_to_everything_that_can_be_found_starts_nothing() {
     let mut rig = rig();
-    for text in ["a", "e", "delete", "color: blue", "run"] {
+    for text in ["a", "e", "delete", "size: large", "run"] {
         rig.look_for(text);
         for _ in 0..5 {
             rig.key(Key::ArrowDown);
@@ -286,11 +281,11 @@ fn going_to_everything_that_can_be_found_starts_nothing() {
         rig.frames(3);
         assert!(rig.app().search.is_empty(), "{text}");
         assert!(rig.app().bridge.job.is_none() && !rig.app().bridge.prompt.is_open(), "{text}");
-        assert_eq!(tux_crew::look::colour_name(&rig.app().bridge.settings), "green");
+        assert_eq!(tux_crew::look::text_size(&rig.app().bridge.settings), 20);
     }
     rig.app().go_to("CHECK-UP");
     rig.look_for("cookies");
-    rig.press("CHECK-UP");
+    rig.press("Check-up");
     assert!(rig.app().search.is_empty() && rig.can_use("Run check-up"));
 }
 
@@ -368,17 +363,14 @@ fn the_look_changes_at_once_and_stays() {
     let mut rig = rig();
     rig.app().go_to("SETTINGS");
     rig.frames(2);
-    rig.press("Screen color: Blue");
-    assert_eq!(Settings::of(&rig.pc).get(tux_crew::look::COLOUR).as_deref(), Some("blue"));
-    rig.press("Retro look, like an old computer");
-    assert!(!rig.sees("Old-screen effects") && rig.sees("Check-up"));
-    assert!(rig.sees("Three penguins: a doctor, a janitor and a guard"), "the crew stays");
-    assert!(!tux_crew::look::retro(&rig.app().bridge.settings));
-    rig.press("Retro look, like an old computer");
-    assert!(rig.sees("Old-screen effects"));
+    let before = rig.window.ctx.global_style().text_styles[&egui::TextStyle::Body].size;
+    rig.press("Text size: Large");
+    assert_eq!(Settings::of(&rig.pc).get(crew::carry::SIZE).as_deref(), Some("24"));
+    assert!(rig.window.ctx.global_style().text_styles[&egui::TextStyle::Body].size > before);
+    assert!(rig.sees("Three penguins: a doctor, a janitor and a guard"));
     rig.press("Licenses and bundled components");
     rig.frames(2);
-    rig.press("VT323 (OFL-1.1)");
+    rig.press("DejaVu fonts (Bitstream-Vera)");
     assert!(rig.can_use("Close") && !rig.can_use("Check for updates"));
     rig.key(Key::Escape);
     rig.frames(2);
@@ -403,14 +395,14 @@ fn the_settings_go_into_a_file_and_back() {
     let file = rig.pc.home.join("tux-crew-settings.json");
     rig.app().go_to("SETTINGS");
     rig.frames(2);
-    rig.press("Screen color: Blue");
+    rig.press("Text size: Large");
     rig.press("Save the settings to a file…");
     press_there(&mut rig, "Save");
     rig.until("it is saved", |_| file.exists());
     rig.idle();
     assert!(rig.output().contains("Saved as "), "{}", rig.output());
-    rig.press("Screen color: Red");
-    for (answer, colour) in [("n", "red"), ("y", "blue")] {
+    rig.press("Text size: Small");
+    for (answer, size) in [("n", "16"), ("y", "24")] {
         rig.press("Load settings from a file…");
         rig.until("the picker is there", |app| !app.sheets.is_empty());
         let row = |b: &String| b.starts_with("tux-crew-settings.json");
@@ -435,7 +427,7 @@ fn the_settings_go_into_a_file_and_back() {
             std::thread::sleep(std::time::Duration::from_millis(10));
             rig.frames(1);
         }
-        assert_eq!(Settings::of(&rig.pc).get(tux_crew::look::COLOUR).as_deref(), Some(colour));
+        assert_eq!(Settings::of(&rig.pc).get(crew::carry::SIZE).as_deref(), Some(size));
         assert_eq!(rig.output().contains("The settings are loaded."), answer == "y");
     }
     assert!(rig.page() == "SETTINGS" && crew::carry::before(&rig.pc).exists());
@@ -446,19 +438,17 @@ fn the_keyboard_stays_where_it_was() {
     let mut rig = rig();
     rig.app().go_to("SETTINGS");
     rig.frames(2);
-    let retro = "Retro look, like an old computer";
-    for _ in 0..2 {
-        rig.enter(retro); // a lot comes or goes below it, and the frame around it
-        assert_eq!(rig.focused(), retro);
+    for name in ["Text size: Largest", "Text size: Normal"] {
+        rig.enter(name); // everything has another place then
+        assert_eq!(rig.focused(), name);
     }
     rig.key(Key::Tab);
-    assert_eq!(rig.focused(), "Screen color: Red");
-    rig.look_for("retro look");
+    assert_eq!(rig.focused(), "Text size: Large");
+    let check_up = "Start a check-up when the app opens";
+    rig.look_for(check_up);
     rig.key(Key::Enter);
     rig.frames(4);
-    assert_eq!(rig.focused(), retro);
-    rig.key(Key::Tab);
-    assert_eq!(rig.focused(), "Screen color: Red");
+    assert_eq!(rig.focused(), check_up);
     rig.enter("Licenses and bundled components");
     rig.frames(2);
     rig.key(Key::Tab);
@@ -513,8 +503,8 @@ fn into_the_app_menu_and_out_again() {
 #[test]
 fn selected_text_can_be_read() {
     let mut rig = rig();
-    for retro in ["yes", "no"] {
-        rig.app().bridge.settings.set(tux_crew::look::RETRO, retro);
+    for dark in [false, true] {
+        rig.app().bridge.desk.dark = dark;
         rig.app().bridge.redress = true;
         rig.frames(3);
         let chosen = rig.window.ctx.global_style().visuals.selection;
@@ -529,10 +519,17 @@ fn the_first_start_says_what_the_app_is() {
     rig.app().bridge.settings.turn("welcomed", false);
     rig.app().begin();
     rig.frames(3);
-    assert!(rig.sees("Any key skips this") && !rig.sees("Welcome"));
-    rig.key(Key::Space);
-    rig.frames(3);
-    assert!(rig.sees("Welcome") && !rig.sees("Any key skips this"));
-    assert!(rig.app().bridge.job.is_none());
+    assert!(rig.sees("Welcome to Tux Crew (1 of 3)"));
+    assert!(rig.app().bridge.job.is_none(), "the check-up waits until this was read");
     assert_eq!(history::runs(&rig.pc).len(), 0);
+    rig.picture("welcome");
+    rig.press("Next");
+    assert!(rig.sees("Where things are (2 of 3)"));
+    rig.press("Next");
+    assert!(rig.sees("What you can turn on (3 of 3)") && !rig.app().bridge.settings.on("welcomed", false));
+    rig.app().bridge.settings.turn("check-up-at-start", true);
+    rig.press("Start");
+    rig.frames(2);
+    assert!(rig.app().bridge.settings.on("welcomed", false) && !rig.sees("(3 of 3)"));
+    rig.until("the check-up has run", |app| app.bridge.free() && !app.pages.checkup.results.is_empty());
 }

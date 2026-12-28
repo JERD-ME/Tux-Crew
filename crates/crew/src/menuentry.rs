@@ -132,6 +132,18 @@ pub(crate) fn tell_plasma(pc: &Pc) -> bool {
     tool.map(|name| pc.run_for(30.0, [name])).is_some()
 }
 
+/// The desktop shows the picture that lies beside the entry, so that has to be the one of this app. A link leads to one that the user has chosen.
+pub fn fresh_picture(pc: &Pc) -> io::Result<()> {
+    let icon = icon_file(pc);
+    if !menu_file(pc).exists() || icon.is_symlink() || fs::read(&icon).is_ok_and(|now| now == ICON.as_bytes()) {
+        return Ok(());
+    }
+    fs::create_dir_all(icon.parent().unwrap_or(&icon))?;
+    write_whole(&icon, ICON)?;
+    tell_the_desktop(pc);
+    Ok(())
+}
+
 /// Puts the entry in the place of the one under the other name, if there is one.
 pub fn take_over(pc: &Pc) -> io::Result<()> {
     let other = pc.data_home().join(format!("applications/{}.desktop", names::OTHER_ID));
@@ -214,6 +226,27 @@ mod tests {
         assert!(told.contains(&"kbuildsycoca6".to_string()) && signals == 18, "{told:?}");
         take_over(&home.pc).unwrap(); // at the next start
         assert!(!in_menu(&home.pc));
+    }
+
+    #[test]
+    fn the_picture_is_that_of_the_app() {
+        let (home, _) = with_app("apps");
+        fresh_picture(&home.pc).unwrap();
+        assert!(!icon_file(&home.pc).exists(), "nothing is put there when there is no entry");
+        add_to_menu(&home.pc).unwrap();
+        let entry = fs::read_to_string(menu_file(&home.pc)).unwrap();
+        fs::write(icon_file(&home.pc), "<svg/>").unwrap();
+        fresh_picture(&home.pc).unwrap();
+        assert_eq!(fs::read_to_string(icon_file(&home.pc)).unwrap(), ICON);
+        assert_eq!(fs::read_to_string(menu_file(&home.pc)).unwrap(), entry);
+        // somebody has put another one in its place
+        let own = home.path("own.svg");
+        fs::write(&own, "<svg/>").unwrap();
+        fs::remove_file(icon_file(&home.pc)).unwrap();
+        symlink(&own, icon_file(&home.pc)).unwrap();
+        fresh_picture(&home.pc).unwrap();
+        assert_eq!(fs::read_to_string(own).unwrap(), "<svg/>");
+        assert!(icon_file(&home.pc).is_symlink());
     }
 
     #[test]

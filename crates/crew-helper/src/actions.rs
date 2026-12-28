@@ -3,8 +3,9 @@
 
 use crate::helper::{Helper, Step};
 use crate::{
-    accounts, busy, confine, containers, crashes, disks, drivers, earlier, firewall, firmware, gear, goback, guard, installs, look, newsources,
-    packages, points, printers, privacy, removals, sandboxes, schedule, services, sources, sticks, uninstall, updates, virus,
+    accounts, busy, confine, containers, crashes, disks, drivers, earlier, encrypt, firewall, firmware, fstab, gear, goback, guard, installs, iscsi,
+    kernel, look, newsources, packages, points, printers, privacy, raid, removals, rescue, sandboxes, schedule, services, sources, sticks, uninstall,
+    updates, virus,
 };
 
 pub struct Action {
@@ -116,6 +117,13 @@ const ACTIONS: &[Action] = &[
     Action::new("smart", disks::smart).free(),
     Action::new("self-test", disks::self_test).words(),
     Action::new("write-stick", sticks::write_stick).words(),
+    Action::new(crew_base::fstab::ACTION, fstab::change).words(),
+    Action::new("rescue", rescue::rescue).words(),
+    Action::new(crew_base::iscsi::ACTION, iscsi::iscsi).words(),
+    Action::new(crew_base::iscsi::LOOK, iscsi::look).free(),
+    Action::new("encrypt", encrypt::encrypt).words(),
+    Action::new(crew_base::raid::ACTION, raid::raid).words(),
+    Action::new("drive-password", encrypt::drive_password).words(),
     Action::new("power-profile", disks::power_profile).words(),
     Action::new("trim", disks::trim),
     Action::new("trim-now", disks::trim_now),
@@ -158,6 +166,7 @@ const ACTIONS: &[Action] = &[
     Action::new("battery-limit", gear::battery_limit).words(),
     Action::new("look-drives", gear::drives).free(),
     Action::new("time", gear::time).words(),
+    Action::new("kernel", kernel::kernel).words(),
     // scheduled runs. These wait for each other by themselves, step by step
     Action::new("schedule-set", schedule::set).words().free(),
     Action::new("schedule-remove", schedule::remove).free(),

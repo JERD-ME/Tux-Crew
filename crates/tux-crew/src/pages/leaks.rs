@@ -89,7 +89,7 @@ impl Page for Leaks {
                     let wide = look.px(260.0).min(ui.available_width());
                     let name = tr!("Password to look up");
                     kit::text(ui, format!("{name}:"));
-                    let field = kit::secret(ui, Self::field(), &mut self.password, &name, wide);
+                    let field = kit::secret(ui, Self::field(), &mut self.password, &name, "", wide);
                     if field.changed() {
                         (self.said, self.waits) = (None, None); // that was about another password, also an answer that comes later
                     }

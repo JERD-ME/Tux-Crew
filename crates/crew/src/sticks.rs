@@ -8,15 +8,13 @@ use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 
 use crew_base::base64;
-use crew_base::stick::{self, No, Stick};
+use crew_base::stick::{self, Stick};
 
-use crate::cleanup::shown;
-use crate::copies::{self, Place};
-use crate::drives::{self, Block};
+use crate::erase::{About, Around};
 use crate::pc::{Pc, Stopper};
 use crate::step::Fix;
 use crate::text::{human, reason};
-use crate::{files, keep, saves, tr};
+use crate::{files, tr};
 
 /// The action of the admin helper.
 pub const WRITE: &str = "write-stick";
@@ -95,66 +93,16 @@ impl Row {
     }
 }
 
-fn why(pc: &Pc, stick: &Stick) -> String {
-    match &stick.no {
-        None => String::new(),
-        Some(No::ReadOnly) => tr!("Nothing can be written to it. Some have a switch for that."),
-        Some(No::Used(place)) => tr!("The system uses it, at {place}.", place = shown(pc, place)),
-        Some(No::Swap) => tr!("The system uses it as swap space."),
-        Some(No::Held(what)) => tr!("Something on it is at work: {what}. If it is encrypted, lock it first.", what),
-        Some(No::AtStart(file)) => tr!("It belongs to this PC: {file} names it, for each start.", file),
-    }
-}
-
 pub fn read(pc: &Pc) -> Vec<Row> {
     let sticks = stick::all(pc);
     if sticks.is_empty() {
         return vec![];
     }
-    let (blocks, guard) = (drives::read(pc).unwrap_or_default(), keep::guard(pc));
-    let backups = copies::load(pc).unwrap_or_default();
+    let around = Around::of(pc);
     let row = |stick: Stick| {
-        let block = blocks.iter().find(|b| b.path == format!("/dev/{}", stick.name));
-        let parts: Vec<&Block> = block.map(|b| b.all().into_iter().filter(|one| one.inside.is_empty()).collect()).unwrap_or_default();
-        let empty = |b: &&Block| b.kind == "disk" && b.holds.is_empty();
-        let mut holds: Vec<String> = parts.into_iter().filter(|b| !empty(b)).map(|b| format!("{}: {}", drives::name(b), drives::words(b))).collect();
-        if holds.is_empty() {
-            let is_part = |entry: &PathBuf| entry.file_name().is_some_and(|name| name.to_string_lossy().starts_with(&stick.name));
-            let parts = pc.list(format!("/sys/block/{}", stick.name)).iter().any(is_part);
-            let known = block.is_some() && !parts && stick.places.is_empty();
-            holds.push(if known { tr!("Nothing that this PC can read.") } else { tr!("It couldn't be found out what is on it.") });
-        }
-        let on_it = |path: &Path| stick.places.iter().any(|place| pc.shown(&files::real_path(path)).starts_with(place));
-        let could = |path: &Path| stick::is_away(pc, &pc.shown(path)) && stick.could_have(pc, &pc.shown(path));
-        let mut cautions = vec![];
-        for backup in &backups {
-            match &backup.to {
-                Place::Folder(to) if on_it(to) => cautions.push(tr!("Your backup \"{name}\" is on it.", name = backup.name)),
-                Place::Folder(to) if could(to) => {
-                    cautions.push(tr!("Not all of it is mounted now. Your backup \"{name}\" could be on it.", name = backup.name))
-                }
-                _ => {}
-            }
-        }
-        match saves::place(pc) {
-            Some(place) if on_it(&place) => cautions.push(tr!("The copies of your game saves are on it.")),
-            Some(place) if could(&place) => cautions.push(tr!("Not all of it is mounted now. The copies of your game saves could be on it.")),
-            _ => {}
-        }
+        let About { holds, mut cautions, no } = around.about(pc, &stick.name, &stick.places, &stick.shut, stick.no.as_ref());
         if stick.size > LARGE {
             cautions.push(tr!("With {size}, it is larger than most sticks. Is it a drive with your files?", size = human(stick.size)));
-        }
-        let mut no = why(pc, &stick);
-        match &guard {
-            _ if !no.is_empty() => {}
-            Ok(guard) if stick.places.iter().any(|place| guard.near(&pc.path(place))) => {
-                no = tr!("It is on your never-touch list, or a folder on it is.")
-            }
-            Ok(guard) if guard.paths.iter().any(|path| could(path)) => {
-                no = tr!("A folder on your never-touch list isn't there now, and could be on this drive. Mount it first, so that the app can look.")
-            }
-            Err(error) => no = error.to_string(),
-            Ok(_) => {}
         }
         Row { stick, holds, cautions, no }
     };
@@ -195,6 +143,7 @@ pub fn write(pc: &Pc, image: &Image, row: &Row) -> Result<Fix, String> {
 mod tests {
     use super::*;
     use crate::cleanup::made_up::Home;
+    use crate::{keep, saves};
     use crew_base::stick::made_up;
 
     fn iso(starts: bool, size: usize) -> Vec<u8> {

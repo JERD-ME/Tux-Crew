@@ -414,6 +414,12 @@ impl Info {
         self.at == At::Past && self.wanted.trim().is_empty()
     }
 
+    /// The settings of the kernel are.
+    fn on_kernel(&self) -> bool {
+        let At::Part(n) = self.at else { return false };
+        self.pages.get(n).is_some_and(|page| ["Kernel settings", "All kernel settings"].contains(&page.title.as_str()))
+    }
+
     fn note(&self) -> String {
         match () {
             () if self.on_past() => String::new(),
@@ -421,6 +427,7 @@ impl Info {
             () if !self.said.is_empty() => self.said.clone(),
             () if self.on_sensors() => self.about_live.clone(),
             () if self.pages.is_empty() => String::new(),
+            () if self.on_kernel() => tr!("This page only reads. The view “Kernel settings”, at the top, can change them."),
             () => tr!("This page only reads. Ctrl+C copies the lines you select."),
         }
     }
@@ -534,7 +541,7 @@ impl Info {
         let handle = ui.interact(between, ui.scope_id().with("beside the parts"), Sense::DRAG);
         if handle.hovered() || handle.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            ui.painter().rect_filled(Rect::from_center_size(between.center(), vec2(2.0, between.height())), 0.0, look.shades.hi);
+            ui.painter().rect_filled(Rect::from_center_size(between.center(), vec2(2.0, between.height())), 0.0, look.shades.fg);
         }
         if let Some(at) = handle.interact_pointer_pos().filter(|_| handle.dragged()) {
             self.left = Some(at.x - gap / 2.0 - all.left());

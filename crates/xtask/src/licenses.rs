@@ -153,7 +153,7 @@ pub fn collect(target: &str) -> Result<String> {
 /// The same for people who read the file itself, with what the app shows from files of its own.
 pub fn as_text(all: &str) -> Result<String> {
     let more = [
-        ("The font VT323 (OFL-1.1)", "fonts/OFL.txt"),
+        ("The DejaVu fonts (Bitstream-Vera)", "fonts/DejaVu.txt"),
         ("musl, in the admin helper (MIT)", "licenses/musl.txt"),
         ("Zig, small parts of its library (MIT)", "licenses/zig.txt"),
         ("LLVM libunwind (Apache-2.0 WITH LLVM-exception)", "licenses/llvm.txt"),
@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn the_file_for_people_has_all() {
         let all = as_text(&format!("Libraries{TITLE}x 1{TEXT}x 1{TITLE}For: x 1")).unwrap();
-        for words in ["Libraries\n\nx 1", "SIL OPEN FONT LICENSE", "musl", "Zig contributors", "LLVM Exceptions"] {
+        for words in ["Libraries\n\nx 1", "Bitstream Vera Fonts Copyright", "musl", "Zig contributors", "LLVM Exceptions"] {
             assert!(all.contains(words), "{words}");
         }
     }

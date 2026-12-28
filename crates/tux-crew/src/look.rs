@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The look: an old computer with a screen of one colour, or that of the user's own desktop. All colours, fonts and sizes come from here.
+//! The look: that of the user's own desktop. All colours, fonts and sizes come from here.
 
 use std::sync::Arc;
 
@@ -7,79 +7,18 @@ use crew::desk::{Colour, Desk, contrast, light_of};
 use crew::loads::Kind;
 use crew::settings::Settings;
 use crew::step::Mark;
-use crew::{tr, word};
+use crew::{carry, tr, word};
 use egui::epaint::text::VariationCoords;
 use egui::style::{HandleShape, ScrollStyle, TextCursorStyle, WidgetVisuals};
 use egui::{
     Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin, Stroke, Style, TextStyle, Theme, Ui, Visuals, vec2,
 };
 
-pub const RETRO: &str = "retro-look";
-pub const COLOUR: &str = "colour";
-pub const EFFECTS: &str = "screen-effects";
-/// Heights of a line. The retro font is drawn on a grid, so it looks best at whole steps of 4.
+/// Compared with the size that the desktop uses, which is 20 here.
 pub const SIZES: [(i64, &str); 5] =
     [(16, word!("Small")), (20, word!("Normal")), (24, word!("Large")), (28, word!("Larger")), (32, word!("Largest"))];
 
-/// Each screen has one colour, brighter or darker. In this order: screen, boxes, borders, hints, text, titles
-type Screen = [Colour; 6];
-pub const SCREENS: [(&str, &str, Screen); 8] = [
-    ("red", word!("Red"), [[0x14, 0x06, 0x05], [0x1f, 0x0b, 0x09], [0xa0, 0x3c, 0x34], [0xdf, 0x62, 0x58], [0xff, 0x82, 0x78], [0xff, 0xa1, 0x99]]),
-    (
-        "orange",
-        word!("Orange"),
-        [[0x14, 0x0b, 0x03], [0x1f, 0x11, 0x06], [0x96, 0x51, 0x1a], [0xd0, 0x76, 0x2f], [0xff, 0x9a, 0x4a], [0xff, 0xac, 0x6b]],
-    ),
-    (
-        "amber",
-        word!("Amber"),
-        [[0x13, 0x0d, 0x03], [0x1d, 0x14, 0x05], [0x8a, 0x5d, 0x12], [0xc9, 0x8e, 0x2b], [0xff, 0xb6, 0x3d], [0xff, 0xc2, 0x5e]],
-    ),
-    (
-        "yellow",
-        word!("Yellow"),
-        [[0x10, 0x0f, 0x04], [0x1a, 0x18, 0x06], [0x7c, 0x74, 0x18], [0xb5, 0xaa, 0x35], [0xf6, 0xe8, 0x4f], [0xff, 0xf2, 0x67]],
-    ),
-    (
-        "green",
-        word!("Green"),
-        [[0x07, 0x11, 0x0a], [0x0b, 0x1a, 0x10], [0x1f, 0x7a, 0x3c], [0x3f, 0xae, 0x62], [0x5d, 0xf0, 0x8c], [0x6f, 0xff, 0x9d]],
-    ),
-    ("blue", word!("Blue"), [[0x04, 0x0d, 0x15], [0x08, 0x16, 0x22], [0x2c, 0x6c, 0xa3], [0x4d, 0x96, 0xd6], [0x6f, 0xbc, 0xff], [0x90, 0xcb, 0xff]]),
-    (
-        "indigo",
-        word!("Indigo"),
-        [[0x08, 0x08, 0x1a], [0x0e, 0x0f, 0x27], [0x4d, 0x50, 0xc0], [0x81, 0x83, 0xe6], [0xa3, 0xa5, 0xff], [0xbd, 0xbe, 0xff]],
-    ),
-    (
-        "violet",
-        word!("Violet"),
-        [[0x13, 0x06, 0x1a], [0x1e, 0x0c, 0x28], [0x86, 0x45, 0xa8], [0xb9, 0x6f, 0xe0], [0xdb, 0x96, 0xff], [0xe6, 0xb7, 0xff]],
-    ),
-];
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Effects {
-    Off,
-    Light,
-    Strong,
-}
-
-impl Effects {
-    pub const ALL: [(Effects, &str, &str); 3] =
-        [(Effects::Off, "off", word!("Off")), (Effects::Light, "light", word!("Light")), (Effects::Strong, "strong", word!("Strong"))];
-
-    /// Light of a row, dark of the next, dark of the corners. Each from 0 to 255
-    pub fn strength(self) -> [u8; 3] {
-        match self {
-            Effects::Off => [0; 3],
-            Effects::Light => [14, 42, 80],
-            Effects::Strong => [30, 74, 135],
-        }
-    }
-}
-
-/// Which family of desktops the shapes come from, when the retro look is off.
+/// Which family of desktops the shapes come from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shape {
     /// Small corners, and buttons with an edge.
@@ -99,8 +38,6 @@ pub struct Shades {
     /// Hints.
     pub dim: Color32,
     pub fg: Color32,
-    /// Titles.
-    pub hi: Color32,
     /// The ground of what is chosen, and the text on it.
     pub mark: Color32,
     pub ink: Color32,
@@ -123,10 +60,8 @@ pub struct Shades {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
-    pub retro: bool,
     pub shape: Shape,
     pub shades: Shades,
-    pub effects: Effects,
     /// The height of a line, in points.
     pub line: f32,
     /// The size of the letters.
@@ -140,11 +75,6 @@ fn paint(c: Colour) -> Color32 {
 /// What the penguins are drawn with: what is bright on them, the body, the lines, the feet and what is yellow besides, the beak, their hats and tools,
 /// and the edge of the body.
 pub type Inks = [Color32; 7];
-
-/// The same penguins on a screen that has only one colour.
-pub fn one_colour(bright: Color32, dim: Color32, lines: Color32) -> Inks {
-    [bright, dim, lines, bright, dim, dim, lines]
-}
 
 /// A penguin is black and white with a yellow beak and yellow feet, on each desktop. On a dark one, a light edge keeps the black body apart from it.
 fn of_a_penguin(window: Colour) -> Inks {
@@ -214,7 +144,6 @@ fn of_desktop(found: &Desk) -> Shades {
         bg: paint(window),
         raised: paint(base),
         fg: paint(words),
-        hi: paint(words),
         dim: paint(first(words, window, (66..100).step_by(4), &grounds, 4.5).unwrap_or(words)),
         line: paint(mixed(words, window, 0.32)),
         edge: paint(first(words, window, (44..100).step_by(4), &grounds, 3.0).unwrap_or(words)),
@@ -233,71 +162,14 @@ fn of_desktop(found: &Desk) -> Shades {
     }
 }
 
-fn of_screen(name: &str) -> Shades {
-    let (_, _, c) = SCREENS.iter().find(|s| s.0 == name).unwrap_or(&SCREENS[4]);
-    let [bg, raised, line, dim, fg, hi] = c.map(paint);
-    let (mark, ink, edge, bar, button, ok) = (fg, bg, fg, fg, raised, fg);
-    Shades {
-        bg,
-        raised,
-        line,
-        dim,
-        fg,
-        hi,
-        mark,
-        ink,
-        edge,
-        bar,
-        graphs: [fg; 7],
-        yellow: fg,
-        crew: one_colour(fg, dim, bg),
-        button,
-        ok,
-        warn: fg,
-        on_warn: bg,
-        fail: hi,
-        on_fail: bg,
-    }
-}
-
-pub fn retro(settings: &Settings) -> bool {
-    settings.on(RETRO, true)
-}
-
-/// Each look has its own size, because "normal" is another one in the font of the desktop.
-pub fn size_name(retro: bool) -> &'static str {
-    if retro { "text-size" } else { "text-size-plain" }
-}
-
-pub fn text_size(settings: &Settings, retro: bool) -> i64 {
-    Some(settings.number(size_name(retro), 20)).filter(|n| SIZES.iter().any(|(size, _)| size == n)).unwrap_or(20)
-}
-
-pub fn colour_name(settings: &Settings) -> String {
-    Some(settings.or(COLOUR, "green")).filter(|name| SCREENS.iter().any(|s| s.0 == name)).unwrap_or_else(|| "green".into())
-}
-
-/// What is chosen, also while the retro look is off.
-pub fn effects(settings: &Settings) -> Effects {
-    let name = settings.or(EFFECTS, "light");
-    Effects::ALL.iter().find(|e| e.1 == name).map_or(Effects::Light, |e| e.0)
+pub fn text_size(settings: &Settings) -> i64 {
+    Some(settings.number(carry::SIZE, settings.number(carry::ALSO_SIZE, 20))).filter(|n| SIZES.iter().any(|(size, _)| size == n)).unwrap_or(20)
 }
 
 impl Look {
-    /// found: how the desktop looks. The old screen doesn't ask for it.
+    /// found: how the desktop looks.
     pub fn of(settings: &Settings, found: &Desk, desktop: &str) -> Look {
-        let retro = retro(settings);
-        let size = text_size(settings, retro) as f32;
-        if retro {
-            return Look {
-                retro,
-                shape: Shape::Other,
-                shades: of_screen(&colour_name(settings)),
-                effects: effects(settings),
-                line: size,
-                letters: size,
-            };
-        }
+        let size = text_size(settings) as f32;
         let points = found.size.unwrap_or(10.0).clamp(6.0, 40.0) as f32;
         let letters = (points * 96.0 / 72.0 * size / 20.0).round().max(8.0);
         let shape = match desktop.to_uppercase() {
@@ -305,10 +177,10 @@ impl Look {
             d if ["GNOME", "PANTHEON", "BUDGIE", "UNITY", "COSMIC"].iter().any(|k| d.contains(k)) => Shape::Gnome,
             _ => Shape::Other,
         };
-        Look { retro, shape, shades: of_desktop(found), effects: Effects::Off, line: (letters * 1.3).round(), letters }
+        Look { shape, shades: of_desktop(found), line: (letters * 1.3).round(), letters }
     }
 
-    /// The colour of the usage graphs of such a part. On the old screen all have its one colour.
+    /// The colour of the usage graphs of such a part.
     pub fn graph(&self, kind: Option<Kind>) -> Color32 {
         let at = match kind {
             Some(Kind::Cpu) => 0,
@@ -336,9 +208,9 @@ impl Look {
         FontId::new(self.letters, FontFamily::Proportional)
     }
 
-    /// For titles. The old screen has only one weight.
+    /// For titles.
     pub fn strong(&self) -> FontId {
-        FontId::new(self.letters, if self.retro { FontFamily::Proportional } else { bold() })
+        FontId::new(self.letters, bold())
     }
 
     /// For what programs print, which often has columns.
@@ -348,7 +220,6 @@ impl Look {
 
     pub fn round(&self) -> f32 {
         match self.shape {
-            _ if self.retro => 0.0,
             Shape::Gnome => 7.0,
             Shape::Kde | Shape::Other => 4.0,
         }
@@ -357,11 +228,6 @@ impl Look {
     pub fn dark(&self) -> bool {
         let sum = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
         sum(self.shades.bg) < sum(self.shades.fg)
-    }
-
-    /// The old screen has capitals.
-    pub fn loud(&self, text: &str) -> String {
-        if self.retro { text.to_uppercase() } else { text.into() }
     }
 
     fn style(&self) -> Style {
@@ -378,10 +244,9 @@ impl Look {
         let line = |c| Stroke::new(1.0, c);
         let mut v = if self.dark() { Visuals::dark() } else { Visuals::light() };
         v.widgets.noninteractive = visual(s.bg, line(s.line), s.fg);
-        v.widgets.inactive = visual(if self.retro { s.raised } else { s.button }, line(s.line), s.fg);
-        v.widgets.hovered = visual(v.widgets.inactive.bg_fill, line(if self.retro { s.hi } else { s.bar }), s.hi);
-        v.widgets.active =
-            visual(v.widgets.inactive.bg_fill, Stroke::new(if self.retro { 2.0 } else { 1.5 }, if self.retro { s.hi } else { s.bar }), s.hi);
+        v.widgets.inactive = visual(s.button, line(s.line), s.fg);
+        v.widgets.hovered = visual(v.widgets.inactive.bg_fill, line(s.bar), s.fg);
+        v.widgets.active = visual(v.widgets.inactive.bg_fill, Stroke::new(1.5, s.bar), s.fg);
         v.widgets.open = v.widgets.hovered;
         v.selection.bg_fill = s.mark;
         v.selection.stroke = line(s.ink); // the letters of selected text
@@ -394,16 +259,12 @@ impl Look {
         v.error_fg_color = s.fail;
         v.panel_fill = s.bg;
         v.window_fill = s.raised;
-        v.window_stroke = line(if self.retro { s.fg } else { s.line });
+        v.window_stroke = line(s.line);
         v.window_corner_radius = corner;
         v.menu_corner_radius = corner;
-        if self.retro {
-            v.window_shadow = egui::Shadow::NONE;
-            v.popup_shadow = egui::Shadow::NONE;
-        }
         v.slider_trailing_fill = true;
-        v.handle_shape = if self.retro { HandleShape::Rect { aspect_ratio: 0.5 } } else { HandleShape::Circle };
-        v.text_cursor = TextCursorStyle { stroke: Stroke::new(2.0, s.hi), blink: self.effects != Effects::Off || !self.retro, ..v.text_cursor };
+        v.handle_shape = HandleShape::Circle;
+        v.text_cursor = TextCursorStyle { stroke: Stroke::new(2.0, s.fg), blink: true, ..v.text_cursor };
         v.indent_has_left_vline = false;
 
         let mut style = Style { visuals: v, ..Style::default() };
@@ -428,7 +289,7 @@ impl Look {
         space.scroll = ScrollStyle { bar_width: 10.0, bar_inner_margin: 3.0, bar_outer_margin: 0.0, foreground_color: false, ..ScrollStyle::solid() };
         style.interaction.tooltip_delay = 0.6;
         style.interaction.selectable_labels = false;
-        style.animation_time = 0.0; // nothing glides on an old screen, and it saves work on a slow PC
+        style.animation_time = 0.0; // nothing glides, which saves work on a slow PC
         style.scroll_animation = egui::style::ScrollAnimation::none();
         style
     }
@@ -460,18 +321,6 @@ fn bold() -> FontFamily {
     FontFamily::Name("bold".into())
 }
 
-/// The retro font draws "fi" as one letter, which must stay two letters wide. Without this table it doesn't.
-fn without_joined_letters(font: &[u8]) -> Vec<u8> {
-    let mut font = font.to_vec();
-    let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
-    for at in (0..tables).map(|n| 12 + 16 * n) {
-        if &font[at..at + 4] == b"GSUB" {
-            font[at..at + 4].copy_from_slice(b"none");
-        }
-    }
-    font
-}
-
 /// egui would end the app over a font that it doesn't understand, at every start.
 fn can_be_read(font: &FontData) -> bool {
     let mut one = FontDefinitions::empty();
@@ -485,18 +334,18 @@ fn can_be_read(font: &FontData) -> bool {
     crate::bridge::whole(try_it).is_ok()
 }
 
-/// Reads the fonts of the look. Letters that they don't have, such as Japanese ones, come from the other fonts of the system.
-pub fn fonts(look: &Look, found: &Desk) -> FontDefinitions {
-    let retro = FontData::from_owned(without_joined_letters(include_bytes!("../fonts/VT323-Regular.ttf")));
+/// Reads the fonts of the desktop. Letters that they don't have, such as Japanese ones, come from the other fonts of the system. Where nothing is
+/// known about them, the app has two of its own.
+pub fn fonts(found: &Desk) -> FontDefinitions {
     let mut fonts = FontDefinitions::empty();
-    let mut give = |family: FontFamily, name: &str, data: Option<FontData>| {
+    let mut give = |family: FontFamily, name: &str, data: Option<FontData>, own: &str| {
         let names = data.map(|data| {
             fonts.font_data.insert(name.into(), Arc::new(data));
             name.to_string()
         });
-        fonts.families.insert(family, names.into_iter().chain(["retro".to_string()]).collect());
+        fonts.families.insert(family, names.into_iter().chain([own.to_string()]).collect());
     };
-    let [plain, strong, fixed] = found.files.each_ref().map(|file| file.as_ref().filter(|_| !look.retro));
+    let [plain, strong, fixed] = found.files.each_ref().map(Option::as_ref);
     let read = |file: Option<&(std::path::PathBuf, u32)>, heavy: bool| {
         let (file, index) = file?;
         let mut data = FontData::from_owned(std::fs::read(file).ok()?);
@@ -506,12 +355,16 @@ pub fn fonts(look: &Look, found: &Desk) -> FontDefinitions {
         }
         can_be_read(&data).then_some(data)
     };
-    give(FontFamily::Proportional, "plain", read(plain, false));
-    give(bold(), "strong", read(strong, true));
-    give(FontFamily::Monospace, "fixed", read(fixed, false));
-    fonts.font_data.insert("retro".into(), Arc::new(retro));
+    give(FontFamily::Proportional, "plain", read(plain, false), "own");
+    give(bold(), "strong", read(strong, true), "own");
+    give(FontFamily::Monospace, "fixed", read(fixed, false), "own fixed");
+    fonts.font_data.insert("own".into(), Arc::new(FontData::from_static(OWN)));
+    fonts.font_data.insert("own fixed".into(), Arc::new(FontData::from_static(OWN_FIXED)));
     fonts
 }
+
+const OWN: &[u8] = include_bytes!("../fonts/DejaVuSans.ttf");
+const OWN_FIXED: &[u8] = include_bytes!("../fonts/DejaVuSansMono.ttf");
 
 /// Every mark is a word as well as a colour.
 pub fn mark_word(mark: Mark) -> String {
@@ -546,21 +399,17 @@ mod tests {
 
     #[test]
     fn a_font_that_egui_cant_read_is_left_out() {
-        let good = FontData::from_static(include_bytes!("../fonts/VT323-Regular.ttf"));
-        assert!(can_be_read(&good));
-        for bad in [&b"wOFF\0\x01\0\0"[..], b"", &include_bytes!("../fonts/VT323-Regular.ttf")[..200]] {
+        assert!([OWN, OWN_FIXED].iter().all(|font| can_be_read(&FontData::from_static(font))));
+        for bad in [&b"wOFF\0\x01\0\0"[..], b"", &OWN[..200]] {
             assert!(!can_be_read(&FontData::from_owned(bad.to_vec())));
         }
     }
 
     #[test]
-    fn the_penguins_have_their_own_colours_without_the_retro_look() {
+    fn the_penguins_have_their_own_colours() {
         let folder = tempfile::tempdir().unwrap();
         let settings = Settings::of(&crew::pc::Pc::pretend(folder.path()));
         let of = |found: &Desk| Look::of(&settings, found, "KDE").shades;
-        let s = of(&Desk::default());
-        assert_eq!(s.crew, [s.fg, s.dim, s.bg, s.fg, s.dim, s.dim, s.bg], "one screen colour");
-        settings.turn(RETRO, false);
         let colour = |c: Color32| [c.r(), c.g(), c.b()];
         for shade in (0..=255).step_by(5) {
             for window in [[shade; 3], [shade / 2, shade / 2, shade], [shade, shade, shade / 2]] {
@@ -578,13 +427,10 @@ mod tests {
     }
 
     #[test]
-    fn each_part_has_its_colour_without_the_retro_look() {
+    fn each_part_has_its_colour() {
         let folder = tempfile::tempdir().unwrap();
         let settings = Settings::of(&crew::pc::Pc::pretend(folder.path()));
         let of = |found: &Desk| NAMED.map(|kind| Look::of(&settings, found, "KDE").graph(Some(kind)));
-        let retro = of(&Desk::default());
-        assert!(retro.iter().all(|c| *c == Look::of(&settings, &Desk::default(), "KDE").shades.fg), "one screen colour: {retro:?}");
-        settings.turn(RETRO, false);
         let odd = Colours { window: [0xfd, 0xf6, 0xe3], words: [0x58, 0x6e, 0x75], base: [0xee, 0xe8, 0xd5], text: [0x07, 0x36, 0x42], accent: None };
         for found in [Desk::default(), Desk { dark: true, ..Desk::default() }, Desk { colours: Some(odd), ..Desk::default() }] {
             let all = of(&found);

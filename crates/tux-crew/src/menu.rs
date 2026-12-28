@@ -5,17 +5,16 @@ use std::collections::BTreeSet;
 
 use crew::settings::Settings;
 use crew::tr;
-use egui::{Key, Modifiers, Rect, Response, Ui, Vec2, pos2};
+use crew::words::page_name;
+use egui::{Key, Modifiers, Rect, Response, Ui, pos2};
 
+use crate::kit;
 use crate::look::{Look, worn};
-use crate::rows::{name_in, page_name};
-use crate::{kit, logo};
 
 const OPEN: &str = "menu-open";
 /// The whole menu is folded away.
 pub const FOLDED: &str = "menu-folded";
 const ARROW: f32 = 12.0;
-const HEAD: f32 = 26.0;
 
 /// What was chosen in the menu.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -91,8 +90,7 @@ impl Menu {
     pub fn width(&self, ui: &Ui) -> f32 {
         let look = worn(ui);
         let of = |(section, page): &(&str, &str)| {
-            let (head, name) = (page_name(&look, section), page_name(&look, page));
-            kit::row_width(ui, &head, before_head(&look)).max(kit::row_width(ui, &format!("{}{name}", sign(&look, true)), before_page(&look)))
+            kit::row_width(ui, &page_name(section), before_head(&look)).max(kit::row_width(ui, &page_name(page), before_page(&look)))
         };
         let bar = ui.spacing().scroll.allocated_width();
         (self.pages.iter().map(of).fold(0.0, f32::max) + bar + 4.0).ceil()
@@ -107,13 +105,12 @@ impl Menu {
             let opened = self.open.contains(section);
             if !section.is_empty() && self.pages[..n].iter().all(|p| p.0 != section) {
                 let inside = self.section() == section && !opened;
-                lines.push((self.head(ui, &look, section, section, Some(opened), inside), Some(section), n));
+                lines.push((head(ui, &look, section, Some(opened), inside), Some(section), n));
             }
             if section.is_empty() {
-                lines.push((self.head(ui, &look, page, page, None, n == self.here), None, n));
+                lines.push((head(ui, &look, page, None, n == self.here), None, n));
             } else if opened {
-                let name = format!("{}{}", sign(&look, n == self.here), page_name(&look, page));
-                lines.push((kit::row(ui, n == self.here, &name, before_page(&look)), None, n));
+                lines.push((kit::row(ui, n == self.here, &page_name(page), before_page(&look)), None, n));
             }
         }
         if std::mem::take(&mut self.reveal)
@@ -163,54 +160,31 @@ impl Menu {
             _ => {}
         }
     }
-
-    /// A section, or a page that stands alone: with an arrow, and on the old screen the head of the one who works there.
-    fn head(&self, ui: &mut Ui, look: &Look, name: &str, art: &str, opened: Option<bool>, chosen: bool) -> Response {
-        let before = before_head(look);
-        let sign = if chosen && look.retro { "> " } else { "" };
-        let top = ui.cursor().top();
-        let least = if look.retro { look.px(HEAD + 2.0) } else { 0.0 };
-        let response = kit::tall_row(ui, chosen, &format!("{sign}{}", page_name(look, name)), before, least);
-        let rect = Rect::from_min_max(pos2(response.rect.left(), top), response.rect.max);
-        let shade = if chosen { look.shades.ink } else { look.shades.fg };
-        let middle = rect.center().y;
-        if let Some(opened) = opened {
-            kit::arrow(ui, pos2(rect.left() + look.px(4.0 + ARROW / 2.0), middle), look.px(ARROW), opened, shade);
-            let state = if opened { tr!("open") } else { tr!("closed") };
-            response.widget_info(|| {
-                egui::WidgetInfo::selected(egui::Role::DisclosureTriangle, true, chosen, format!("{}, {state}", name_in(look, name)))
-            });
-        }
-        if look.retro {
-            let side = look.px(HEAD);
-            logo::head(
-                ui,
-                look,
-                art,
-                Rect::from_center_size(pos2(rect.left() + look.px(8.0 + ARROW) + side / 2.0, middle), Vec2::splat(side)),
-                chosen,
-            );
-        }
-        let about = if look.retro { logo::job(name) } else { about(name) };
-        if about.is_empty() { response } else { response.on_hover_text(format!("{}: {about}", name_in(look, name))) }
-    }
 }
 
-/// Free room at the left of a section, for the arrow and the head.
+/// A section, with an arrow, or a page that stands alone.
+fn head(ui: &mut Ui, look: &Look, name: &str, opened: Option<bool>, chosen: bool) -> Response {
+    let top = ui.cursor().top();
+    let words = page_name(name);
+    let response = kit::row(ui, chosen, &words, before_head(look));
+    let rect = Rect::from_min_max(pos2(response.rect.left(), top), response.rect.max);
+    if let Some(opened) = opened {
+        let shade = if chosen { look.shades.ink } else { look.shades.fg };
+        kit::arrow(ui, pos2(rect.left() + look.px(4.0 + ARROW / 2.0), rect.center().y), look.px(ARROW), opened, shade);
+        let state = if opened { tr!("open") } else { tr!("closed") };
+        response.widget_info(|| egui::WidgetInfo::selected(egui::Role::DisclosureTriangle, true, chosen, format!("{words}, {state}")));
+    }
+    let about = about(name);
+    if about.is_empty() { response } else { response.on_hover_text(format!("{words}: {about}")) }
+}
+
+/// Free room at the left of a section, for the arrow.
 fn before_head(look: &Look) -> f32 {
-    look.px(if look.retro { ARROW + 4.0 + HEAD + 4.0 } else { ARROW + 4.0 })
+    look.px(ARROW + 4.0)
 }
 
 fn before_page(look: &Look) -> f32 {
-    look.px(if look.retro { 14.0 } else { ARROW + 8.0 })
-}
-
-fn sign(look: &Look, chosen: bool) -> &'static str {
-    match (look.retro, chosen) {
-        (false, _) => "",
-        (true, true) => "> ",
-        (true, false) => "  ",
-    }
+    look.px(ARROW + 8.0)
 }
 
 pub const SECTIONS: [&str; 7] = ["DOCTOR", "JANITOR", "GUARD", "WATCHMAN", "MECHANIC", "OPERATOR", "BUTLER"];

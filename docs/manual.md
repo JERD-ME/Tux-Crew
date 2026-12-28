@@ -34,29 +34,18 @@ Pages that belong to the same task are one entry in the menu, with a button for 
 | Privacy | Clean up, Clipboard, Photos |
 | Files | Big files, Duplicates, Loose ends, Containers, Developer files |
 | Apps & Sources | Installed apps, Get new apps, Software sources, Move to a new PC |
-| Security | Security check, Virus scan, Blocked programs, Camera and mic, App permissions, Browser extensions |
+| Protection | Security check, Virus scan, Blocked programs, Camera and mic, App permissions, Browser extensions |
 | Accounts | Accounts, Leaked passwords |
 | Startup | Startup, Timers, Default apps |
-| Gaming | Games, Game saves, Leftover game data |
-| Drives | Drives, Write a USB stick |
-| Connections | Network, Network check, Bluetooth, Printers |
+| Gaming | Games, Game saves, Leftover game data, Memory & limits |
+| Drives | Drives, At each start (fstab), RAID, Server drives (iSCSI), Write a USB stick |
+| Connections | Network, Network check, Mobile modem, Bluetooth, Printers |
+| System info | System info, Kernel settings |
 | Schedule | Schedule, Profiles |
 
-A part is only listed where it is of use: Containers where Docker, Podman or Distrobox is installed, for example, Get new apps where Flatpak or Snap is, and Developer files where there are some.
+A part is only listed where it is of use: Containers where Docker, Podman or Distrobox is installed, for example, Get new apps where Flatpak or Snap is, and Developer files where there are some. Where only the program for a part is missing, such as for RAID, server drives and mobile modems, the page says which one.
 
 **Rescan** at the top of a page reads everything again and changes nothing. The arrow in the middle of the menu's edge, or F9, folds the menu away and brings it back.
-
-Without the retro look, the sections of the menu have ordinary names. This manual uses the ones of the retro look.
-
-| Retro look | Without it |
-|---|---|
-| Doctor | Health |
-| Janitor | Cleanup |
-| Guard | Security. Its page Security is called Protection then |
-| Watchman | Monitoring |
-| Mechanic | System |
-| Operator | Network and time |
-| Butler | Automation |
 
 ## When a program's answer makes no sense
 
@@ -100,7 +89,7 @@ The update steps of the Check-up page cover the packages of the system, Flatpak 
 
 ## The look
 
-The app looks like an old computer. "Retro look" in Settings and on the welcome screen turns all of that off: the font, the one color, the screen effects, the pointer, the window frame, the startup screen and the sounds, and gives the sections of the menu ordinary names. The penguin at the top stays, in black and white with a yellow beak and yellow feet. The app takes over what your desktop tells to an app like this one, and follows when that changes: at once where the desktop says so, and otherwise when you come back to the window.
+The app takes over what your desktop tells to an app like this one, and follows when that changes: at once where the desktop says so, and otherwise when you come back to the window. The penguins at the top are black and white with a yellow beak and yellow feet in every theme. Settings has only the size of the text.
 
 | Desktop | What the app gets |
 |---|---|
@@ -157,7 +146,7 @@ The button "Check a download…" on the same page finds out whether a file is wh
 
 ## Blocked programs
 
-SELinux (Fedora, openSUSE and their relatives) and AppArmor (Ubuntu, Debian and others) keep programs to what they are there for. When they block something, the program often only says "permission denied", or nothing at all. The part "Blocked programs" on the page Security lists what was blocked in the last week, and says in plain words which program wanted what.
+SELinux (Fedora, openSUSE and their relatives) and AppArmor (Ubuntu, Debian and others) keep programs to what they are there for. When they block something, the program often only says "permission denied", or nothing at all. The part "Blocked programs" on the page Protection lists what was blocked in the last week, and says in plain words which program wanted what.
 
 - Where there is a cure, the button "Fix this…" shows it first. The app prefers the smallest one: the right label for a file, then a switch of the rules that is made for the purpose, then an exception for this one program.
 - Everything that takes away protection says so and asks. There is no button that turns SELinux or AppArmor off. If SELinux is off or only writes down what it would block, the page helps to turn it on again.
@@ -206,14 +195,14 @@ The extensions of all browsers built on Chromium or Firefox, in every profile: w
 
 ## Task Manager
 
-- Programs are listed the way the system groups them: an app or service with all its processes. Open a line to see the single ones. Apps and games have their real names, those of Steam too, which the app reads from Steam's own files on this PC. Without the retro look, their icons stand in front.
+- Programs are listed the way the system groups them: an app or service with all its processes. Open a line to see the single ones. Apps and games have their real names, those of Steam too, which the app reads from Steam's own files on this PC. Their icons stand in front.
 - **Close** asks a program to close. **Force stop** ends it at once, and unsaved work in it is lost. For a service, Stop ends it the way it was made to end, and Force stop ends all its processes at once. **Restart** does a real restart for services. A program is closed and started again with the same command, so windows, tabs and unsaved work may not come back. A program in a terminal, and another account's program that is no service, can't be restarted from here.
 - What isn't yours needs your password. Programs that hold the system or your session together can't be stopped from here, such as systemd, D-Bus and the login screen. For the desktop, the network and package managers there is a warning first.
 - The list and the graphs are read twice a second, only while the page is visible. The box next to the graphs changes that, from four times a second to every 2 seconds.
 - The memory graph shows what is in use and, fainter, what programs have reserved (allocated).
 - The swap graph shows how much swap space is in use and, fainter, how much there is (allocated): files, parts of drives, and memory that is used compressed (zram). Its own page has each of them. Without swap space, it says so.
 - Press a graph to see everything about that part. **Each thread** splits the processor's graph. **All graphs** goes back.
-- With the retro look off, each kind of graph has its color: blue for the processor, orange for memory, red for the graphics card, green for drives, purple for the network and yellow for swap space. With the retro look on they have the screen color, like everything else.
+- Each kind of graph has its color: blue for the processor, orange for memory, red for the graphics card, green for drives, purple for the network and yellow for swap space.
 - Graphics cards: NVIDIA with the maker's driver (asked directly, `nvidia-smi` isn't needed), AMD and Intel. A value that a driver doesn't give is left out, never guessed. A card that is turned off to save power isn't asked, because that would wake it up. One that could turn itself off and has nothing to do is asked only every 30 seconds.
 - **GPU** in the list is what the driver says about each program. For AMD and Intel cards the system shows this for your own programs only. The graph then says so where it depends on it. **Disk** is shown for your own programs only, because the system hides it for others. The processor's power needs your password once, on the page System info. Network use of single programs isn't shown: it would need a tool that listens to the traffic as root.
 
@@ -227,7 +216,16 @@ The extensions of all browsers built on Chromium or Firefox, in every profile: w
 
 **Health over time** draws one value a day for the free space, the wear of the drives, the temperatures and the time that the PC takes to start. A value is written down with each check-up and when you open that part. With "Also write them down while the app is closed", which is off until you tick it, the small part of the app that shows the alerts does that too. The values stay on this PC, for up to 800 days, and "Delete these values…" removes them. A drive's wear needs udisks 2.10 or newer.
 
-The page only reads. The pages "All kernel settings" (sysctl) and "Security chip" (TPM) are part of it: they show the values and which file sets them, and nothing can be changed there, because a wrong value can keep a PC from starting. "Save as text" and "copy" leave out serial numbers, addresses, and the names of the PC and the account, unless you tick the box for them. Look at the text before you share it.
+These pages only read, also the one about the security chip (TPM). "Save as text" and "copy" leave out serial numbers, addresses, and the names of the PC and the account, unless you tick the box for them. Look at the text before you share it.
+
+### Kernel settings
+
+Everything that `sysctl` can show: what the kernel does with memory, files, the network and protection. The page says what a setting has now, which file sets it, and what it was before it was changed here.
+
+- **Change…** tries the new value out first. Unless you confirm it within 30 seconds, the old one comes back by itself. "At each start" also writes it into `/etc/sysctl.d/99-tux-crew.conf`, a file that has only the settings from here. No other file is changed.
+- **Put back…** takes the setting out of that file and gives the kernel the value from before.
+- A value that protects the PC less than now gets a warning. So does one that the kernel doesn't take back before the next start.
+- Some settings can't be changed here: those that the kernel only shows, those that aren't a value but do something at once, such as emptying a cache or deleting the counters, and those that decide which program the kernel starts by itself. The question that comes with a change can't know what each of the more than thousand settings does. Only change what you know, or what a guide that you trust asks for.
 
 ## Timers
 
@@ -290,6 +288,13 @@ What removed games have left in Steam's folders: their shader caches, which Stea
 
 Connect every drive and memory card with games before you look. Steam can take a card off its list when you take it out, and then its games look uninstalled. The app remembers the libraries that it has seen, and asks about one that is missing. It can't know of one that was never there while the app was open.
 
+### Memory & limits
+
+Four settings of the kernel that games and their launchers can profit from. They count for the whole PC, and work the same way as under [Kernel settings](#kernel-settings): the new value is tried out for 30 seconds, stays only if you say so, and "Put back…" undoes it.
+
+- **How early memory moves to swap** (`vm.swappiness`, 0 to 200). With a low number, games stay in memory for as long as possible. Whether low or high is better depends on where the swap is, on a drive or in compressed memory (zram), and the page says which one this PC has.
+- **Files that can be watched, watchers for each user, and changes that can wait** (`fs.inotify.max_user_watches`, `max_user_instances`, `max_queued_events`). Game launchers, mod managers and Windows games in Proton can need more than the system allows, and then say "no space left on device" or "too many open files".
+
 ## Power
 
 - The power profile, see above.
@@ -300,9 +305,58 @@ Connect every drive and memory card with games before you look. Steam can take a
 
 ## Drives
 
-Mounting, unmounting, unlocking and safe removal go through `udisks2`, the service that your file manager uses too. What the system itself needs can't be taken away. `fstab`, `crypttab`, RAID and LVM are only shown: with a mistake in those, the PC may not start any more, and a wrong step can cost all data.
+Mounting, unmounting, unlocking and safe removal go through `udisks2`, the service that your file manager uses too. What the system itself needs can't be taken away, erased or encrypted. LVM is only shown.
 
 **Self-test:** drives can test themselves. The short test takes about two minutes and looks at a small part, the long one reads the whole drive, which can take hours. It runs inside the drive, so you can go on using the PC and close the app. It deletes nothing. The page says how the last ones went, and what to do when one found a fault. It needs smartmontools and your password. Many USB adapters don't pass the test on.
+
+Several of the steps below erase a drive. Then the question says what is on it, a second question follows, and the part that runs as the administrator looks once more by itself: at whether it is still the same drive, and whether the system uses it.
+
+### Encryption
+
+- **Encrypt…** sets up a drive or a part of one, built in or plugged in, with a password (LUKS 2) and an empty file system. **Everything on it is erased.** The drive that the system runs from can't be encrypted here, or in any other way while it runs: that is chosen when Linux is installed.
+- After that, the drive opens with "Unlock…", or with a click in the file manager. Other Linux PCs can open it too, Windows can't.
+- **Passwords…** changes one, adds another one, or removes one. It is only removed when another one opens the drive, so that you can't lock yourself out.
+- Without the password, nobody can bring back the files. The app doesn't keep it. It reaches `cryptsetup` over a pipe, and is in no command, log or history.
+- The page makes no copy of the start of the drive (the LUKS header). If that part of the drive breaks, the password alone doesn't help, so have a backup of the files.
+
+### Rescue its data
+
+For a drive that fails: `ddrescue` copies what can still be read into a file on another drive, or onto another drive, which is erased. It takes the good parts first and then tries the bad ones again. The failing drive is only read.
+
+- It can take days. You can stop it at any time: start the same copy again, and it goes on there. A map in `/var/lib/tux-crew/rescue` remembers where it was.
+- A copy into a file is an image of the whole drive. It needs as much space as the drive has, and goes to a drive that isn't formatted with FAT.
+- After a copy onto another drive, both have the same ids. Take the failing one out before the next start of the PC.
+- If files on it are worth a lot of money to you, don't try at home: each hour that a broken drive runs can make it worse, and there are firms for that.
+
+### At each start (fstab)
+
+What is mounted when the PC starts, from the files `fstab` and `crypttab`.
+
+- **Add a drive…** mounts one in a folder of its own at each start, below `/mnt`, `/media` or `/srv`. "Mount at each start…" on the page Drives leads there with the drive filled in.
+- The lines of the system are only shown: a mistake in one of them can keep the PC from starting. Lines for other drives, also your own ones, can be changed, turned off and taken out. Those with a password or a server in them are only changed by hand.
+- Each new line has the option `nofail`, so that the PC also starts when the drive isn't there.
+- The file is checked before it is saved, and the line is tried out right away. If it doesn't work, the file is again as it was. The earlier versions are kept in `/var/lib/tux-crew/fstab`.
+- `crypttab` is only shown.
+
+### RAID
+
+Several drives that work as one, with `mdadm`.
+
+- **New RAID…** makes one of free drives, which are **all erased**: RAID 1, 5, 6 or 10, where files stay when a drive breaks, or RAID 0 and drives in a row, where they are gone then. The form says how much space there will be.
+- **Add a drive…** and **Take the drive out…** replace a broken one. A drive whose loss would cost files can't be taken out.
+- **Check it…** has all drives read and compared. **Start it…** is for one that didn't start by itself because a drive is missing, and **Stop it…** closes one without losing anything. **Delete it…** erases it.
+- The page writes nothing into `mdadm.conf`: the system finds the drives by what is on them. To mount a RAID at each start, add it under "At each start".
+- RAIDs that the mainboard has set up are only shown.
+- A RAID isn't a backup. What you delete is gone on all drives at once.
+
+### Server drives (iSCSI)
+
+Drives that a server or a NAS lends to this PC over the network. For the PC, they are like drives that are built in.
+
+- **Look on a server…** asks an address for its drives, and **Connect…** connects one, with a name and a password if the server wants them. "At each start" connects it again when the PC starts.
+- Never use one from two PCs at the same time, unless its file system is made for that: that destroys the files.
+- To mount one at each start, add it under "At each start". Its line gets the option `_netdev`, so that the PC waits for the network first.
+- It needs `iscsiadm` (package `open-iscsi`, on Fedora `iscsi-initiator-utils`).
 
 ## Write a USB stick
 
@@ -324,6 +378,20 @@ The app writes the image as it is. That is right for nearly every Linux system. 
 - **VPN** files of WireGuard and OpenVPN can be added. They are only used when you connect them.
 - Networks that want a name or a certificate, as in companies and universities, have to be connected once in the settings of your desktop.
 - Forgetting a connection deletes its password and settings.
+- **New VLAN…** and **New bond…** set one up. A VLAN is a network of its own in the same cable, with a number that the switch or the router has to know. A bond makes several network cards work as one: one takes over when another fails, or all share the work. Some of these ways also have to be set up in the switch, and the form says which.
+  - They connect right away. If that doesn't work, because no address comes or the way out doesn't answer, everything is put back: the earlier settings, and the cards with their own connections.
+  - The network can be gone for some minutes meanwhile. If you are signed in from another computer, that can cut you off.
+  - On Ubuntu, a bond can't have a card that is used first: the program that keeps the connections there can't store it.
+
+## Mobile modem
+
+The internet and text messages over a modem with a SIM, built in or as a USB stick. It needs ModemManager, and NetworkManager for the internet.
+
+- **Mobile internet…** connects with the access point (APN) that your provider names. Without one, it is looked up. The connection that is there stays until the new one works.
+- **2G to 5G…** chooses which kinds of networks the modem uses.
+- **PIN of the SIM…** unlocks the SIM, changes its PIN, or turns the question for it off and on. The page says how many tries are left. A wrong PIN is tried once only. The PIN goes straight to ModemManager and is in no command, log or history.
+- **New message…** sends a text message. What it says isn't in the live output, a log or the history, and neither is what arrives. Messages and connections can cost money, above all abroad.
+- Calls, codes such as `*100#`, GPS and the modem's firmware aren't part of it.
 
 ## Network check
 
@@ -519,6 +587,7 @@ There is one file for each kind of processor: `Tux_Crew-x86_64.AppImage` for Int
 
 ## What it doesn't do
 
+- It never encrypts or erases the drive that the system runs from.
 - It never restarts the PC, and never forces a restart after a firmware update.
 - It ticks only these steps for you, and only when the check-up finds a reason: updates, old kernels, old "failed" marks, SSD trim and the rebuild of the NVIDIA driver. Everything else starts unticked, such as unused packages, old system logs, the Trash, firmware and the whole Privacy page. A profile has the ticks that you saved.
 - It never follows links out of a folder that it empties, never empties a folder in which something is mounted, and leaves files of running programs alone. It also stays away from other disks and shared folders that are mounted somewhere in your home folder. Only `~/.cache` and `~/.var` may be on a disk of their own.
@@ -530,7 +599,7 @@ There is one file for each kind of processor: `Tux_Crew-x86_64.AppImage` for Int
 General
 
 - Needs a polkit agent, the program that opens the password window. KDE, GNOME, Cinnamon, Xfce and most others start one. On Sway, Hyprland, i3 and similar, install one, such as `lxqt-policykit`.
-- In the retro look, the window has its own frame. On tiling desktops, such as Sway, Hyprland and i3, the desktop's frame stays. GNOME on Wayland draws no frames, so there the window has its own in every look.
+- The frame of the window is the one of your desktop. GNOME on Wayland draws no frames, so there the window has its own, in the colors of the desktop. Tiling desktops, such as Sway, Hyprland and i3, keep theirs.
 - Where OpenGL doesn't work, the app draws its window without the graphics card. It finds that out by itself. If the picture is broken, start it with `--no-opengl`.
 - The password window belongs to your system and keeps its look.
 - It starts in English. Settings and the welcome screen offer German, Spanish, French and Brazilian Portuguese. These were translated by a program and not checked by a person yet: if a text is unclear, switch to English before you delete or remove something. The output of system tools, the lines that the admin steps write, and many values on the page System info stay in English. What is in the history and in old summaries keeps the language it was written in.
@@ -575,7 +644,7 @@ Tux Crew has no telemetry and uploads nothing. It sends nothing about your PC. T
 
 It also starts programs of your system that go online:
 
-- The check-up, the Security page and "Updates don't work" under "What's wrong?" ask for updates: `dnf` on Fedora and its relatives, and `checkupdates` on Arch and its relatives. On Debian, Ubuntu and openSUSE, and for firmware (`fwupdmgr`), they only read what the system already knows. The check-up at the start can be turned off in Settings.
+- The check-up, the page Protection and "Updates don't work" under "What's wrong?" ask for updates: `dnf` on Fedora and its relatives, and `checkupdates` on Arch and its relatives. On Debian, Ubuntu and openSUSE, and for firmware (`fwupdmgr`), they only read what the system already knows. The check-up at the start can be turned off in Settings.
 - "Check for updates" in Settings, and the daily look if you turned it on, ask the same programs and `snap` whether the tools that this app works with have updates.
 - Installed apps asks the source of a Flatpak app for its older versions, and Snap's store for the channels of an app, when you press the button for that.
 - Get new apps sends the words that you look for to Snap's store (`snap find`) if you have Snap, only when you press the button. Flatpak looks for them on this PC, in the lists of its sources, and downloads newer lists for that from time to time. Before an installation, the source is asked about that app. "Add Flathub…" loads the address of that source from `dl.flathub.org`.
@@ -585,8 +654,10 @@ It also starts programs of your system that go online:
 - "What would change?" on the Check-up page asks the same programs, and `flatpak` where there are Flatpak apps.
 - The update steps download updates: your package manager, `flatpak` and `fwupdmgr`. "Repair Flatpak apps" downloads again what is damaged.
 - Topgrade, if you have it and tick its box. It calls the updaters of your developer tools, and some of them go online for the list already.
-- "Renew the list" under Security, Virus scan runs `freshclam`, which asks ClamAV's servers.
+- "Renew the list" under Protection, Virus scan runs `freshclam`, which asks ClamAV's servers.
 - Backups go to the computer or the cloud storage that you chose, through `rsync` with `ssh`, or `rclone`. The page asks the storage while it compares.
+- "Look on a server…" under Drives, Server drives asks the server that you name which drives it has, and a drive that you connect is used over the network.
+- Mobile modem connects to the internet through your provider, and sends a text message once you said yes. After a new VLAN or bond, the way out, mostly your router, is asked for an answer (`ping`), to see whether it works.
 - After a change of the encrypted DNS on the page Connections, `example.com` is looked up to see whether it works.
 
 ## Files it writes
@@ -620,12 +691,19 @@ It also starts programs of your system that go online:
 | `~/.config/mimeapps.list` | Only the choices that you made under Default apps |
 | `localconfig.vdf`, `shortcuts.vdf` and `config.vdf` in Steam's folder | Only the launch options and compatibility tools that you changed under Gaming. Beside each is the file as it was before, with the ending `.before-tux-crew` |
 | `compatibilitytools.d` in Steam's folder, and the folders of Lutris, Heroic and Bottles for such tools | Only the compatibility tools that you downloaded under Gaming |
+| `/etc/sysctl.d/99-tux-crew.conf` | Only the settings of the kernel that you changed here for each start, and what they were before |
+| `/run/tux-crew-kernel` | What settings of the kernel were before a change that ends with the next start. The file ends then, too |
+| `/etc/fstab` | Only if you changed something under Drives, At each start |
+| `/var/lib/tux-crew/fstab` | The file fstab as it was before your changes |
+| `/var/lib/tux-crew/rescue` | How far each copy of a failing drive with ddrescue got |
+| Settings of `open-iscsi` in `/etc/iscsi` or `/var/lib/iscsi` | Only the drives of servers that you looked for or connected, written by its own program. A password is in there, too |
+| The connections of NetworkManager | Only those that you added or changed under Connections, written by NetworkManager |
 | `/.tux-crew/before`, and an entry in the menu at the start | Only after the whole system was set back, until you delete the other system |
 | `<name of the app>.previous` | Beside the app after an update, until the new version was open once |
 
 ## Remove it
 
-Turn on again what you turned off on the Startup page, and the app permissions you took away, if you want them back. Delete the restore points on "Fix something", because they hold on to disk space. If you have set the whole system back, delete the other system there first. Press "Turn off" on the Schedule page and untick everything on the Alerts page and the history under "Camera and mic", remove the jobs that you made under Startup, Timers, take files that you want back out of quarantine, take back the exceptions under Blocked programs, then delete the AppImage and the files above. If the app is already gone:
+Turn on again what you turned off on the Startup page, and the app permissions you took away, if you want them back. Delete the restore points on "Fix something", because they hold on to disk space. If you have set the whole system back, delete the other system there first. Press "Turn off" on the Schedule page and untick everything on the Alerts page and the history under "Camera and mic", remove the jobs that you made under Startup, Timers, take files that you want back out of quarantine, take back the exceptions under Blocked programs, put back what you changed under Kernel settings and Memory & limits, take drives out under At each start that shouldn't be mounted any more, then delete the AppImage and the files above. If the app is already gone:
 
 ```bash
 systemctl --user disable --now tux-crew-schedule.timer
@@ -640,7 +718,8 @@ sudo systemctl disable --now tux-crew-$(id -u).timer
 sudo rm -f /etc/systemd/system/tux-crew-$(id -u).{service,timer} /var/lib/systemd/timers/stamp-tux-crew-$(id -u).timer
 sudo rm -r /var/lib/tux-crew/$(id -u)
 sudo rm -f /var/lib/tux-crew/turned-off /etc/tmpfiles.d/tux-crew-battery.conf
-sudo rm -rf /var/lib/tux-crew/{removed-sources,new-source,nftables,iptables}       # old files of software sources, and rules of the firewall from before your changes
+sudo rm -rf /var/lib/tux-crew/{removed-sources,new-source,nftables,iptables,fstab,rescue}       # old files of software sources, rules of the firewall and the file fstab from before your changes
+sudo rm -f /etc/sysctl.d/99-tux-crew.conf       # settings of the kernel. They count until the next start
 sudo rmdir /var/lib/tux-crew       # says no when another user has a schedule as well
 sudo systemctl daemon-reload
 
@@ -673,6 +752,8 @@ Not tested at all, or only with stand-ins:
 - The firewall on a real network. firewalld, ufw and nftables ran for real in a copy of Ubuntu 24.04, and Fedora's own version of ufw only as a stand-in. iptables ran for real in copies of Ubuntu 24.04 (both kinds), Arch Linux, Manjaro and Fedora 45, and with IPv6 only on an emulated ARM PC with Debian 13. The rules of Docker, fail2ban and others there were made by hand, the way these programs make them.
 - Real printers, the self-test of a real drive, real browser profiles with extensions, and Docker. They ran against stand-ins and made-up files.
 - The page Gaming with a real Steam, Lutris, Heroic or Bottles. Their files were made by hand, the way these programs write them. The compatibility tools came from made-up copies of the projects' pages.
+- Encryption, RAID, ddrescue, fstab, iSCSI, VLANs and bonds on a real PC. They ran with the real programs and a real kernel in emulated PCs with Ubuntu 24.04 and Fedora 45, on drives and network cards that only exist there. One of the drives had places that can't be read, and the iSCSI server was in the same PC. The ways of bonding that need a switch that is set up for them had none.
+- A real mobile modem. The real ModemManager tool ran against a made-up modem, and NetworkManager only as far as it goes without one.
 - A real USB stick. Writing one ran on emulated PCs with Debian 13, Fedora 45 and Ubuntu 26.04, with a stick that only exists there.
 - Playing a video. The packages with the codecs came from the real sources in copies of Fedora 45, Debian 13, Arch and both kinds of openSUSE.
 - Moving to a real new PC. A list went from one copy of a system to another, with real sources, on Fedora 45, Debian 13, Arch and openSUSE Tumbleweed.
@@ -684,5 +765,5 @@ Not tested at all, or only with stand-ins:
 - Topgrade with real developer tools. The real Topgrade 17.6.2 ran in copies of Fedora 45, Ubuntu 26.04 and Arch, and the tools that it updated there were made up.
 - Real clipboard managers, real HEIC pictures of phones, real cloud storages and a second computer for backups. Backups ran with the real rsync and rclone between folders.
 - The graphs of graphics cards, fans and batteries on real hardware. They ran against made-up drivers, written from the documentation of the kernel and of NVIDIA's library.
-- Desktops on a real screen. The look without the retro style ran in real sessions of GNOME (51 on Fedora 45, 50 on Ubuntu 26.04), Cinnamon 6.6 (from Linux Mint 22.3), Xfce 4.20 and MATE 1.26 (Ubuntu 26.04), each with a light and a dark theme, but on screens that only exist in memory. Budgie, Pantheon and LXQt were only tried with their settings files.
+- Desktops on a real screen. The app ran in real sessions of GNOME (51 on Fedora 45, 50 on Ubuntu 26.04), Cinnamon 6.6 (from Linux Mint 22.3), Xfce 4.20 and MATE 1.26 (Ubuntu 26.04), each with a light and a dark theme, but on screens that only exist in memory. Budgie, Pantheon and LXQt were only tried with their settings files.
 - Deleting in the browsers of the list above: only with made-up profiles.

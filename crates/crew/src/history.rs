@@ -275,11 +275,6 @@ pub fn clear(pc: &Pc) -> io::Result<()> {
     Ok(())
 }
 
-/// The space that these have freed together.
-pub fn total(found: &[Run]) -> u64 {
-    found.iter().filter_map(|run| run.freed).fold(0, u64::saturating_add)
-}
-
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -318,11 +313,11 @@ mod tests {
     }
 
     #[test]
-    fn newest_first_and_the_total() {
+    fn newest_first() {
         let (_folder, pc) = made();
         add(&pc, &[Run { freed: Some(5), ..run(10) }]);
         add(&pc, &[Run { freed: None, ..run(30) }, Run { freed: Some(7), ..run(20) }]);
-        assert_eq!((times(&pc), total(&runs(&pc))), (vec![30, 20, 10], 12));
+        assert_eq!(times(&pc), [30, 20, 10]);
     }
 
     #[test]

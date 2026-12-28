@@ -10,11 +10,9 @@ use crew::admin::{Admin, News, Trouble};
 use crew::desk::{Colours, Desk};
 use crew::pc::{Emit, Pc};
 use crew::report::Report;
-use crew::settings::Settings;
 use crew::step::{Fix, Mark};
 use crew::system::{Pm, System};
 use tux_crew::app::App;
-use tux_crew::look;
 use tux_crew::picture::Stage;
 use tux_crew::rows::Group;
 use tux_crew::run;
@@ -70,32 +68,17 @@ fn main() {
         fixed: "monospace".into(),
         ..Desk::default()
     };
-    let same = |dark: bool, accent: [u8; 3]| Desk {
-        dark,
-        accent: Some(accent),
-        colours: None,
-        font: "Inter".into(),
-        size: Some(10.5),
-        fixed: "DejaVu Sans Mono".into(),
-        ..Desk::default()
-    };
-    let scenes: [(&str, Option<Desk>, &str, f32, f32); 9] = [
-        ("same-light", Some(same(false, [0x35, 0x84, 0xe4])), "KDE", 1120.0, 800.0),
-        ("same-dark", Some(same(true, [0xe6, 0x61, 0x00])), "GNOME", 1120.0, 800.0),
-        ("retro", None, "KDE", 1120.0, 800.0),
-        ("retro-portrait", None, "KDE", 1080.0, 1880.0),
-        ("retro-narrow", None, "KDE", 560.0, 800.0),
-        ("kde-light", Some(plain(Some(BREEZE_LIGHT), false, "Noto Sans", 10.0)), "KDE", 1120.0, 800.0),
-        ("kde-dark", Some(plain(Some(BREEZE_DARK), true, "Noto Sans", 10.0)), "KDE", 1120.0, 800.0),
-        ("gnome-light", Some(plain(None, false, "Inter", 11.0)), "GNOME", 1120.0, 800.0),
-        ("gnome-dark", Some(plain(None, true, "Inter", 11.0)), "GNOME", 1120.0, 800.0),
+    let scenes: [(&str, Desk, &str, f32, f32); 6] = [
+        ("kde-light", plain(Some(BREEZE_LIGHT), false, "Noto Sans", 10.0), "KDE", 1120.0, 800.0),
+        ("kde-dark", plain(Some(BREEZE_DARK), true, "Noto Sans", 10.0), "KDE", 1120.0, 800.0),
+        ("gnome-light", plain(None, false, "Inter", 11.0), "GNOME", 1120.0, 800.0),
+        ("gnome-dark", plain(None, true, "Inter", 11.0), "GNOME", 1120.0, 800.0),
+        ("portrait", plain(Some(BREEZE_LIGHT), false, "Noto Sans", 10.0), "KDE", 1080.0, 1880.0),
+        ("narrow", plain(Some(BREEZE_LIGHT), false, "Noto Sans", 10.0), "KDE", 560.0, 800.0),
     ];
-    for (name, desk, desktop, wide, high) in scenes {
+    for (name, mut found, desktop, wide, high) in scenes {
         let home = std::env::temp_dir().join(format!("tux-crew-picture-{}", std::process::id()));
         let there = Pc::pretend(&home);
-        let settings = Settings::of(&there);
-        settings.turn(look::RETRO, desk.is_none());
-        let mut found = desk.unwrap_or_default();
         found.files = crew::desk::font_files(&pc, &found.font, &found.fixed); // the ones of this machine
         let ctx = egui::Context::default();
         let mut app = App::new(there, Arc::new(Nobody), found.clone(), &ctx);

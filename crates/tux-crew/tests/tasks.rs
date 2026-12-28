@@ -451,23 +451,21 @@ fn a_graph_for_each_part() {
     assert!(b.part().unwrap().starts_with("CPU: "));
 }
 
-/// Blue, orange, red, green, purple and yellow, but only without the retro look.
+/// Blue, orange, red, green, purple and yellow.
 #[test]
 fn the_graphs_have_their_colours() {
     use crew::loads::Kind;
     let mut b = open();
     b.until("more readings", |b| b.graph("Network: ").is_some());
     let named = [Kind::Cpu, Kind::Memory, Kind::Gpu, Kind::Disk, Kind::Network, Kind::Swap];
-    let plain = b.rig.stage(false, "20", 1120.0, 800.0);
+    let plain = b.rig.stage("20", 1120.0, 800.0);
     let look = tux_crew::look::of_context(&plain.ctx);
     let colours = named.map(|kind| look.graph(Some(kind)));
     let edges = colours.map(|c| plain.dots_of(look.shades.raised.lerp_to_gamma(c, 0.7)));
     assert!(edges.iter().all(|dots| *dots > 200), "a frame in each colour: {edges:?}");
     b.open_part("Memory: ");
-    let plain = b.rig.stage(false, "20", 1120.0, 800.0);
+    let plain = b.rig.stage("20", 1120.0, 800.0);
     assert!(plain.dots_of(colours[1]) > 200 && colours.iter().all(|c| *c == colours[1] || plain.dots_of(*c) == 0), "only orange there");
-    let retro = b.rig.stage(true, "20", 1120.0, 800.0);
-    assert_eq!(colours.map(|c| retro.dots_of(c)), [0; 6]);
 }
 
 /// How much there is counts, too, and a PC without swap space says so instead of showing an empty graph.
@@ -600,8 +598,6 @@ fn with_a_game(pc: &Pc) {
 fn games_and_apps_with_their_names_and_pictures() {
     let mut b = bench(1120.0, 1900.0);
     with_a_game(&b.rig.pc);
-    b.rig.app().bridge.settings.turn(tux_crew::look::RETRO, false);
-    b.rig.app().bridge.redress = true;
     b.rig.app().go_to("TASK MANAGER");
     b.until("the game", |b| b.row("Neon Town (3)").is_some());
     assert!(!b.names().iter().any(|name| name.contains("1091500")), "{:?}", b.names());

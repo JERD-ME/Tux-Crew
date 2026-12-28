@@ -13,8 +13,11 @@ mod delete;
 mod disks;
 mod drivers;
 mod earlier;
+mod encrypt;
+mod erase;
 mod firewall;
 mod firmware;
+mod fstab;
 mod gear;
 mod goback;
 mod guard;
@@ -23,6 +26,8 @@ mod in_use;
 mod input;
 mod installs;
 mod iptables;
+mod iscsi;
+mod kernel;
 mod look;
 mod newsources;
 mod nft;
@@ -33,7 +38,9 @@ mod pattern;
 mod points;
 mod printers;
 mod privacy;
+mod raid;
 mod removals;
+mod rescue;
 mod run;
 mod sandboxes;
 mod schedule;
@@ -88,6 +95,8 @@ fn prepared() -> Result<Helper, String> {
     let mut pc = Pc::real().with_only(helper::environment());
     pc.home = "/root".into();
     std::env::set_current_dir("/").map_err(|e| e.to_string())?;
+    // root may do everything without them, but what is done as a user would have them, too
+    let _ = nix::unistd::setgroups(&[]);
     nix::sys::stat::umask(nix::sys::stat::Mode::from_bits_truncate(0o022));
     Helper::new(pc, input::listen_to_signals()).map_err(|e| e.to_string())
 }

@@ -17,7 +17,6 @@ use crate::app::App;
 use crate::focus;
 use crate::kit;
 use crate::look::{self, worn};
-use crate::rows::name_in;
 
 const MOST: usize = 60;
 
@@ -106,7 +105,7 @@ pub fn met(ui: &Ui, response: &Response, name: &str, more: &str) {
     });
     if now < until {
         let look = worn(ui);
-        ui.painter().rect_stroke(response.rect.expand(3.0), look.round(), Stroke::new(2.0, look.shades.hi), StrokeKind::Outside);
+        ui.painter().rect_stroke(response.rect.expand(3.0), look.round(), Stroke::new(2.0, look.shades.fg), StrokeKind::Outside);
         ui.data_mut(|d| d.insert_temp(glow_id(), glow));
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
     } else {
@@ -235,15 +234,13 @@ fn on_pages(app: &mut App) -> Vec<Hit> {
     let b = &app.bridge;
     let worn = look::Look::of(&b.settings, &b.desk, &b.system.desktop);
     if ctx.data(|d| d.get_temp::<Shared>(hunt_id())).is_none() {
-        ctx.set_fonts(look::fonts(&worn, &b.desk));
+        ctx.set_fonts(look::fonts(&b.desk));
     }
     worn.clone().wear(&ctx);
     let common = everywhere();
-    // a section is found by the name it has on the old screen, and by the ordinary one
-    let old = look::Look { retro: true, ..worn.clone() };
     let mut hits = vec![];
     for (section, page) in app.menu.pages().to_vec() {
-        let (parts, title) = (app.pages.parts(page), name_in(&worn, page));
+        let (parts, title) = (app.pages.parts(page), words::page_name(page));
         let line = |title: &str, place: String, part, view| Hit {
             title: title.into(),
             place,
@@ -253,8 +250,8 @@ fn on_pages(app: &mut App) -> Vec<Hit> {
             fold: String::new(),
             name: String::new(),
         };
-        let both = [&worn, &old].map(|look| if section.is_empty() { String::new() } else { name_in(look, section) });
-        hits.push(Hit { more: both.join(" "), ..line(&title, tr!("Menu"), page, None) });
+        let more = if section.is_empty() { String::new() } else { words::page_name(section) };
+        hits.push(Hit { more, ..line(&title, tr!("Menu"), page, None) });
         for part in &parts {
             let mut around = title.clone();
             if parts.len() > 1 {
@@ -304,7 +301,6 @@ fn there(app: &App, need: &str) -> bool {
         "" => true,
         "packages" => b.system.pm != Pm::None,
         "schedule" => schedule::why_not(&b.pc).is_none(),
-        "retro" => look::retro(&b.settings),
         "power" => b.pc.have("tuned-adm") || b.pc.have("powerprofilesctl"),
         topgrade::ID => topgrade::wider(&b.pc).have(need),
         tool => b.pc.have(tool),
@@ -312,7 +308,6 @@ fn there(app: &App, need: &str) -> bool {
 }
 
 fn entries(app: &mut App) -> Vec<Hit> {
-    let worn = look::Look::of(&app.bridge.settings, &app.bridge.desk, &app.bridge.system.desktop);
     let mut all: Vec<Hit> = vec![];
     let mut seen: HashMap<(String, &str), usize> = HashMap::new();
     for hit in on_pages(app) {
@@ -332,7 +327,7 @@ fn entries(app: &mut App) -> Vec<Hit> {
             None => {
                 let views = app.pages.part(part).view().map(|(_, count)| count);
                 let view = views.map(|count| (*view).min(count.saturating_sub(1)));
-                all.push(Hit { title, place: place(&name_in(&worn, page), part), more, part, view, fold: String::new(), name: String::new() });
+                all.push(Hit { title, place: place(&words::page_name(page), part), more, part, view, fold: String::new(), name: String::new() });
             }
         }
     }
@@ -476,7 +471,13 @@ const PLACES: &[Place] = &[
         0,
     ),
     ("TIMERS", word!("Jobs that run at set times"), word!("systemd timer cron crontab anacron schedule task every day hourly"), "", 0),
-    ("DRIVES", word!("Mount and unmount drives"), word!("usb stick disk partition fstab eject udisks luks unlock raid mdadm lvm lsblk"), "", 0),
+    ("DRIVES", word!("Mount and unmount drives"), word!("usb stick disk partition eject udisks luks unlock lvm lsblk"), "", 0),
+    ("DRIVES", word!("Encrypt a drive"), word!("password luks cryptsetup lock protect secret external internal disk stick"), "", 0),
+    ("DRIVES", word!("Password of an encrypted drive"), word!("change add remove luks cryptsetup passphrase key"), "", 0),
+    ("DRIVES", word!("Rescue the data of a failing drive"), word!("ddrescue copy image clone broken bad sectors damaged recover backup disk"), "", 0),
+    ("AT EACH START", word!("Mount a drive at each start"), word!("fstab crypttab automatic boot nofail folder options permanent mount"), "", 0),
+    ("RAID", word!("Several drives as one (RAID)"), word!("mdadm raid0 raid1 raid5 raid6 raid10 mirror stripe array spare rebuild degraded"), "", 0),
+    ("SERVER DRIVES", word!("Drives of a server over the network"), word!("iscsi nas san target initiator iscsiadm open-iscsi storage"), "", 0),
     (
         "POWER",
         word!("Battery and power profile"),
@@ -521,6 +522,20 @@ const PLACES: &[Place] = &[
         "",
         0,
     ),
+    (
+        "MEMORY & LIMITS",
+        word!("Swappiness and how many files can be watched"),
+        word!("swap ram memory inotify watches instances max_user_watches max_user_instances max_queued_events zram sysctl games"),
+        "",
+        0,
+    ),
+    (
+        "KERNEL SETTINGS",
+        word!("Change settings of the kernel"),
+        word!("sysctl proc sys vm net tuning tweak parameter hardening swappiness dirty_ratio max_map_count bbr"),
+        "",
+        0,
+    ),
     ("DATE & TIME", word!("Time zone and clock"), word!("timezone ntp chrony timedatectl summer time server sync"), "", 0),
     (
         "NETWORK",
@@ -533,6 +548,20 @@ const PLACES: &[Place] = &[
         "NETWORK CHECK",
         word!("Find out why the internet doesn't work"),
         word!("network test ping router dns provider offline connection slow wifi"),
+        "",
+        0,
+    ),
+    (
+        "NETWORK",
+        word!("Set up a VLAN or a bond of network cards"),
+        word!("vlan bond bonding lacp 802.3ad 802.1q teaming aggregation failover tag trunk nmcli static address"),
+        "",
+        0,
+    ),
+    (
+        "MOBILE MODEM",
+        word!("Mobile internet and text messages"),
+        word!("modem sim pin puk apn lte 4g 5g umts gsm wwan sms mmcli modemmanager roaming provider surf stick"),
         "",
         0,
     ),
@@ -572,14 +601,7 @@ const PLACES: &[Place] = &[
     ("SETTINGS", word!("Update Tux Crew"), word!("new version upgrade download release appimage"), "", 0),
     ("SETTINGS", word!("Updates for the tools"), word!("dependencies check clamav firewalld versions installed"), "", 0),
     ("SETTINGS", word!("Welcome screen"), word!("tour first start help introduction"), "", 0),
-    ("SETTINGS", word!("Startup screen and sounds"), word!("boot beep retro intro audio"), "retro", 0),
-    (
-        "SETTINGS",
-        word!("Retro look, like an old computer"),
-        word!("theme style system desktop default normal light dark mode colors font turn off"),
-        "",
-        0,
-    ),
+    ("SETTINGS", word!("Colors, light or dark"), word!("theme style system desktop default mode colour font look screen"), "", 0),
     (
         "BLOCKED PROGRAMS",
         word!("What SELinux or AppArmor blocked"),
@@ -647,11 +669,8 @@ const PLACES: &[Place] = &[
     ("SCHEDULE", word!("Past scheduled runs"), word!("history log"), "schedule", 1),
     ("HISTORY", word!("Past runs and freed space"), word!("log what did done total"), "", 0),
     ("NEVER TOUCH", word!("Folders, apps and browsers that always stay"), word!("protect exclude exception ignore whitelist keep safe"), "", 0),
-    ("SETTINGS", word!("Color of the screen"), word!("colour theme red orange amber yellow green blue indigo violet dark look"), "retro", 0),
     ("SETTINGS", word!("Language"), word!("translation german spanish french portuguese english"), "", 0),
     ("SETTINGS", word!("Text size"), word!("font bigger smaller large zoom read scale letters"), "", 0),
-    ("SETTINGS", word!("Old-screen effects"), word!("scan lines glow crt blinking animation"), "retro", 0),
-    ("SETTINGS", word!("Mouse pointer and window frame"), word!("cursor title bar retro"), "retro", 0),
     ("SETTINGS", word!("Live output"), word!("commands terminal shell output console show typed"), "", 0),
     ("SETTINGS", word!("Logs"), word!("folder record files"), "", 0),
     ("SETTINGS", word!("License"), word!("licence gpl source copyright"), "", 0),

@@ -29,15 +29,14 @@ pub fn dim(ui: &mut Ui, text: impl Into<String>) -> Response {
 pub fn title(ui: &mut Ui, text: impl Into<String>) -> Response {
     let look = worn(ui);
     let text = text.into();
-    let response = ui.label(RichText::new(&text).font(look.strong()).color(look.shades.hi));
+    let response = ui.label(RichText::new(&text).font(look.strong()).color(look.shades.fg));
     search::met(ui, &response, &text, "");
     response
 }
 
 /// The text with each line broken where there is no more room.
-fn laid(ui: &Ui, look: &Look, text: &str, shade: Color32, wide: f32, underlined: bool) -> Arc<Galley> {
-    let line = if underlined { Stroke::new(1.0, shade) } else { Stroke::NONE };
-    let mut job = LayoutJob::single_section(text.into(), TextFormat { font_id: look.font(), color: shade, underline: line, ..TextFormat::default() });
+fn laid(ui: &Ui, look: &Look, text: &str, shade: Color32, wide: f32) -> Arc<Galley> {
+    let mut job = LayoutJob::single_section(text.into(), TextFormat::simple(look.font(), shade));
     job.wrap.max_width = wide;
     ui.painter().layout_job(job)
 }
@@ -119,7 +118,7 @@ impl<'a> Button<'a> {
 
     pub fn width(&self, ui: &Ui) -> f32 {
         let look = worn(ui);
-        let text = laid(ui, &look, self.text, Color32::PLACEHOLDER, f32::INFINITY, false);
+        let text = laid(ui, &look, self.text, Color32::PLACEHOLDER, f32::INFINITY);
         self.size(&look, text.size()).x.round()
     }
 
@@ -131,7 +130,7 @@ impl<'a> Button<'a> {
     fn draw(self, ui: &mut Ui) -> Response {
         let look = worn(ui);
         let room = self.most - 2.0 * self.padding(&look).x;
-        let text = laid(ui, &look, self.text, Color32::PLACEHOLDER, room, false);
+        let text = laid(ui, &look, self.text, Color32::PLACEHOLDER, room);
         let size = self.size(&look, text.size());
         let (rect, response) = ui.allocate_exact_size(size.round(), Sense::click());
         let enabled = ui.is_enabled();
@@ -179,13 +178,6 @@ impl<'a> Button<'a> {
     fn shades(&self, look: &Look, now: &Touch) -> (Color32, Stroke, Color32) {
         let s = &look.shades;
         let on = self.on == Some(true);
-        if look.retro {
-            if now.near || now.pressed || on {
-                return (s.fg, Stroke::new(if now.chosen { 2.0 } else { 1.0 }, s.hi), s.bg);
-            }
-            let edge = if now.chosen || self.main { Stroke::new(2.0, s.hi) } else { Stroke::new(1.0, if self.small { s.line } else { s.fg }) };
-            return (s.raised, edge, s.fg);
-        }
         let between = |a: Color32, b: Color32, share: f32| a.lerp_to_gamma(b, share);
         let ground = if on || self.main { s.mark } else { s.button };
         let ink = if on || self.main { s.ink } else { s.fg };
@@ -218,7 +210,7 @@ impl<'a> Button<'a> {
 
 /// So wide that OK, INFO and LOOK stand in one column in every language.
 pub fn mark_width(ui: &Ui, look: &Look) -> f32 {
-    let of = |mark| laid(ui, look, &mark_word(mark), Color32::PLACEHOLDER, f32::INFINITY, false).size().x;
+    let of = |mark| laid(ui, look, &mark_word(mark), Color32::PLACEHOLDER, f32::INFINITY).size().x;
     ([Mark::Ok, Mark::Info, Mark::Warn].into_iter().map(of).fold(0.0, f32::max) + 12.0).ceil()
 }
 
@@ -228,21 +220,18 @@ pub fn mark(ui: &mut Ui, mark: Option<Mark>) -> Response {
     let s = &look.shades;
     let least = mark_width(ui, &look);
     let word = mark.map(mark_word).unwrap_or_default();
-    let font = if look.retro { look.font() } else { egui::FontId::new((look.letters * 0.85).round(), look.strong().family) };
+    let font = egui::FontId::new((look.letters * 0.85).round(), look.strong().family);
     let text = ui.painter().layout_no_wrap(word.clone(), font, Color32::PLACEHOLDER);
     let (rect, response) = ui.allocate_exact_size(vec2(least.max(text.size().x + 10.0), look.line + 4.0).round(), Sense::hover());
     let Some(mark) = mark else { return response };
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, word.trim()));
     let (fill, edge, ink) = match mark {
-        Mark::Ok | Mark::Done => (Color32::TRANSPARENT, if look.retro { s.line } else { s.ok }, s.ok),
+        Mark::Ok | Mark::Done => (Color32::TRANSPARENT, s.ok, s.ok),
         Mark::Info | Mark::Skip => (Color32::TRANSPARENT, s.line, s.dim),
         Mark::Warn => (s.warn, s.warn, s.on_warn),
         Mark::Fail => (s.fail, s.fail, s.on_fail),
     };
     ui.painter().rect(rect, look.round().min(4.0), fill, Stroke::new(1.0, edge), StrokeKind::Inside);
-    if mark == Mark::Fail && look.retro {
-        ui.painter().rect_stroke(rect.shrink(2.0), 0.0, Stroke::new(1.0, s.bg), StrokeKind::Inside); // a second line, so that it isn't only brighter
-    }
     ui.painter().galley_with_override_text_color((rect.center() - text.size() / 2.0).round(), text, ink);
     response
 }
@@ -251,7 +240,7 @@ pub fn mark(ui: &mut Ui, mark: Option<Mark>) -> Response {
 pub fn tag(ui: &mut Ui, word: &str, among: &[String]) -> Response {
     let look = worn(ui);
     let s = &look.shades;
-    let font = if look.retro { look.font() } else { egui::FontId::new((look.letters * 0.85).round(), look.strong().family) };
+    let font = egui::FontId::new((look.letters * 0.85).round(), look.strong().family);
     let wide = |words: &str| ui.painter().layout_no_wrap(words.into(), font.clone(), s.dim).size().x;
     let widest = among.iter().map(|w| wide(w)).fold(wide(word), f32::max);
     let (rect, response) = ui.allocate_exact_size(vec2(widest + look.px(14.0), look.line + 4.0).ceil(), Sense::hover());
@@ -272,21 +261,6 @@ enum Kind {
 fn draw_box(ui: &Ui, look: &Look, rect: Rect, kind: Kind, on: bool, now: &Touch) {
     let (s, p) = (&look.shades, ui.painter());
     let near = now.near || now.chosen;
-    if look.retro {
-        p.rect(rect, 0.0, s.raised, Stroke::new(if near { 2.0 } else { 1.0 }, if near { s.hi } else { s.fg }), StrokeKind::Inside);
-        let inside = rect.shrink((rect.width() * 0.25).round());
-        match kind {
-            _ if !on => {}
-            Kind::Tick => {
-                p.line_segment([inside.left_top(), inside.right_bottom()], Stroke::new(2.0, s.hi));
-                p.line_segment([inside.right_top(), inside.left_bottom()], Stroke::new(2.0, s.hi));
-            }
-            Kind::One => {
-                p.rect_filled(inside, 0.0, s.hi);
-            }
-        }
-        return;
-    }
     let edge = Stroke::new(if now.chosen { 2.0 } else { 1.0 }, if near || on { s.bar } else { s.edge });
     let round = if kind == Kind::One { rect.width() / 2.0 } else { look.round().min(4.0) };
     p.rect(rect, round, if on { s.bar } else { s.raised }, edge, StrokeKind::Inside);
@@ -304,7 +278,7 @@ fn with_box(ui: &mut Ui, kind: Kind, on: bool, words: &str, between: f32) -> (Re
     let side = (look.px(16.0) / 2.0).round() * 2.0;
     let gap = look.px(10.0);
     let before = side + gap + if between > 0.0 { between + gap } else { 0.0 };
-    let text = laid(ui, &look, words, Color32::PLACEHOLDER, (ui.available_width() - before).max(look.px(40.0)), false);
+    let text = laid(ui, &look, words, Color32::PLACEHOLDER, (ui.available_width() - before).max(look.px(40.0)));
     let first = text.rows.first().map_or(look.line, |r| r.height());
     let line = first.max(between);
     let down = 1.0 + ((line - first) / 2.0).round(); // a picture can be higher than the words
@@ -317,10 +291,7 @@ fn with_box(ui: &mut Ui, kind: Kind, on: bool, words: &str, between: f32) -> (Re
         let now = touch(&response);
         let square = Rect::from_min_size(pos2(rect.left(), rect.top() + 1.0 + ((line - side) / 2.0).round()), Vec2::splat(side));
         draw_box(ui, &look, square, kind, on, &now);
-        let near = now.near || now.chosen;
-        let shade = if near { look.shades.hi } else { look.shades.fg };
-        let text = if near && look.retro { laid(ui, &look, words, shade, text.size().x + 1.0, true) } else { text };
-        ui.painter().galley_with_override_text_color(pos2(rect.left() + before, rect.top() + down), text, shade);
+        ui.painter().galley_with_override_text_color(pos2(rect.left() + before, rect.top() + down), text, look.shades.fg);
     }
     search::met(ui, &response, words, "");
     let middle = pos2(rect.left() + side + gap + between / 2.0, rect.top() + 1.0 + line / 2.0);
@@ -368,7 +339,7 @@ pub fn one_of(ui: &mut Ui, chosen: bool, words: &str) -> Response {
 pub fn one_of_all(ui: &mut Ui, what: &str, chosen: usize, names: &[String], most: usize) -> Option<usize> {
     let look = worn(ui);
     let gap = look.px(24.0);
-    let wide = |name: &String| laid(ui, &look, name, Color32::PLACEHOLDER, f32::INFINITY, false).size().x;
+    let wide = |name: &String| laid(ui, &look, name, Color32::PLACEHOLDER, f32::INFINITY).size().x;
     let widest = (names.iter().map(wide).fold(0.0, f32::max) + look.px(28.0)).ceil().min(ui.available_width());
     let columns = (((ui.available_width() + gap) / (widest + gap)) as usize).clamp(1, most);
     let mut new = None;
@@ -446,10 +417,11 @@ pub fn pad(ui: &mut Ui, name: &str, text: &mut String, hint: &str, rows: usize) 
 }
 
 /// The same for a password: only dots can be seen, also by a screen reader, and it can't be copied.
-pub fn secret(ui: &mut Ui, id: Id, text: &mut String, name: &str, wide: f32) -> Response {
+pub fn secret(ui: &mut Ui, id: Id, text: &mut String, name: &str, hint: &str, wide: f32) -> Response {
     let look = worn(ui);
+    let hint = RichText::new(hint).color(look.shades.dim);
     let margin = egui::Margin::symmetric(look.px(8.0) as i8, look.px(3.0) as i8);
-    let response = ui.add(TextEdit::singleline(text).id(id).password(true).desired_width(wide).margin(margin));
+    let response = ui.add(TextEdit::singleline(text).id(id).password(true).hint_text(hint).desired_width(wide).margin(margin));
     response.widget_info(|| WidgetInfo::labeled(Role::PasswordInput, ui.is_enabled(), name));
     response
 }
@@ -465,8 +437,8 @@ pub fn choice(ui: &mut Ui, name: &str, chosen: &mut usize, names: &[String]) -> 
     let before = *chosen;
     let shown = names.get(before).map_or("…", String::as_str); // none of them, such as when a group has several
     let (small, padding) = (look.px(10.0), vec2(look.px(8.0), look.px(3.0)));
-    let whole = laid(ui, &look, shown, Color32::PLACEHOLDER, f32::INFINITY, false);
-    let widest = names.iter().map(|n| laid(ui, &look, n, Color32::PLACEHOLDER, f32::INFINITY, false).size().x).fold(0.0, f32::max);
+    let whole = laid(ui, &look, shown, Color32::PLACEHOLDER, f32::INFINITY);
+    let widest = names.iter().map(|n| laid(ui, &look, n, Color32::PLACEHOLDER, f32::INFINITY).size().x).fold(0.0, f32::max);
     let room = widest.min((ui.available_width() - small - 3.0 * padding.x).max(0.0)).ceil();
     let size = vec2(room + small + 3.0 * padding.x, whole.size().y + 2.0 * padding.y).ceil();
     let cut = whole.size().x > room + 1.0;
@@ -481,15 +453,14 @@ pub fn choice(ui: &mut Ui, name: &str, chosen: &mut usize, names: &[String]) -> 
     let now = touch(&response);
     let open = egui::Popup::is_id_open(ui.ctx(), response.id.with("list"));
     let s = &look.shades;
-    let near = now.near || now.chosen || open;
-    let (fill, edge) = if look.retro { (s.raised, Stroke::new(1.0, if near { s.hi } else { s.line })) } else { button("").shades_of(&look, &now) };
+    let (fill, edge) = button("").shades_of(&look, &now);
     ui.painter().rect(rect, look.round(), fill, edge, StrokeKind::Inside);
     ui.painter().with_clip_rect(rect.shrink(2.0)).galley_with_override_text_color(
         pos2(rect.left() + padding.x, rect.center().y - text.size().y / 2.0).round(),
         text,
-        if near { s.hi } else { s.fg },
+        s.fg,
     );
-    arrow(ui, pos2(rect.right() - padding.x - small / 2.0, rect.center().y), small, true, if near { s.hi } else { s.fg });
+    arrow(ui, pos2(rect.right() - padding.x - small / 2.0, rect.center().y), small, true, s.fg);
     let list = egui::Popup::menu(&response).id(response.id.with("list")).width(rect.width());
     if cut {
         response.clone().on_hover_text(shown);
@@ -537,13 +508,13 @@ pub fn folds(ui: &mut Ui, place: Rect, folded: bool, name: &str) -> Response {
     let response = ui.interact(place, ui.scope_id().with("folds"), Sense::click());
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
     let now = touch(&response);
-    let (s, near) = (&look.shades, now.near || now.chosen);
-    let (fill, edge) = if look.retro { (s.raised, Stroke::new(1.0, if near { s.hi } else { s.line })) } else { button("").shades_of(&look, &now) };
+    let s = &look.shades;
+    let (fill, edge) = button("").shades_of(&look, &now);
     ui.painter().rect(place, look.round(), fill, edge, StrokeKind::Inside);
     let size = (place.width() * 0.8).min(look.px(12.0));
     let (far, near_it) = (size * 0.45, size * 0.28 * if folded { 1.0 } else { -1.0 });
     let points = [vec2(-near_it, -far), vec2(near_it * 1.3, 0.0), vec2(-near_it, far)].map(|p| place.center() + p).to_vec();
-    ui.painter().add(Shape::convex_polygon(points, if near { s.hi } else { s.fg }, Stroke::NONE));
+    ui.painter().add(Shape::convex_polygon(points, s.fg, Stroke::NONE));
     response.on_hover_text(name)
 }
 
@@ -573,42 +544,35 @@ pub fn offer(ui: &mut Ui, words: &str, can: bool) -> bool {
 /// How much room the whole text of such a line takes.
 pub fn row_width(ui: &Ui, words: &str, before: f32) -> f32 {
     let look = worn(ui);
-    laid(ui, &look, words, Color32::PLACEHOLDER, f32::INFINITY, false).size().x + before + 2.0 * look.px(6.0)
+    laid(ui, &look, words, Color32::PLACEHOLDER, f32::INFINITY).size().x + before + 2.0 * look.px(6.0)
 }
 
 /// The same, and at least this high.
 pub fn tall_row(ui: &mut Ui, chosen: bool, words: &str, before: f32, least: f32) -> Response {
     let look = worn(ui);
     let s = &look.shades;
-    let padding = vec2(look.px(6.0), look.px(if look.retro { 2.0 } else { 3.0 }));
-    let text = laid(ui, &look, words, Color32::PLACEHOLDER, f32::INFINITY, false);
+    let padding = vec2(look.px(6.0), look.px(3.0));
+    let text = laid(ui, &look, words, Color32::PLACEHOLDER, f32::INFINITY);
     // a menu asks first how much room it needs
     let all = if ui.is_sizing_pass() { before } else { ui.available_width() };
     let wide = all.max(if before == 0.0 { text.size().x + 2.0 * padding.x } else { 0.0 });
     let (rect, response) = ui.allocate_exact_size(vec2(wide, (text.size().y + 2.0 * padding.y).max(least)).round(), Sense::click());
     let enabled = ui.is_enabled();
-    response.widget_info(|| WidgetInfo::selected(Role::ListBoxOption, enabled, chosen, words.trim_start_matches(['>', ' '])));
+    response.widget_info(|| WidgetInfo::selected(Role::ListBoxOption, enabled, chosen, words));
     if ui.is_rect_visible(rect) {
         let now = touch(&response);
         let round = if look.shape == Corners::Gnome { look.round() } else { 0.0 };
         let ink = if chosen {
             ui.painter().rect_filled(rect, round, s.mark);
             s.ink
-        } else if now.near && !look.retro {
+        } else if now.near {
             ui.painter().rect_filled(rect, round, s.fg.gamma_multiply(0.08));
             s.fg
-        } else if now.near {
-            s.hi
         } else {
             s.fg
         };
         if now.chosen {
-            ui.painter().rect_stroke(
-                rect,
-                round,
-                Stroke::new(if look.retro { 2.0 } else { 1.0 }, if chosen { s.ink } else { s.bar }),
-                StrokeKind::Inside,
-            );
+            ui.painter().rect_stroke(rect, round, Stroke::new(1.0, if chosen { s.ink } else { s.bar }), StrokeKind::Inside);
         }
         let at = pos2(rect.left() + padding.x + before, rect.center().y - text.size().y / 2.0).round();
         ui.painter().with_clip_rect(rect.intersect(ui.clip_rect())).galley_with_override_text_color(at, text, ink);
@@ -624,14 +588,14 @@ pub fn found(ui: &mut Ui, title: &str, place: &str, chosen: bool) -> Response {
     let wide = ui.available_width();
     let room = (wide - 2.0 * padding.x).max(look.px(60.0));
     let (ink, dim) = if chosen { (s.ink, s.ink) } else { (s.fg, s.dim) };
-    let (title_text, place_text) = (laid(ui, &look, title, ink, room, false), laid(ui, &look, place, dim, room - look.px(10.0), false));
+    let (title_text, place_text) = (laid(ui, &look, title, ink, room), laid(ui, &look, place, dim, room - look.px(10.0)));
     let high = title_text.size().y + place_text.size().y + 2.0 * padding.y;
     let (rect, response) = ui.allocate_exact_size(vec2(wide, high).round(), Sense::click());
     response.widget_info(|| WidgetInfo::selected(Role::ListBoxOption, true, chosen, format!("{title}, {place}")));
     if chosen {
         ui.painter().rect_filled(rect, 0.0, s.mark);
     } else if response.hovered() || response.has_focus() {
-        ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, if look.retro { s.hi } else { s.bar }), StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, 0.0, Stroke::new(1.0, s.bar), StrokeKind::Inside);
     }
     let at = rect.min + padding;
     ui.painter().galley(at + vec2(look.px(10.0), title_text.size().y), place_text, dim);
@@ -659,38 +623,30 @@ pub fn boxed<R>(ui: &mut Ui, edge: Edge, inside: impl FnOnce(&mut Ui) -> R) -> R
     let s = &look.shades;
     let (stroke, fill) = match edge {
         Edge::Plain => (Stroke::new(1.0, s.line), Color32::TRANSPARENT),
-        Edge::Permanent if look.retro => (Stroke::new(1.0, s.hi), Color32::TRANSPARENT),
         Edge::Permanent => (Stroke::new(3.0, s.fail), Color32::TRANSPARENT),
-        Edge::Question => (Stroke::new(2.0, if look.retro { s.hi } else { s.bar }), s.raised),
+        Edge::Question => (Stroke::new(2.0, s.bar), s.raised),
         Edge::Notice => (Stroke::new(2.0, s.warn), Color32::TRANSPARENT),
     };
-    let twice = edge == Edge::Permanent && look.retro; // two lines, so that it can be told apart without a colour
-    let frame = egui::Frame::new().stroke(stroke).fill(fill).corner_radius(look.round()).inner_margin(egui::Margin::same(look.px(if twice {
-        11.0
-    } else {
-        8.0
-    }) as i8));
-    let shown = frame.show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        inside(ui)
-    });
-    if twice {
-        ui.painter().rect_stroke(shown.response.rect.shrink(4.0), 0.0, Stroke::new(1.0, s.hi), StrokeKind::Inside);
-    }
-    shown.inner
+    let frame = egui::Frame::new().stroke(stroke).fill(fill).corner_radius(look.round()).inner_margin(egui::Margin::same(look.px(8.0) as i8));
+    frame
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            inside(ui)
+        })
+        .inner
 }
 
 /// Around a list that has the keyboard.
 pub fn focused(ui: &Ui, place: Rect) {
     let look = worn(ui);
-    let edge = Stroke::new(1.0, if look.retro { look.shades.hi } else { look.shades.bar });
+    let edge = Stroke::new(1.0, look.shades.bar);
     ui.painter().rect_stroke(place, look.round(), edge, StrokeKind::Inside);
 }
 
 /// A box that fills the room it is in.
 pub fn framed<R>(ui: &mut Ui, margin: f32, inside: impl FnOnce(&mut Ui) -> R) -> R {
     let look = worn(ui);
-    let fill = if look.retro || margin > 1.0 { Color32::TRANSPARENT } else { look.shades.raised };
+    let fill = if margin > 1.0 { Color32::TRANSPARENT } else { look.shades.raised };
     let frame = egui::Frame::new()
         .stroke(Stroke::new(1.0, look.shades.line))
         .fill(fill)
@@ -751,7 +707,7 @@ pub fn note(ui: &mut Ui, words: &str) {
 
 /// How wide a text in one line is.
 pub fn wide(ui: &Ui, words: &str) -> f32 {
-    laid(ui, &worn(ui), words, Color32::PLACEHOLDER, f32::INFINITY, false).size().x
+    laid(ui, &worn(ui), words, Color32::PLACEHOLDER, f32::INFINITY).size().x
 }
 
 /// Parts that stay next to each other in a `flow`, such as a word and the list that it is about.
@@ -775,7 +731,7 @@ pub fn together<R>(ui: &mut Ui, name: impl std::hash::Hash + std::fmt::Debug, in
 /// A thin line from one side to the other.
 pub fn rule(ui: &mut Ui) {
     let look = worn(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if look.retro { 2.0 } else { 1.0 }), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
     ui.painter().rect_filled(rect, 0.0, look.shades.line);
 }
 
@@ -788,7 +744,7 @@ pub fn handle(ui: &Ui, name: &str, words: &str, place: Rect) -> Option<f32> {
         if !response.has_focus() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
         }
-        ui.painter().rect_filled(Rect::from_center_size(place.center(), vec2(place.width(), 2.0)), 0.0, look.shades.hi);
+        ui.painter().rect_filled(Rect::from_center_size(place.center(), vec2(place.width(), 2.0)), 0.0, look.shades.fg);
     }
     if response.has_focus() {
         let filter = egui::EventFilter { vertical_arrows: true, ..Default::default() };
@@ -806,31 +762,18 @@ pub fn handle(ui: &Ui, name: &str, words: &str, place: Rect) -> Option<f32> {
 pub fn progress(ui: &mut Ui, share: Option<f32>, wide: f32) {
     let look = worn(ui);
     let s = &look.shades;
-    let (rect, response) = ui.allocate_exact_size(vec2(wide, look.px(if look.retro { 16.0 } else { 8.0 })), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(vec2(wide, look.px(8.0)), Sense::hover());
     response.widget_info(|| {
         let mut info = WidgetInfo::labeled(Role::ProgressIndicator, true, tr!("Progress"));
         info.value = share.map(|s| f64::from(s) * 100.0);
         info
     });
-    let inside = if look.retro { rect.shrink(3.0) } else { rect };
     let part = |from: f32, to: f32| {
-        Rect::from_min_max(pos2(inside.left() + inside.width() * from, inside.top()), pos2(inside.left() + inside.width() * to, inside.bottom()))
+        Rect::from_min_max(pos2(rect.left() + rect.width() * from, rect.top()), pos2(rect.left() + rect.width() * to, rect.bottom()))
     };
-    let round = if look.retro { 0.0 } else { rect.height() / 2.0 };
-    ui.painter().rect(
-        rect,
-        round,
-        if look.retro { s.raised } else { s.line },
-        Stroke::new(if look.retro { 1.0 } else { 0.0 }, s.fg),
-        StrokeKind::Inside,
-    );
+    let round = rect.height() / 2.0;
+    ui.painter().rect(rect, round, s.line, Stroke::new(0.0, s.fg), StrokeKind::Inside);
     match share {
-        Some(share) if look.retro => {
-            let blocks = (inside.width() / 10.0).floor().max(1.0);
-            for n in 0..(blocks * share.clamp(0.0, 1.0)).round() as usize {
-                ui.painter().rect_filled(Rect::from_min_size(inside.min + vec2(n as f32 * 10.0, 0.0), vec2(8.0, inside.height())), 0.0, s.fg);
-            }
-        }
         Some(share) => {
             ui.painter().rect_filled(part(0.0, share.clamp(0.0, 1.0)), round, s.bar);
         }
@@ -838,7 +781,7 @@ pub fn progress(ui: &mut Ui, share: Option<f32>, wide: f32) {
             let steps = 12.0;
             let at = ((ui.input(|i| i.time) * 5.0) as f32 % (2.0 * steps - 2.0)).floor();
             let at = if at >= steps { 2.0 * steps - 2.0 - at } else { at } / steps;
-            ui.painter().rect_filled(part(at, at + 1.0 / steps), round, if look.retro { s.fg } else { s.bar });
+            ui.painter().rect_filled(part(at, at + 1.0 / steps), round, s.bar);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
         }
     }

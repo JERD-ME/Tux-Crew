@@ -28,6 +28,8 @@ pub enum Wanted {
     File(&'static [&'static str]),
     /// A new one. If it is there already, it is asked about first.
     Save,
+    /// A new one, or one that is there and that something goes on with.
+    Into,
 }
 
 struct Item {
@@ -86,7 +88,9 @@ impl Bridge {
     pub fn pick(&mut self, title: &str, wanted: Wanted, start: &Path, then: impl FnOnce(&mut App, PathBuf) + 'static) {
         let (say, hear) = channel();
         let (folder, name) = match wanted {
-            Wanted::Save => (start.parent().unwrap_or(start), start.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+            Wanted::Save | Wanted::Into => {
+                (start.parent().unwrap_or(start), start.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+            }
             _ => (start, String::new()),
         };
         let mut picker = Picker {
@@ -140,7 +144,7 @@ fn fits(name: &OsString, about: &Metadata, wanted: Wanted) -> bool {
     match wanted {
         _ if about.is_dir() => true,
         Wanted::Folder => false,
-        Wanted::Save => about.is_file(),
+        Wanted::Save | Wanted::Into => about.is_file(),
         Wanted::File(ends) => {
             let name = name.to_string_lossy().to_lowercase();
             about.is_file() && (ends.is_empty() || ends.iter().any(|e| name.ends_with(&format!(".{}", e.trim_start_matches('.').to_lowercase()))))
@@ -240,7 +244,7 @@ impl Picker {
         match self.wanted {
             Wanted::Folder => Some(self.chosen_item().map_or_else(|| self.at.clone(), |i| self.at.join(&i.name))),
             Wanted::File(_) => self.chosen_item().map(|i| self.at.join(&i.name)),
-            Wanted::Save => {
+            Wanted::Save | Wanted::Into => {
                 let name = self.name.trim();
                 // a name from the list can have letters that can't be shown
                 let same = self.chosen_item().filter(|i| i.name.to_string_lossy() == name);
@@ -254,6 +258,10 @@ impl Picker {
         match self.wanted {
             Wanted::File(_) if self.chosen_item().is_some_and(|i| i.folder) => self.go(bridge, target, None),
             Wanted::Save => self.ask_disk(bridge, move |_| before_saving(target)),
+            Wanted::Into => self.ask_disk(bridge, move |_| match before_saving(target) {
+                News::Taken(path) => News::Free(path),
+                other => other,
+            }),
             _ => return self.done(bridge, target),
         }
         false
@@ -297,7 +305,7 @@ impl Picker {
 
     /// A file that is chosen while one is to be saved gives it its name.
     fn name_from_list(&mut self) {
-        if let (Wanted::Save, Some(item)) = (self.wanted, self.chosen_item().filter(|i| !i.folder)) {
+        if let (Wanted::Save | Wanted::Into, Some(item)) = (self.wanted, self.chosen_item().filter(|i| !i.folder)) {
             self.name = item.name.to_string_lossy().into_owned();
         }
     }
@@ -327,7 +335,7 @@ impl Picker {
     fn low(&mut self, ui: &mut Ui, bridge: &mut Bridge, line: Id) -> bool {
         let look = worn(ui);
         let mut enter = false;
-        if matches!(self.wanted, Wanted::Save) {
+        if matches!(self.wanted, Wanted::Save | Wanted::Into) {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.add_space(look.px(3.0));
@@ -351,6 +359,7 @@ impl Picker {
             Wanted::Folder => tr!("Choose"),
             Wanted::File(_) => tr!("Open"),
             Wanted::Save => tr!("Save"),
+            Wanted::Into => tr!("Choose"),
         };
         let (mut hidden, mut close) = (self.hidden, false);
         kit::two_ends(

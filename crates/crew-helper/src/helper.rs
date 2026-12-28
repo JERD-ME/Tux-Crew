@@ -168,6 +168,14 @@ impl Helper {
         self.end(ended::MISSING, "Not available on this system.")
     }
 
+    /// Without one of these programs, a step ends here, and says which one it is.
+    pub fn needs(&self, programs: &[&str]) -> Step {
+        match programs.iter().find(|name| !self.have(name)) {
+            Some(name) => self.end(ended::MISSING, format!("The program {name} isn't there.")),
+            None => Ok(()),
+        }
+    }
+
     /// Asked to end from outside: what can stop half way does so, and nothing new starts.
     pub fn ending(&self) -> bool {
         self.ending.load(Ordering::SeqCst)

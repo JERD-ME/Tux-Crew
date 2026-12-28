@@ -33,6 +33,7 @@ const NAMES: &[(&str, &str)] = &[
     ("clamscan", "ClamAV"),
     ("clamdscan", "ClamAV"),
     ("nmcli", "NetworkManager"),
+    ("mmcli", "ModemManager"),
     ("bluetoothctl", "BlueZ"),
     ("chronyc", "chrony"),
     ("flatpak", "Flatpak"),
@@ -50,8 +51,9 @@ const NAMES: &[(&str, &str)] = &[
 ];
 
 /// What these say has names of networks, devices, files or people in it. Of their answers only the form is kept.
-const PRIVATE: [&str; 16] = [
+const PRIVATE: [&str; 17] = [
     "nmcli",
+    "mmcli",
     "bluetoothctl",
     "journalctl",
     "lpstat",

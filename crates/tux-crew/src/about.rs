@@ -19,7 +19,7 @@ pub fn short() -> String {
 pub fn texts() -> Vec<(String, &'static str)> {
     let mut all = vec![
         ("Tux Crew (GPL-3.0-or-later)".into(), include_str!("../licenses/GPL-3.0.txt")),
-        ("VT323 (OFL-1.1)".into(), include_str!("../fonts/OFL.txt")),
+        ("DejaVu fonts (Bitstream-Vera)".into(), include_str!("../fonts/DejaVu.txt")),
         ("musl, in the admin helper (MIT)".into(), include_str!("../licenses/musl.txt")),
         ("Zig, small parts of its library (MIT)".into(), include_str!("../licenses/zig.txt")),
         ("LLVM libunwind (Apache-2.0 WITH LLVM-exception)".into(), include_str!("../licenses/llvm.txt")),

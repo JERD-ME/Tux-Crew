@@ -142,7 +142,7 @@ impl Lines {
         let names = look.px(250.0).min(room * 0.45);
         type Placed = (f32, f32, Arc<Galley>, Color32);
         let texts: Vec<Placed> = match line {
-            Line::Head(words) => vec![(0.0, look.px(if n == 0 { 0.0 } else { 8.0 }), laid(words, look.strong(), room), s.hi)],
+            Line::Head(words) => vec![(0.0, look.px(if n == 0 { 0.0 } else { 8.0 }), laid(words, look.strong(), room), s.fg)],
             Line::Row(name, value) if beside => vec![
                 (look.px(16.0), 0.0, laid(name, look.font(), names - look.px(28.0)), s.dim),
                 (names, 0.0, laid(value, look.font(), room - names), s.fg),

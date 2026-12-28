@@ -2,7 +2,6 @@
 //! The settings. Each one holds at once.
 
 use crew::pc::Pc;
-use crew::sounds::{self, Sound};
 use crew::step::Fix;
 use crew::system::{Pm, System};
 use crew::tools::{self, Looked};
@@ -16,7 +15,7 @@ use crate::about::{self, Licenses};
 use crate::app::App;
 use crate::bridge::{Bridge, Work};
 use crate::kit::{self, button};
-use crate::look::{self, EFFECTS, Effects, SCREENS, SIZES, worn};
+use crate::look::{self, SIZES, worn};
 use crate::output::Part;
 use crate::picker::Wanted;
 use crate::prompt::Ask;
@@ -483,54 +482,14 @@ pub fn check_up_choice(ui: &mut Ui, bridge: &Bridge) {
     setting(ui, bridge, "check-up-at-start", true, &tr!("Start a check-up when the app opens"));
 }
 
-pub fn retro_choice(ui: &mut Ui, bridge: &mut Bridge) {
-    bridge.redress |= setting(ui, bridge, look::RETRO, true, &tr!("Retro look, like an old computer"));
-    kit::dim(ui, tr!("Turned off, the app takes the colors, light or dark, the fonts and the window frame from your desktop."));
-}
-
-pub fn colour_choice(ui: &mut Ui, bridge: &mut Bridge) {
-    let now = look::colour_name(&bridge.settings);
-    let names: Vec<String> = SCREENS.iter().map(|s| say(s.1, &[])).collect();
-    let at = SCREENS.iter().position(|s| s.0 == now).unwrap_or(0);
-    if let Some(n) = kit::one_of_all(ui, &tr!("Screen color"), at, &names, 4) {
-        bridge.settings.set(look::COLOUR, SCREENS[n].0);
-        bridge.redress = true;
-    }
-}
-
 pub fn size_choice(ui: &mut Ui, bridge: &mut Bridge) {
-    let retro = look::retro(&bridge.settings);
-    let now = look::text_size(&bridge.settings, retro);
+    let now = look::text_size(&bridge.settings);
     let names: Vec<String> = SIZES.iter().map(|s| say(s.1, &[])).collect();
     let at = SIZES.iter().position(|s| s.0 == now).unwrap_or(1);
     if let Some(n) = kit::one_of_all(ui, &tr!("Text size"), at, &names, 5) {
-        bridge.settings.set(look::size_name(retro), &SIZES[n].0.to_string());
+        bridge.settings.set(carry::SIZE, &SIZES[n].0.to_string());
         bridge.redress = true;
     }
-}
-
-pub fn effects_choice(ui: &mut Ui, bridge: &mut Bridge) {
-    let now = look::effects(&bridge.settings);
-    let names: Vec<String> = Effects::ALL.iter().map(|e| say(e.2, &[])).collect();
-    let at = Effects::ALL.iter().position(|e| e.0 == now).unwrap_or(0);
-    if let Some(n) = kit::one_of_all(ui, &tr!("Old-screen effects"), at, &names, 3) {
-        bridge.settings.set(EFFECTS, Effects::ALL[n].1);
-        bridge.redress = true;
-    }
-}
-
-pub fn start_choices(ui: &mut Ui, bridge: &Bridge) {
-    setting(ui, bridge, "startup-screen", true, &tr!("Startup screen"));
-    kit::dim(ui, tr!("Two seconds like on an old computer. Any key skips it."));
-    if !sounds::possible(&bridge.pc) {
-        return;
-    }
-    let mut on = sounds::chosen(&bridge.settings);
-    if kit::tick(ui, &mut on, &tr!("Terminal sounds")).changed() {
-        bridge.settings.turn(sounds::SETTING, on);
-        sounds::play(&bridge.pc, &bridge.settings, true, Sound::Done); // what it sounds like
-    }
-    kit::dim(ui, tr!("At the start, when something that took a while is done or has failed, and when a run waits for your answer."));
 }
 
 /// Each name in its own language.
@@ -567,34 +526,15 @@ pub fn language_choice(ui: &mut Ui, bridge: &mut Bridge) {
 
 impl Page for SettingsPage {
     fn show(&mut self, ui: &mut Ui, bridge: &mut Bridge) {
-        let retro = look::retro(&bridge.settings);
         kit::scroll(ui, "settings", |ui| {
             kit::title(ui, tr!("Screen"));
-            retro_choice(ui, bridge);
-            if retro {
-                colour_choice(ui, bridge);
-            }
+            kit::dim(ui, tr!("The app takes the colors, light or dark, and the fonts from your desktop."));
+            ui.add_space(4.0);
             kit::dim(ui, tr!("Text size"));
             size_choice(ui, bridge);
-            if retro {
-                kit::dim(
-                    ui,
-                    tr!(
-                        "Old-screen effects: scan lines, a glow in the middle, dark corners, and the small block after READY at the top of the window blinks."
-                    ),
-                );
-                effects_choice(ui, bridge);
-            }
             if words::languages().len() > 1 {
                 kit::dim(ui, tr!("Language"));
                 language_choice(ui, bridge);
-            }
-            if retro {
-                setting(ui, bridge, "retro-pointer", true, &tr!("Retro mouse pointer in the color of the screen"));
-                if bridge.frames && crate::frame::possible(&bridge.system.desktop) {
-                    setting(ui, bridge, "retro-frame", true, &tr!("Retro window frame, instead of the one of your desktop"));
-                }
-                start_choices(ui, bridge);
             }
             if ui.add_enabled_ui(bridge.free(), |ui| button(&tr!("Show the welcome screen again")).show(ui)).inner.clicked() {
                 bridge.later(|app| app.tour(false));

@@ -530,11 +530,8 @@ impl Tasks {
         let none = if self.wanted.trim().is_empty() { String::new() } else { nothing_fits() };
         let table = Table::new(&words, &columns, self.lines.len(), chosen).sorted(sort).none(&none).lines(&line).menu(menu);
         let look = worn(ui);
-        if !look.retro {
-            self.icons.read(ui.ctx(), bridge, look.px(ICON), self.groups.iter().map(|g| g.icon.as_str()), |app| &mut app.pages.tasks.icons);
-        }
-        // in the retro look everything is made of letters
-        let with_icon = |column: usize| !look.retro && there[column] == NAME;
+        self.icons.read(ui.ctx(), bridge, look.px(ICON), self.groups.iter().map(|g| g.icon.as_str()), |app| &mut app.pages.tasks.icons);
+        let with_icon = |column: usize| there[column] == NAME;
         let icons = &self.icons;
         let touched = search::quiet(ui, |ui| {
             table.show(ui, |n, column| match &self.lines[n] {

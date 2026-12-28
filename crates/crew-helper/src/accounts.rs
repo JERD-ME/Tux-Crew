@@ -134,7 +134,7 @@ impl Helper {
     /// The password goes in over a pipe: everybody can see the words of a command.
     fn set_password(&self, name: &str, hash: &str) -> Step {
         let said = self.ask_how(&["chpasswd", "-e"], How { join: true, input: format!("{name}:{hash}\n").as_bytes(), ..How::default() });
-        self.out.lines(said.lines());
+        self.shown(&said);
         if said.worked() { Ok(()) } else { Err(ended::FAILED) }
     }
 }

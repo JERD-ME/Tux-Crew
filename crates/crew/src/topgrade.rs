@@ -336,7 +336,7 @@ impl Emit for Ear<'_> {
         if self.rest.len() > 1 << 16 {
             self.rest.clear(); // a progress bar
         }
-        self.emit.draw(&text.replace(['―', '─'], "—")); // the retro font has only the last one
+        self.emit.draw(text);
     }
 }
 
@@ -582,7 +582,7 @@ uv: FAILED
         let mut screen = Heard(String::new());
         step(&pc).unwrap().job.unwrap()(&pc, &mut screen);
         assert!(screen.0.contains("no sudo") && screen.0.contains("no doas") && screen.0.contains("on a terminal"), "{}", screen.0);
-        assert!(screen.0.contains("—— Lines ——") && !screen.0.contains(['―', '─']), "{}", screen.0);
+        assert!(screen.0.contains("── Lines ――"), "{}", screen.0);
         assert!(!pc.home.join("root").exists() && !fs::read_to_string(pc.home.join("env")).unwrap().contains("SUDO_ASKPASS"));
         // the list comes about in the same way as the run, or parts that need a terminal would be missing in it
         home.put("dry", "");

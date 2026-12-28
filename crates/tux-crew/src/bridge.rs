@@ -21,7 +21,6 @@ use crew::hwinfo::Screen;
 use crew::live::{self, Watch};
 use crew::pc::{Pc, Stopper};
 use crew::settings::Settings;
-use crew::sounds::{self, Sound};
 use crew::step::{ended, verb};
 use crew::system::System;
 use crew::text::date;
@@ -30,7 +29,6 @@ use crew::{instance, schedrun, sticks, tr};
 use egui::Context;
 
 use crate::app::App;
-use crate::look;
 use crate::output::{Output, Part};
 use crate::prompt::{Ask, Prompt, Then, countdown};
 use crate::typist::{Line, Shell, Terminal};
@@ -123,7 +121,6 @@ impl Work {
         ask.of_job = self.shell.as_ref().is_some_and(|shell| shell.is_job());
         let (say, hear) = channel();
         self.act(move |app| {
-            app.bridge.chime(Sound::Ask); // somebody may have gone away while it runs
             app.bridge.ask(ask, move |_, yes| {
                 let _ = say.send(yes);
             });
@@ -355,11 +352,6 @@ impl Bridge {
     /// Nothing runs and nothing is asked, so everything can be used.
     pub fn free(&self) -> bool {
         self.job.is_none() && !self.prompt.is_open() && self.asked.is_empty()
-    }
-
-    /// A short sound, when the user wants them.
-    pub fn chime(&self, sound: Sound) {
-        sounds::play(&self.pc, &self.settings, look::retro(&self.settings), sound);
     }
 
     // ---------- what waits for its turn ----------

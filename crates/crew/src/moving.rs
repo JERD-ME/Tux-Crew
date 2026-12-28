@@ -150,7 +150,8 @@ pub fn settle(pc: &Pc) -> io::Result<()> {
         alerts::take_over(pc)?;
         choices.iter().try_for_each(fs::remove_file)?;
     }
-    menuentry::take_over(pc)
+    menuentry::take_over(pc)?;
+    menuentry::fresh_picture(pc)
 }
 
 /// Deletes the files under the other name when nothing was written there for long.
@@ -188,8 +189,7 @@ mod tests {
     use crate::schedule::tests::Bench;
     use crate::{keep, profiles};
 
-    const LOOKS: &str =
-        "[General]\ncolour=amber\nretro-look=no\nupdates-auto=yes\nupdates-found=\"2026-12-24|x|y\"\nmenu-open=\"DOCTOR,GUARD\"\nwelcomed=yes\n";
+    const LOOKS: &str = "[General]\ntext-size-plain=24\ncheck-up-at-start=no\nupdates-auto=yes\nupdates-found=\"2026-12-24|x|y\"\nmenu-open=\"DOCTOR,GUARD\"\nwelcomed=yes\n";
 
     fn other(b: &Bench) {
         let (config, data) = (b.pc.home.join(".config/linux-janitor"), b.pc.home.join(".local/share/linux-janitor"));
@@ -226,8 +226,8 @@ mod tests {
         assert_eq!(brought.names, names);
         let settings = Settings::of(&b.pc);
         assert_eq!(
-            ["colour", "retro-look", "menu-open", "updates-auto", "updates-found"].map(|name| settings.or(name, "")),
-            ["amber", "no", "DOCTOR,GUARD", "yes", ""]
+            ["text-size-plain", "check-up-at-start", "menu-open", "updates-auto", "updates-found"].map(|name| settings.or(name, "")),
+            ["24", "no", "DOCTOR,GUARD", "yes", ""]
         );
         assert_eq!(profiles::load(&b.pc).unwrap()[0].name, "Weekend");
         assert_eq!(keep::load(&b.pc).unwrap()[0].id, "/a");
@@ -244,9 +244,9 @@ mod tests {
     fn choices_elsewhere() {
         let mut b = Bench::new();
         b.pc = b.pc.clone().with_env("XDG_CONFIG_HOME", b.pc.home.join("elsewhere"));
-        keep_whole(&b.pc.home.join("elsewhere/linux-janitor/look.conf"), "[General]\ncolour=blue\n").unwrap();
+        keep_whole(&b.pc.home.join("elsewhere/linux-janitor/look.conf"), "[General]\ntext-size-plain=28\n").unwrap();
         assert_eq!(bring(&b.pc).unwrap().names, ["settings"]);
-        assert_eq!(Settings::of(&b.pc).or("colour", ""), "blue");
+        assert_eq!(Settings::of(&b.pc).or("text-size-plain", ""), "28");
     }
 
     #[test]
@@ -287,6 +287,10 @@ mod tests {
         b.asked();
         settle(&b.pc).unwrap();
         assert!(b.asked().is_empty());
+        let picture = b.pc.home.join(".local/share/icons/hicolor/scalable/apps/tux-crew.svg");
+        fs::write(&picture, "x").unwrap();
+        settle(&b.pc).unwrap();
+        assert_ne!(fs::read_to_string(picture).unwrap(), "x");
     }
 
     #[test]

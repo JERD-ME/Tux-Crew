@@ -48,7 +48,7 @@ fn own(id: &str, code: i32, says: &'static str) -> Fix {
 fn a_question_takes_y_and_nothing_else() {
     let mut rig = rig();
     ask(&mut rig);
-    assert!(rig.sees("> YOUR ANSWER, Y OR N?") && rig.output().contains("ABOUT\n\nSomething happens."), "{}", rig.output());
+    assert!(rig.sees("Waiting for your answer") && rig.output().contains("ABOUT\n\nSomething happens."), "{}", rig.output());
     assert!(!rig.can_use("Run check-up"));
     rig.answer("y");
     assert!(rig.output().ends_with("Go on? [y/N] y\nheard true"), "{}", rig.output());

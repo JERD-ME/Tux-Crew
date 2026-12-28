@@ -119,10 +119,9 @@ fn leftover_data_says_first_where_saves_are() {
 }
 
 #[test]
-fn narrow_and_without_the_retro_look() {
+fn in_a_narrow_window() {
     for part in ["GAME SAVES", "LEFTOVER GAME DATA"] {
         let mut rig = page(part, 620.0, 1000.0);
-        rig.app().bridge.settings.turn(tux_crew::look::RETRO, false);
         rig.frames(4);
         if part == "LEFTOVER GAME DATA" {
             rig.press("Look for leftover data");
@@ -132,6 +131,6 @@ fn narrow_and_without_the_retro_look() {
         }
         rig.until("it has looked", |app| app.bridge.free());
         rig.frames(4);
-        rig.picture(&format!("{}-plain", part.to_lowercase().replace(' ', "-")));
+        rig.picture(&format!("{}-low", part.to_lowercase().replace(' ', "-")));
     }
 }

@@ -414,7 +414,7 @@ impl Gaming {
         if games.is_empty() && !shelf.games.is_empty() {
             kit::dim(ui, nothing_fits());
         }
-        let picture = if look.retro { 0.0 } else { look.px(ICON) }; // in the retro look everything is made of letters
+        let picture = look.px(ICON);
         for game in games {
             ui.push_id(game.number, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -585,7 +585,7 @@ impl Page for Gaming {
     fn show(&mut self, ui: &mut Ui, bridge: &mut Bridge) {
         let free = bridge.free() && !self.looking;
         let look = worn(ui);
-        if let (false, Some(shelf)) = (look.retro, &self.shelf) {
+        if let Some(shelf) = &self.shelf {
             let names = shelf.games.iter().map(|game| game.icon.as_str());
             self.icons.read(ui.ctx(), bridge, look.px(ICON), names, |app| &mut app.pages.gaming.icons);
         }

@@ -29,11 +29,6 @@ const KEPT: &str = "services-remembered";
 const NAME: usize = 0;
 const STATE: usize = 1;
 
-/// Play, pause and stop, as on a tape deck.
-const PLAY: [&str; 7] = ["##.....", "####...", "######.", "#######", "######.", "####...", "##....."];
-const PAUSED: [&str; 7] = ["##..##."; 7];
-const STOP: [&str; 7] = ["#######"; 7];
-
 fn shade_of(kind: Kind, look: &Look) -> Color32 {
     match kind {
         Kind::Active => look.shades.ok,
@@ -42,25 +37,11 @@ fn shade_of(kind: Kind, look: &Look) -> Color32 {
     }
 }
 
-/// Playing: it is active. Two bars: it is stopped. A square: it has failed.
+/// As on a tape deck. Playing: it is active. Two bars: it is stopped. A square: it has failed.
 fn sign(ui: &Ui, look: &Look, place: Rect, kind: Kind, shade: Color32) {
     let side = (look.px(14.0) / 7.0).round().max(1.0) * 7.0;
     let square = Rect::from_center_size(place.center(), vec2(side, side)).round();
     let p = ui.painter();
-    if look.retro {
-        let dot = side / 7.0;
-        let dots = match kind {
-            Kind::Active => PLAY,
-            Kind::Stopped | Kind::Missing => PAUSED,
-            Kind::Failed => STOP,
-        };
-        for (y, row) in dots.iter().enumerate() {
-            for (x, _) in row.bytes().enumerate().filter(|(_, b)| *b == b'#') {
-                p.rect_filled(Rect::from_min_size(square.min + vec2(x as f32, y as f32) * dot, vec2(dot, dot)), 0.0, shade);
-            }
-        }
-        return;
-    }
     let at = |x: f32, y: f32| square.min + vec2(x, y) * side;
     match kind {
         Kind::Active => {

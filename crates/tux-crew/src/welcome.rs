@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The welcome screen at the first start: what the app does, how the screen should look, where things are, and what can be turned on.
+//! The welcome screen at the first start: what the app does, where things are, and what can be turned on.
 //! Settings opens it again.
 
 use crew::settings::Settings;
@@ -10,12 +10,14 @@ use egui::{Rect, Ui, UiBuilder, pos2};
 use crate::app::App;
 use crate::bridge::Bridge;
 use crate::kit::{self, button};
-use crate::look::{self, worn};
+use crate::look::worn;
+use crate::menu;
 use crate::pages::settings as choices;
 use crate::sheet::Sheet;
-use crate::{menu, rows};
 
 const SEEN: &str = "welcomed";
+/// The number of the last page.
+const LAST: usize = 2;
 
 pub fn seen(settings: &Settings) -> bool {
     settings.on(SEEN, false)
@@ -63,6 +65,9 @@ fn first(ui: &mut Ui, bridge: &mut Bridge) {
         choices::language_choice(ui, bridge);
         ui.add_space(8.0);
     }
+    kit::dim(ui, tr!("Text size"));
+    choices::size_choice(ui, bridge);
+    ui.add_space(8.0);
     parts(
         ui,
         &[
@@ -85,31 +90,9 @@ fn first(ui: &mut Ui, bridge: &mut Bridge) {
     );
 }
 
-fn screen(ui: &mut Ui, bridge: &mut Bridge) {
-    let retro = look::retro(&bridge.settings);
-    choices::retro_choice(ui, bridge);
-    ui.add_space(8.0);
-    if retro {
-        kit::dim(ui, tr!("Color"));
-        choices::colour_choice(ui, bridge);
-        ui.add_space(8.0);
-    }
-    kit::dim(ui, tr!("Text size"));
-    choices::size_choice(ui, bridge);
-    ui.add_space(8.0);
-    if retro {
-        kit::dim(ui, tr!("Scan lines and dark corners of an old screen"));
-        choices::effects_choice(ui, bridge);
-        ui.add_space(8.0);
-        choices::start_choices(ui, bridge);
-    }
-    kit::dim(ui, tr!("All of this is in Settings as well."));
-}
-
 fn places(ui: &mut Ui) {
-    let look = worn(ui);
-    let crew: Vec<(String, String)> = menu::SECTIONS.iter().map(|name| (rows::page_name(&look, name), menu::about(name))).collect();
-    parts(ui, &crew);
+    let sections: Vec<(String, String)> = menu::SECTIONS.iter().map(|name| (page_name(name), menu::about(name))).collect();
+    parts(ui, &sections);
     kit::text(ui, tr!("The box above the menu, or Ctrl+F, finds any setting, fix or check by its name."));
 }
 
@@ -144,7 +127,7 @@ fn extras(ui: &mut Ui, bridge: &mut Bridge) -> Option<&'static str> {
 
 impl Sheet for Welcome {
     fn title(&self) -> String {
-        let titles = [tr!("Welcome to Tux Crew"), tr!("How should the screen look?"), tr!("Where things are"), tr!("What you can turn on")];
+        let titles = [tr!("Welcome to Tux Crew"), tr!("Where things are"), tr!("What you can turn on")];
         tr!("{titles} ({n} of {count})", titles = titles[self.at], n = self.at + 1, count = titles.len())
     }
 
@@ -156,8 +139,7 @@ impl Sheet for Welcome {
         ui.scope_builder(UiBuilder::new().max_rect(Rect::from_min_max(all.min, pos2(all.right(), low))).id_salt(self.at), |ui| {
             kit::scroll(ui, "welcome", |ui| match self.at {
                 0 => first(ui, bridge),
-                1 => screen(ui, bridge),
-                2 => places(ui),
+                1 => places(ui),
                 _ => go = extras(ui, bridge),
             });
         });
@@ -175,7 +157,7 @@ impl Sheet for Welcome {
                 look.px(100.0),
                 |ui| skip = button(&tr!("Skip")).show(ui).clicked(),
                 |ui| {
-                    let words = if self.at == 3 { tr!("Start") } else { tr!("Next") };
+                    let words = if self.at == LAST { tr!("Start") } else { tr!("Next") };
                     let next = button(&words).main().show(ui);
                     if ui.memory(|m| m.focused().is_none()) {
                         next.request_focus();
@@ -190,8 +172,8 @@ impl Sheet for Welcome {
             );
         });
         self.at = self.at.saturating_add_signed(turn);
-        if skip || self.at > 3 {
-            self.at = self.at.min(3);
+        if skip || self.at > LAST {
+            self.at = LAST.min(self.at);
             self.leave(bridge, None);
             return true;
         }

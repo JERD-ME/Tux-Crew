@@ -148,10 +148,9 @@ fn remember(h: &Helper, name: &str, limit: u32, begin: Option<u32>, before: Opti
 
 /// look-drives: LVM, what is known about open encrypted drives, and how the self-tests of the drives went. Changes nothing.
 pub fn drives(h: &mut Helper, _: &[&str]) -> Step {
-    let tables: [(&str, &[&str]); 3] = [
+    let tables: [(&str, &[&str]); 2] = [
         ("Volume groups (vgs)", &["vgs", "--units", "h", "-o", "vg_name,pv_count,lv_count,vg_size,vg_free"]),
         ("Volumes (lvs)", &["lvs", "--units", "h", "-o", "lv_name,vg_name,lv_size,lv_attr,data_percent"]),
-        ("RAID (mdadm)", &["mdadm", "--detail", "--scan", "--verbose"]),
     ];
     for (title, cmd) in tables.into_iter().filter(|(_, cmd)| h.have(cmd[0])) {
         let said = h.ask(cmd);

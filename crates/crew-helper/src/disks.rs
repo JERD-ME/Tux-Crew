@@ -126,7 +126,7 @@ pub fn power_profile(h: &mut Helper, words: &[&str]) -> Step {
     let cmd = [&["tuned-adm", "profile"], words].concat();
     for (cmd, limit) in [(&cmd[..], 120.0), (&["tuned-adm", "active"], 20.0)] {
         let said = h.ask_how(cmd, How { join: true, limit, ..How::default() });
-        h.out.lines(said.lines());
+        h.shown(&said);
         if !said.worked() {
             return Err(ended::FAILED);
         }

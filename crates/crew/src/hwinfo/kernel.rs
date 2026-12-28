@@ -1,127 +1,100 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The settings of the running kernel (sysctl), which file sets them, and the security chip. Only to look at: a wrong value can keep a PC from
-//! starting.
+//! The settings of the running kernel (sysctl), which file sets them, and the security chip. The page Kernel settings
+//! changes them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::{Page, Section, folder, joined, name_of, text};
 use crate::pc::Pc;
+use crate::sysctl::{chosen, is_one, name, now, place};
 use crate::word;
 
-/// The first one counts when two hold a file with the same name.
-const PLACES: [&str; 5] = ["/etc/sysctl.d", "/run/sysctl.d", "/usr/local/lib/sysctl.d", "/usr/lib/sysctl.d", "/lib/sysctl.d"];
-
-type Meanings = &'static [(&'static str, &'static str)];
+pub type Meanings = &'static [(&'static str, &'static str)];
 /// The name, what it is about, and what its values mean.
-type Known = &'static [(&'static str, &'static str, Meanings)];
+pub type Known = &'static [(&'static str, &'static str, Meanings)];
 
-const PROTECTION: Known = &[
-    ("kernel.randomize_va_space", word!("Memory of programs in random places"), &[("0", "off"), ("1", "partly"), ("2", "on")]),
-    ("kernel.kptr_restrict", word!("Kernel addresses hidden"), &[("0", "no"), ("1", "from normal programs"), ("2", "from all")]),
-    ("kernel.dmesg_restrict", word!("Kernel messages only for the administrator"), &[("0", "no"), ("1", "yes")]),
+pub const PROTECTION: Known = &[
+    ("kernel.randomize_va_space", word!("Memory of programs in random places"), &[("0", word!("off")), ("1", word!("partly")), ("2", word!("on"))]),
+    ("kernel.kptr_restrict", word!("Kernel addresses hidden"), &[("0", word!("no")), ("1", word!("from normal programs")), ("2", word!("from all"))]),
+    ("kernel.dmesg_restrict", word!("Kernel messages only for the administrator"), &[("0", word!("no")), ("1", word!("yes"))]),
     (
         "kernel.yama.ptrace_scope",
         word!("Programs may look into other programs"),
-        &[("0", "all of the same user"), ("1", "only into those they started"), ("2", "only the administrator"), ("3", "never")],
+        &[
+            ("0", word!("all of the same user")),
+            ("1", word!("only into those they started")),
+            ("2", word!("only the administrator")),
+            ("3", word!("never")),
+        ],
     ),
     (
         "kernel.unprivileged_bpf_disabled",
         word!("Small programs in the kernel (BPF) only for the administrator"),
-        &[("0", "no"), ("1", "yes, until the next start"), ("2", "yes")],
+        &[("0", word!("no")), ("1", word!("yes, until the next start")), ("2", word!("yes"))],
     ),
-    ("kernel.unprivileged_userns_clone", word!("Sandboxes without the administrator"), &[("0", "not allowed"), ("1", "allowed")]),
-    ("kernel.apparmor_restrict_unprivileged_userns", word!("Sandboxes only for programs that AppArmor knows"), &[("0", "no"), ("1", "yes")]),
-    ("kernel.kexec_load_disabled", word!("Starting another kernel from this one"), &[("0", "allowed"), ("1", "not allowed")]),
-    ("kernel.sysrq", word!("Emergency keys (SysRq)"), &[("0", "off"), ("1", "all on")]),
-    ("fs.protected_symlinks", word!("Protection against planted links"), &[("0", "off"), ("1", "on")]),
-    ("fs.protected_hardlinks", word!("Protection against planted hard links"), &[("0", "off"), ("1", "on")]),
-    ("fs.suid_dumpable", word!("Crash files of programs with more rights"), &[("0", "never"), ("1", "always"), ("2", "only for the administrator")]),
-    ("net.ipv4.tcp_syncookies", word!("Protection against floods of connections"), &[("0", "off"), ("1", "when needed"), ("2", "always")]),
+    ("kernel.unprivileged_userns_clone", word!("Sandboxes without the administrator"), &[("0", word!("not allowed")), ("1", word!("allowed"))]),
+    (
+        "kernel.apparmor_restrict_unprivileged_userns",
+        word!("Sandboxes only for programs that AppArmor knows"),
+        &[("0", word!("no")), ("1", word!("yes"))],
+    ),
+    ("kernel.kexec_load_disabled", word!("Starting another kernel from this one"), &[("0", word!("allowed")), ("1", word!("not allowed"))]),
+    ("kernel.sysrq", word!("Emergency keys (SysRq)"), &[("0", word!("off")), ("1", word!("all on"))]),
+    ("fs.protected_symlinks", word!("Protection against planted links"), &[("0", word!("off")), ("1", word!("on"))]),
+    ("fs.protected_hardlinks", word!("Protection against planted hard links"), &[("0", word!("off")), ("1", word!("on"))]),
+    (
+        "fs.suid_dumpable",
+        word!("Crash files of programs with more rights"),
+        &[("0", word!("never")), ("1", word!("always")), ("2", word!("only for the administrator"))],
+    ),
+    (
+        "net.ipv4.tcp_syncookies",
+        word!("Protection against floods of connections"),
+        &[("0", word!("off")), ("1", word!("when needed")), ("2", word!("always"))],
+    ),
     (
         "net.ipv4.conf.all.rp_filter",
         word!("Checks where packets come from"),
-        &[("0", "off, or set for each network card"), ("1", "strictly"), ("2", "loosely")],
+        &[("0", word!("off, or set for each network card")), ("1", word!("strictly")), ("2", word!("loosely"))],
     ),
-    ("net.ipv4.conf.all.accept_redirects", word!("Others may change the route"), &[("0", "no"), ("1", "yes")]),
+    (
+        "net.ipv4.conf.all.accept_redirects",
+        word!("Others may change the route"),
+        &[("0", word!("no, or set for each network card")), ("1", word!("yes"))],
+    ),
     (
         "net.ipv4.ip_forward",
         word!("Passes on packets of other devices"),
-        &[("0", "no"), ("1", "yes, as virtual machines, containers and hotspots need it")],
+        &[("0", word!("no")), ("1", word!("yes, as virtual machines, containers and hotspots need it"))],
     ),
 ];
 
-const SPEED: Known = &[
+pub const SPEED: Known = &[
     ("vm.swappiness", word!("How early memory moves to swap (0 to 200)"), &[]),
     ("vm.vfs_cache_pressure", word!("How early the memory of file names is freed"), &[]),
     ("vm.dirty_ratio", word!("Unwritten data before programs wait, in % of the memory"), &[]),
     ("vm.dirty_background_ratio", word!("Unwritten data before writing starts, in % of the memory"), &[]),
-    ("vm.dirty_bytes", word!("Unwritten data before programs wait, in bytes"), &[("0", "the % counts")]),
-    ("vm.dirty_background_bytes", word!("Unwritten data before writing starts, in bytes"), &[("0", "the % counts")]),
-    ("vm.overcommit_memory", word!("Programs may ask for more memory than there is"), &[("0", "within reason"), ("1", "always"), ("2", "no")]),
+    ("vm.dirty_bytes", word!("Unwritten data before programs wait, in bytes"), &[("0", word!("the % counts"))]),
+    ("vm.dirty_background_bytes", word!("Unwritten data before writing starts, in bytes"), &[("0", word!("the % counts"))]),
+    (
+        "vm.overcommit_memory",
+        word!("Programs may ask for more memory than there is"),
+        &[("0", word!("within reason")), ("1", word!("always")), ("2", word!("no"))],
+    ),
     ("vm.max_map_count", word!("Pieces of memory for one program (some games need many)"), &[]),
-    ("kernel.sched_autogroup_enabled", word!("Each terminal gets its own share of the processor"), &[("0", "off"), ("1", "on")]),
-    ("kernel.split_lock_mitigate", word!("Slows down programs with split locks (some old games)"), &[("0", "off"), ("1", "on")]),
-    ("kernel.numa_balancing", word!("Moves memory closer to the processor that uses it"), &[("0", "off"), ("1", "on")]),
-    ("kernel.nmi_watchdog", word!("Notices when a core hangs"), &[("0", "off"), ("1", "on")]),
+    ("kernel.sched_autogroup_enabled", word!("Each terminal gets its own share of the processor"), &[("0", word!("off")), ("1", word!("on"))]),
+    ("kernel.split_lock_mitigate", word!("Slows down programs with split locks (some old games)"), &[("0", word!("off")), ("1", word!("on"))]),
+    ("kernel.numa_balancing", word!("Moves memory closer to the processor that uses it"), &[("0", word!("off")), ("1", word!("on"))]),
+    ("kernel.nmi_watchdog", word!("Notices when a core hangs"), &[("0", word!("off")), ("1", word!("on"))]),
     ("kernel.pid_max", word!("Most processes and threads"), &[]),
-    ("fs.file-max", word!("Most open files"), &[("9223372036854775807", "no limit")]),
+    ("fs.file-max", word!("Most open files"), &[("9223372036854775807", word!("no limit"))]),
     ("fs.inotify.max_user_watches", word!("Files that the programs of one user can watch"), &[]),
+    ("fs.inotify.max_user_instances", word!("Watchers that the programs of one user can have"), &[]),
+    ("fs.inotify.max_queued_events", word!("Changes that can wait for one watcher"), &[]),
     ("net.ipv4.tcp_congestion_control", word!("How connections find their speed"), &[]),
     ("net.core.default_qdisc", word!("How packets wait in line"), &[]),
 ];
-
-/// The file of a setting. As in the files of sysctl: when a slash comes first, the dots belong to the names.
-fn place(name: &str) -> PathBuf {
-    let swapped = |c: char| match c {
-        '.' => '/',
-        '/' => '.',
-        c => c,
-    };
-    let by_dots = name.find(['.', '/']).is_none_or(|at| name[at..].starts_with('.'));
-    if by_dots { name.chars().map(swapped).collect::<String>().into() } else { name.into() }
-}
-
-/// The other way round.
-fn name(place: &Path) -> String {
-    let swapped = |part: std::path::Component| part.as_os_str().to_string_lossy().replace('.', "/");
-    place.components().map(swapped).collect::<Vec<_>>().join(".")
-}
-
-fn plain(value: &str) -> String {
-    value.lines().map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(", ")
-}
-
-/// What it is now. None: it isn't there, or only the administrator can see it.
-fn now(pc: &Pc, place: &Path) -> Option<String> {
-    let file = pc.path("/proc/sys").join(place);
-    // some of them do something when they are read or written, and a mount point would be mounted by it
-    std::fs::read(file).ok().map(|bytes| plain(&String::from_utf8_lossy(&bytes)))
-}
-
-/// By setting: the value and the file that has the last word.
-fn chosen(pc: &Pc) -> BTreeMap<PathBuf, (String, PathBuf)> {
-    let mut files: BTreeMap<String, PathBuf> = BTreeMap::new();
-    for place in PLACES {
-        for file in folder(&pc.path(place)).into_iter().filter(|f| f.extension().is_some_and(|e| e == "conf")) {
-            files.entry(name_of(&file)).or_insert_with(|| Path::new(place).join(name_of(&file)));
-        }
-    }
-    let mut order: Vec<PathBuf> = files.into_values().collect();
-    let main = PathBuf::from("/etc/sysctl.conf");
-    let linked = order.iter().any(|f| pc.path(f).canonicalize().is_ok_and(|to| to.ends_with("etc/sysctl.conf")));
-    if !linked && !pc.exists("/run/systemd/system") {
-        order.push(main); // systemd only reads it where a link in the folders leads to it
-    }
-    let mut found = BTreeMap::new();
-    for file in order {
-        for line in pc.read(&file).unwrap_or_default().lines().map(str::trim).filter(|l| !l.starts_with(['#', ';'])) {
-            let Some((name, value)) = line.split_once('=') else { continue };
-            found.insert(place(name.trim().trim_start_matches('-')), (plain(value), file.clone()));
-        }
-    }
-    found
-}
 
 fn meaning(value: String, meanings: Meanings) -> String {
     match meanings.iter().find(|(word, _)| *word == value) {
@@ -131,12 +104,12 @@ fn meaning(value: String, meanings: Meanings) -> String {
 }
 
 /// Names that say who or where this PC is.
-fn private(name: &str) -> bool {
+pub fn private(name: &str) -> bool {
     ["hostname", "domainname", "nodename", "uuid", "boot_id", "secret", "_key"].iter().any(|word| name.contains(word))
 }
 
 /// Every setting below a folder. What belongs to single network cards is left out: it is the same for all of them nearly always.
-fn below(top: &Path, at: &Path, found: &mut Vec<PathBuf>) {
+pub fn below(top: &Path, at: &Path, found: &mut Vec<PathBuf>) {
     for path in folder(&top.join(at)) {
         let here = at.join(name_of(&path));
         let parent = name_of(at);
@@ -156,7 +129,7 @@ pub fn kernel_pages(pc: &Pc) -> Vec<Page> {
     for (place, (value, file)) in &from_files {
         let file = file.display();
         let says = match now(pc, place) {
-            _ if place.to_string_lossy().contains(['*', '?', '[']) => format!("{value}, for all that fit, from {file}"),
+            _ if !is_one(place) => format!("{value}, for all that fit, from {file}"),
             Some(now) if now == *value => format!("{now}, from {file}"),
             Some(now) => format!("{now} now, but {file} says {value}"),
             None if pc.path("/proc/sys").join(place).exists() => format!("{value}, from {file}. What it is now, only the administrator can see"),
@@ -283,16 +256,6 @@ fn measurements(s: &mut Section, bank: &Path) {
 mod tests {
     use super::super::fake::{bare, made};
     use super::*;
-
-    #[test]
-    fn names_and_places() {
-        for (name_, path) in [("net.ipv4.ip_forward", "net/ipv4/ip_forward"), ("net/ipv4/conf/eth0.1/forwarding", "net/ipv4/conf/eth0.1/forwarding")]
-        {
-            assert_eq!(place(name_), Path::new(path));
-        }
-        assert_eq!(place("net.ipv4.conf.eth0/1.forwarding"), Path::new("net/ipv4/conf/eth0.1/forwarding"));
-        assert_eq!(name(Path::new("net/ipv4/conf/eth0.1/forwarding")), "net.ipv4.conf.eth0/1.forwarding");
-    }
 
     #[test]
     fn what_files_say_and_what_is() {

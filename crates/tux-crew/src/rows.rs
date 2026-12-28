@@ -397,7 +397,7 @@ pub fn fold_button(ui: &mut Ui, name: &str, opened: bool) -> bool {
     let (rect, response) = ui.allocate_exact_size(vec2(before + text.size().x + 4.0, look.line + 4.0).ceil(), egui::Sense::click());
     let state = if opened { tr!("open") } else { tr!("closed") };
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::DisclosureTriangle, true, format!("{name}, {state}")));
-    let shade = look.shades.hi;
+    let shade = look.shades.fg;
     let at = rect.min + vec2(before + 2.0, 2.0);
     kit::arrow(ui, rect.left_center() + vec2(before / 2.0, 0.0), look.px(12.0), opened, shade);
     if response.hovered() || response.has_focus() {
@@ -435,26 +435,4 @@ fn summary(rows: &[&FixRow]) -> (Option<Mark>, String) {
         () => None,
     };
     (mark, words.join(", ") + &if same { format!(". {}", rows[0].fix.blocked) } else { String::new() })
-}
-
-/// The name of a page or a section. The crew belongs to the old screen, so without that the sections have ordinary names. One of them is that of
-/// a page, too, so that has another one then.
-pub fn name_in(look: &crate::look::Look, name: &str) -> String {
-    match name {
-        _ if look.retro => words::page_name(name),
-        "DOCTOR" => tr!("Health"),
-        "JANITOR" => tr!("Cleanup"),
-        "GUARD" => tr!("Security"),
-        "SECURITY" => tr!("Protection"),
-        "WATCHMAN" => tr!("Monitoring"),
-        "MECHANIC" => tr!("System"),
-        "OPERATOR" => tr!("Network and time"),
-        "BUTLER" => tr!("Automation"),
-        _ => words::page_name(name),
-    }
-}
-
-/// The same as the look writes it.
-pub fn page_name(look: &crate::look::Look, name: &str) -> String {
-    look.loud(&name_in(look, name))
 }

@@ -129,8 +129,8 @@ fn open(list: &'static str) -> Flatpak {
 }
 
 fn cards(rig: &Rig) -> Vec<String> {
-    let menu = ["Doctor", "Janitor", "Guard", "Watchman", "Mechanic", "Operator", "Butler"];
-    let is_card = |b: &String| (b.ends_with(", closed") || b.ends_with(", open")) && !menu.iter().any(|m| b.starts_with(m));
+    let menu = ["Health", "Cleanup", "Security", "Monitoring", "System", "Network and time", "Automation"];
+    let is_card = |b: &String| (b.ends_with(", closed") || b.ends_with(", open")) && !menu.iter().any(|m| b.starts_with(&format!("{m}, ")));
     rig.buttons().into_iter().filter(is_card).collect()
 }
 

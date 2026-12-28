@@ -451,7 +451,7 @@ fn without_the_appimage_it_says_why() {
     b.until_sees("This needs the app to run as the AppImage itself.");
     b.until_sees("Terminal command history");
     b.rig.frames(3);
-    assert!(!b.rig.can_use("Save schedule…") && !b.rig.can_use("Check-up") && !b.did("is-enabled"));
+    assert!(!b.rig.can_use("Save schedule…") && !b.rig.can_use("Security check") && !b.did("is-enabled"));
 }
 
 #[test]

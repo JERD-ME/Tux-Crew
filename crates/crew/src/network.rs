@@ -22,6 +22,7 @@ pub struct Device {
     pub state: String,
     /// The connection that it uses.
     pub uses: String,
+    pub uuid: String,
     /// Address, gateway, DNS: a name and its values.
     pub facts: Vec<(String, String)>,
 }
@@ -37,7 +38,8 @@ pub struct Connection {
 }
 
 impl Connection {
-    fn get(&self, key: &str) -> &str {
+    /// One of the settings that are read, or "".
+    pub fn get(&self, key: &str) -> &str {
         self.settings.get(key).map_or("", String::as_str)
     }
     pub fn vpn(&self) -> bool {
@@ -45,6 +47,10 @@ impl Connection {
     }
     pub fn wifi(&self) -> bool {
         self.kind == WIFI
+    }
+    /// Is this device used by it?
+    pub fn is_of(&self, device: &Device) -> bool {
+        if device.uuid.is_empty() { self.on && self.name == device.uses } else { self.uuid == device.uuid }
     }
     /// The network that it connects to.
     pub fn network(&self) -> &str {
@@ -96,6 +102,8 @@ pub struct Net {
     pub radio: Option<bool>,
     /// Can names be looked up encrypted here?
     pub resolved: bool,
+    /// Ubuntu's NetworkManager writes its connections down for netplan.
+    pub netplan: bool,
 }
 
 /// A line of `nmcli -t`: a ":" that belongs to the text has a "\" in front.
@@ -130,7 +138,8 @@ pub fn read(pc: &Pc) -> Option<Net> {
     if !pc.have("nmcli") {
         return None;
     }
-    let mut net = Net { devices: devices(pc)?, connections: connections(pc)?, radio: None, spots: vec![], resolved: resolved(pc) };
+    let netplan = pc.path("/etc/netplan").is_dir();
+    let mut net = Net { devices: devices(pc)?, connections: connections(pc)?, radio: None, spots: vec![], resolved: resolved(pc), netplan };
     if net.devices.iter().any(|d| d.kind == "wifi") {
         let on = nmcli(pc, &["-f", "WIFI", "radio"]).is_some_and(|out| out.trim() == "enabled");
         net.radio = Some(on);
@@ -141,8 +150,8 @@ pub fn read(pc: &Pc) -> Option<Net> {
     Some(net)
 }
 
-fn devices(pc: &Pc) -> Option<Vec<Device>> {
-    let out = nmcli(pc, &["-f", "DEVICE,TYPE,STATE,CONNECTION", "device"])?;
+pub(crate) fn devices(pc: &Pc) -> Option<Vec<Device>> {
+    let out = nmcli(pc, &["-f", "DEVICE,TYPE,STATE,CONNECTION,CON-UUID", "device"])?;
     let shown =
         nmcli(pc, &["-f", "GENERAL.DEVICE,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS", "device", "show"]).unwrap_or_default();
     let shown = blocks(&shown);
@@ -163,21 +172,23 @@ fn devices(pc: &Pc) -> Option<Vec<Device>> {
         facts
     };
     let one = |line: &str| {
-        let [name, kind, state, uses] = <[String; 4]>::try_from(cells(line)).ok()?;
-        (!matches!(kind.as_str(), "loopback" | "wifi-p2p")).then(|| Device { facts: facts(&name), name, kind, state, uses })
+        let mut cells = cells(line).into_iter();
+        let [name, kind, state, uses] = [cells.next()?, cells.next()?, cells.next()?, cells.next()?];
+        let uuid = cells.next().unwrap_or_default();
+        (!matches!(kind.as_str(), "loopback" | "wifi-p2p")).then(|| Device { facts: facts(&name), name, kind, state, uses, uuid })
     };
     Some(out.lines().filter_map(one).collect())
 }
 
 /// None: there is no answer.
-fn connections(pc: &Pc) -> Option<Vec<Connection>> {
+pub(crate) fn connections(pc: &Pc) -> Option<Vec<Connection>> {
     let out = nmcli(pc, &["-f", "UUID,TYPE,ACTIVE,NAME", "connection", "show"])?;
     let one = |line: &str| {
         let [uuid, kind, on, name] = <[String; 4]>::try_from(cells(line)).ok()?;
         (kind != "loopback").then(|| Connection { uuid, name, kind, on: on == "yes", settings: BTreeMap::new() })
     };
     let mut all: Vec<Connection> = out.lines().filter_map(one).collect();
-    const FIELDS: &str = "connection.uuid,connection.dns-over-tls,ipv4.method,ipv4.dns,ipv4.ignore-auto-dns,ipv6.method,ipv6.dns,ipv6.ignore-auto-dns,802-11-wireless.ssid,802-11-wireless.cloned-mac-address";
+    const FIELDS: &str = "connection.uuid,connection.dns-over-tls,connection.interface-name,connection.master,connection.slave-type,connection.autoconnect,connection.autoconnect-slaves,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns,ipv6.method,ipv6.dns,ipv6.ignore-auto-dns,802-11-wireless.ssid,802-11-wireless.cloned-mac-address,vlan.parent,vlan.id,bond.options,gsm.apn,gsm.auto-config,gsm.username,gsm.password-flags,gsm.home-only";
     let mut words = vec!["-f", FIELDS, "connection", "show"];
     all.iter().for_each(|c| words.extend(["uuid", &c.uuid]));
     if !all.is_empty() {
@@ -192,8 +203,28 @@ fn connections(pc: &Pc) -> Option<Vec<Connection>> {
     Some(all)
 }
 
+/// The saved connections.
+pub fn saved(pc: &Pc) -> Vec<Connection> {
+    if pc.have("nmcli") { connections(pc).unwrap_or_default() } else { vec![] }
+}
+
+/// Are mobile networks on? None: nobody knows.
+pub fn mobile_radio(pc: &Pc) -> Option<bool> {
+    let said = if pc.have("nmcli") { nmcli(pc, &["-f", "WWAN", "radio"])? } else { return None };
+    match said.trim() {
+        "enabled" => Some(true),
+        "disabled" => Some(false),
+        _ => None,
+    }
+}
+
+/// Why something isn't changed whose settings are unknown.
+pub(crate) fn unread() -> String {
+    tr!("The settings of this connection couldn't be read, so nothing was changed. Rescan, then try again.")
+}
+
 /// Which ones there are. None: nobody knows, so nothing may be taken for new later.
-fn known(pc: &Pc) -> Option<Vec<String>> {
+pub(crate) fn known(pc: &Pc) -> Option<Vec<String>> {
     Some(connections(pc)?.into_iter().map(|c| c.uuid).collect())
 }
 
@@ -230,7 +261,7 @@ fn resolved(pc: &Pc) -> bool {
 
 // ---------- connecting ------------------------------------------------------------
 
-fn commands(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper, words: &[&str]) -> i32 {
+pub(crate) fn commands(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper, words: &[&str]) -> i32 {
     let cmd: Vec<&str> = std::iter::once("nmcli").chain(words.iter().copied()).collect();
     match pc.stream_with(&cmd, emit, None, stopper) {
         0 => ended::DONE,
@@ -451,7 +482,7 @@ pub fn set_dns(c: Connection, dns: Dns) -> Job {
     job(move |pc, emit| {
         if c.settings.is_empty() {
             // nobody knows what to put back
-            emit.line(&tr!("The settings of this connection couldn't be read, so nothing was changed. Rescan, then try again."));
+            emit.line(&unread());
             return ended::FAILED;
         }
         let change = |emit: &mut dyn Emit, words: Vec<String>| {

@@ -277,19 +277,15 @@ fn draw(ui: &mut Ui, look: &Look, graph: &Graph) {
     let Some(mouse) = response.hover_pos().filter(|at| plot.x_range().contains(at.x)) else { return };
     let Some((n, name, value)) = graph.near((mouse.x - inside.left()) / inside.width().max(1.0)) else { return };
     let at = graph.place(inside, *n, *value);
-    painter.vline(at.x, plot.y_range().shrink(1.0), Stroke::new(1.0, s.hi));
-    dot(&painter, look, at, s.hi, s.raised);
+    painter.vline(at.x, plot.y_range().shrink(1.0), Stroke::new(1.0, s.fg));
+    dot(&painter, look, at, s.fg, s.raised);
     response.on_hover_text_at_pointer(format!("{name}: {}", what.says(*value)));
 }
 
-/// A square on the old screen, and otherwise a circle. The ring around it sets it apart from the line.
+/// The ring around it sets it apart from the line.
 fn dot(painter: &egui::Painter, look: &Look, at: egui::Pos2, shade: Color32, ground: Color32) {
     let half = look.px(3.0).max(3.0);
-    if look.retro {
-        painter.rect(Rect::from_center_size(at, vec2(2.0 * half, 2.0 * half)), 0.0, shade, Stroke::new(1.0, ground), StrokeKind::Outside);
-    } else {
-        painter.circle(at, half + 0.5, shade, Stroke::new(1.5, ground));
-    }
+    painter.circle(at, half + 0.5, shade, Stroke::new(1.5, ground));
 }
 
 #[cfg(test)]

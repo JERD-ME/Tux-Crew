@@ -81,7 +81,7 @@ fn power() {
 #[test]
 fn drives() {
     let (mut rig, asked) = page("DRIVES");
-    for line in ["Stick (sda)", "PHOTOS (sda1), exfat, 953.7 MB of 29.8 GB in use, /run/media/alex/PHOTOS", "UUID=1, btrfs, defaults, /"] {
+    for line in ["Stick (sda)", "PHOTOS (sda1), exfat, 953.7 MB of 29.8 GB in use, /run/media/alex/PHOTOS"] {
         assert!(rig.lines().iter().any(|l| l.starts_with(line)), "{line} in {:#?}", rig.lines());
     }
     rig.choose("system (nvme0n1p2)");

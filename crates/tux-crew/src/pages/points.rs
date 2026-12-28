@@ -481,20 +481,18 @@ impl Files {
     }
 
     fn table(&mut self, ui: &mut Ui) -> Option<usize> {
-        let shades = worn(ui).shades;
         let names = [tr!("Name"), tr!("Size"), tr!("Changed on"), tr!("Compared with now")];
         let columns =
             [Column::rest(&names[0], 180.0), Column::new(&names[1], 90.0).right(), Column::new(&names[2], 150.0), Column::new(&names[3], 170.0)];
         let what = tr!("Restore point of {when}", when = self.point.when());
         let table = Table::new(&what, &columns, self.entries.len(), self.chosen).take_keys(std::mem::take(&mut self.focus));
-        let (entries, chosen) = (&self.entries, self.chosen);
+        let entries = &self.entries;
         let touched = table.show(ui, |n, column| {
             let Some(e) = entries.get(n) else { return Cell::default() };
             let cell = match column {
                 0 => Cell::new(plain(&e.name.to_string_lossy()) + if e.folder { "/" } else { "" }),
                 1 => Cell::new(if e.folder { String::new() } else { human(e.size) }),
                 2 => Cell::new(restore::moment(e.changed)),
-                _ if e.now != Now::Same && chosen != Some(n) => Cell::new(compared(e)).shade(shades.hi),
                 _ => Cell::new(compared(e)),
             };
             if e.folder || e.file || column == 3 { cell } else { cell.dim() }

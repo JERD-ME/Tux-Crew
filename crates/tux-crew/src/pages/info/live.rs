@@ -121,7 +121,7 @@ impl Live {
             let group = &self.groups[group];
             match value.map(|v| &group.values[v]) {
                 None if chosen == Some(n) => Cell::new(&group.name).whole(),
-                None => Cell::new(&group.name).shade(look.shades.hi).whole(),
+                None => Cell::new(&group.name).shade(look.shades.fg).whole(),
                 Some(value) => match column.checked_sub(1) {
                     None => Cell::new(&value.name).dim(),
                     Some(at) => Cell::new(&value.texts[at]),

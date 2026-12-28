@@ -74,27 +74,8 @@ pub fn lines_of(text: &str) -> Vec<String> {
     text.split('\n').map(|line| line.chars().map(|c| if fine(c) { c } else { '\u{fffd}' }).collect()).collect()
 }
 
-/// In lines of at most so many letters, broken between words. A word that is longer stays whole.
-pub fn wrap(text: &str, most: usize) -> Vec<String> {
-    let (mut lines, mut line) = (vec![], String::new());
-    for word in text.split_whitespace() {
-        let long = line.chars().count() + 1 + word.chars().count() > most;
-        if !line.is_empty() && long {
-            lines.push(std::mem::take(&mut line));
-        }
-        if !line.is_empty() {
-            line.push(' ');
-        }
-        line.push_str(word);
-    }
-    if !line.is_empty() || lines.is_empty() {
-        lines.push(line);
-    }
-    lines
-}
-
-/// The same for what has to be read exactly: two spaces in a name stay two.
-fn wrap_exactly(text: &str, most: usize) -> Vec<String> {
+/// In lines of at most so many letters, broken between words. A word that is longer stays whole, and two spaces in a name stay two.
+fn wrap(text: &str, most: usize) -> Vec<String> {
     let mut lines: Vec<String> = vec![];
     for word in text.split(' ') {
         match lines.last_mut() {
@@ -116,7 +97,7 @@ fn fitted(line: &str, most: usize) -> Vec<String> {
     }
     let before = line.chars().take_while(|c| *c == ' ').count().min(most / 3);
     let next = if before == 0 { 0 } else { before + 2 };
-    let pieces = wrap_exactly(line.trim_start_matches(' '), most - next).into_iter().flat_map(|line| {
+    let pieces = wrap(line.trim_start_matches(' '), most - next).into_iter().flat_map(|line| {
         let letters: Vec<char> = line.chars().collect();
         letters.chunks(most - next).map(|part| part.iter().collect::<String>()).collect::<Vec<_>>()
     });
@@ -428,11 +409,8 @@ impl Output {
         let s = look.shades;
         let font = look.fixed();
         let (line, letter) = ui.fonts_mut(|f| (f.row_height(&font).ceil(), f.glyph_width(&font, '0')));
-        let frame = egui::Frame::new()
-            .fill(if look.retro { s.bg } else { s.raised })
-            .stroke(egui::Stroke::new(1.0, s.line))
-            .corner_radius(look.round())
-            .inner_margin(egui::Margin::same(5));
+        let frame =
+            egui::Frame::new().fill(s.raised).stroke(egui::Stroke::new(1.0, s.line)).corner_radius(look.round()).inner_margin(egui::Margin::same(5));
         frame
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
@@ -489,11 +467,11 @@ impl Output {
             let Line { text, kind } = &self.lines[n];
             let (ground, ink) = match kind {
                 Kind::Plain => (None, s.fg),
-                Kind::Typed => (None, s.hi),
+                Kind::Typed => (None, s.fg),
                 Kind::Mark => (Some(s.mark), s.ink),
                 Kind::Fail => (Some(s.fail), s.on_fail),
                 Kind::Warn => (Some(s.warn), s.on_warn),
-                Kind::Calm => (Some(if look.retro { s.bg } else { s.raised }), s.fg),
+                Kind::Calm => (Some(s.raised), s.fg),
             };
             let at = pos2(all.left(), all.top() + n as f32 * line);
             if let Some(ground) = ground {

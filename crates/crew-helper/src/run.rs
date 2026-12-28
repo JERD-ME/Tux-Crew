@@ -126,6 +126,13 @@ impl Helper {
         self.pc = self.pc.clone().typing(speaker);
     }
 
+    /// Shows what a program said, for whoever hasn't seen it yet: the app has.
+    pub fn shown(&self, said: &Said) {
+        if self.token.is_none() {
+            self.out.lines(said.lines());
+        }
+    }
+
     /// Tells the app what is typed, if it wants to know that.
     pub fn types(&self, said: Typed) {
         if let Some(token) = &self.token {

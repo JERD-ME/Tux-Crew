@@ -22,7 +22,7 @@ mod export;
 #[cfg(test)]
 pub(crate) mod fake;
 mod graphics;
-mod kernel;
+pub(crate) mod kernel;
 mod machine;
 mod memory;
 mod screens;

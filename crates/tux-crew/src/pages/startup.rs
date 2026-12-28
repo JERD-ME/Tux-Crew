@@ -277,14 +277,7 @@ fn line(ui: &mut Ui, title: &str, about: &str, right: &str, share: Option<f32>) 
 fn bar(ui: &Ui, place: Rect, share: f32) {
     let look = worn(ui);
     let wide = (place.width() * share.clamp(0.0, 1.0)).round();
-    if !look.retro {
-        ui.painter().rect_filled(Rect::from_min_size(place.min, vec2(wide.max(1.0), place.height())), look.round().min(2.0), look.shades.bar);
-        return;
-    }
-    let step = 5.0;
-    for n in 0..=((wide - 1.0).max(0.0) / step) as usize {
-        ui.painter().rect_filled(Rect::from_min_size(place.min + vec2(n as f32 * step, 0.0), vec2(step - 2.0, place.height())), 0.0, look.shades.fg);
-    }
+    ui.painter().rect_filled(Rect::from_min_size(place.min, vec2(wide.max(1.0), place.height())), look.round().min(2.0), look.shades.bar);
 }
 
 impl Page for Startup {

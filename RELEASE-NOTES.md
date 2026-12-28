@@ -1,4 +1,4 @@
-# Tux Crew 1.1
+# Tux Crew 1.2
 
 Check-ups, cleanup, updates and hardware controls for Linux desktops, in one window and one file, without an installation. It shows what will happen and asks before it deletes, removes or installs anything.
 
@@ -33,9 +33,11 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops, in one win
 - **Gaming:** the installed games of Steam. Changes the launch options and the compatibility tool of one, several or all of them at once. "Undo the last change…" brings the old ones back.
 - **Compatibility tools** in one menu, for Steam, Lutris, Heroic and Bottles: GE-Proton, SteamTinkerLaunch, Proton-Tkg, Luxtorpeda, Boxtron, Roberta, NorthstarProton, Steam-Play-None, Wine-GE, Lutris-Wine, Kron4ek's Wine-Builds, DXVK, DXVK async and VKD3D-Proton. Some of them aren't developed any more, and the page says which.
 - **Game saves:** copies them to another drive, one file for each game, and brings them back. **Leftover game data** shows what removed games have left, and never ticks what can hold your saves.
-- **Startup**, timers and default apps. **Power** profiles, batteries and TLP. **Drives** and their self-tests.
+- **Memory & limits** for games: how early memory moves to swap (swappiness), and how many files can be watched (inotify). **Kernel settings:** everything that sysctl knows, with a way back for each change.
+- **Startup**, timers and default apps. **Power** profiles, batteries and TLP.
+- **Drives:** mounting, self-tests, encryption (LUKS 2) and its passwords, and rescuing the data of a failing drive with ddrescue. **At each start** adds drives to fstab, and tries each line out before it stays. **RAID** with mdadm. **Server drives** with iSCSI.
 - **Write a USB stick** with the image of a Linux system, and compare it afterwards. Built-in drives are never offered.
-- **Connections:** Wi-Fi, VPN, encrypted DNS, a network check, Bluetooth and printers. **Date & Time.**
+- **Connections:** Wi-Fi, VPN, encrypted DNS, VLANs, bonding, a network check, Bluetooth and printers. **Mobile modem:** the internet, text messages and the PIN of the SIM. **Date & Time.**
 
 **On time**
 - **Schedule:** the steps you choose, daily, weekly or monthly, with one menu at the top for all of them. Off until you turn it on. **Profiles** run a set of steps under one name.
@@ -43,12 +45,13 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops, in one win
 
 **The app itself**
 - **The live output reads like a terminal:** every command that the app runs, the way you would type it, and below it what came back. Everything there can be selected and copied.
-- A retro look in eight screen colors. With it turned off, the app takes the colors and fonts of the theme that you have set, and the penguin at the top is black, white and yellow.
+- It takes the colors, light or dark, and the fonts of the theme that you have set on your desktop.
 - It updates itself from Settings after you said yes. No telemetry, no account.
 - English, German, Spanish, French and Brazilian Portuguese. A program made the translations.
 - It needs no FUSE. Written in Rust, free software under the GPL, version 3 or later.
 
 **Good to know**
 - Make a backup of what you can't lose before you use it. What is deleted is gone.
-- It was tested almost only by automatic tests and in copies of 14 distros, not on many real PCs. The file for ARM ran only in an emulator, the page Gaming only with made-up files of Steam, and no real USB stick was written yet. [What was tested and what wasn't](docs/manual.md#what-was-tested)
+- Encryption, a new RAID, a USB stick and a rescued copy onto another drive erase whole drives. You are asked twice. The drive that the system runs from can't be encrypted afterwards, by no program.
+- It was tested almost only by automatic tests and in copies of 14 distros, not on many real PCs. The file for ARM ran only in an emulator, the page Gaming only with made-up files of Steam, no real USB stick was written yet, and RAID, encryption, rescue, iSCSI, VLANs and bonds ran in emulated PCs. Mobile modems were only tried with a made-up one. [What was tested and what wasn't](docs/manual.md#what-was-tested)
 - It runs on 64-bit systems with glibc 2.28 or newer. [Where it runs](README.md#where-it-runs)

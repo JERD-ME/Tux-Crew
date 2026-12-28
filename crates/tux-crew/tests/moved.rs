@@ -19,7 +19,6 @@ fn with_other_files(admin_part: bool) -> Rig {
         1000.0,
         760.0,
     );
-    rig.app().bridge.settings.turn("startup-screen", false);
     rig.app().brought = Some(Brought { names: vec!["settings".into(), "the history".into()], failed: vec!["profiles".into()] });
     rig.app().begin();
     rig.frames(3);

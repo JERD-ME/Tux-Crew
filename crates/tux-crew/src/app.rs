@@ -10,7 +10,6 @@ use crew::moving::{self, Brought};
 use crew::pc::Pc;
 use crew::profiles::Profile;
 use crew::report::Go;
-use crew::sounds::{self, Sound};
 use crew::{live, names, notices, schednote, tr, trn, updates};
 use egui::{
     CentralPanel, Context, Event, Frame, Key, Margin, Modifiers, Panel, Rect, Role, Sense, Stroke, Ui, UiBuilder, ViewportCommand, WidgetInfo, pos2,
@@ -28,8 +27,7 @@ use crate::pages::Pages;
 use crate::prompt::Ask;
 use crate::search::Search;
 use crate::sheet::Sheets;
-use crate::startscreen::{self, StartScreen};
-use crate::{frame, pointer, run, welcome};
+use crate::{frame, run, welcome};
 
 pub const SEARCH: &str = "the search box";
 /// The setting that says that the question about the admin part of a schedule under the other name was put.
@@ -61,12 +59,8 @@ pub struct App {
     asks_to_leave: bool,
     /// Closed for good.
     pub left: bool,
-    /// The first look at the PC goes on below the startup screen.
-    begun: bool,
     /// The version that was put in the place of this one opens when this window is closed.
     pub again: bool,
-    /// Lies over everything for the first two seconds.
-    start: Option<StartScreen>,
     /// When the desktop was asked for its look the last time.
     followed: Option<Instant>,
 }
@@ -113,32 +107,14 @@ impl App {
             noticed: -1000.0,
             asks_to_leave: false,
             left: false,
-            begun: false,
             again: false,
             brought: None,
             under_sheets: vec![],
             permission: None,
-            start: None,
             followed: None,
         };
         app.dress(ctx);
         app
-    }
-
-    /// What a start by hand begins with. The first one waits with the check-up until the user has read what the app is.
-    pub fn begin(&mut self) {
-        let b = &self.bridge;
-        if startscreen::wanted(&b.settings) {
-            self.start = Some(StartScreen::new(&b.pc, &b.system, &b.settings));
-            // the first look at the PC can begin below it. What somebody has to read or answer can't
-            self.begun = self.brought.is_none() && !self.asks_for_schedule() && welcome::seen(&b.settings);
-            if self.begun {
-                self.first_look();
-            }
-        } else {
-            sounds::play(&b.pc, &b.settings, look::retro(&b.settings), Sound::Start);
-            self.begin_work();
-        }
     }
 
     fn asks_for_schedule(&self) -> bool {
@@ -160,7 +136,8 @@ impl App {
         parts
     }
 
-    fn begin_work(&mut self) {
+    /// What a start by hand begins with. The first one waits with the check-up until the user has read what the app is.
+    pub fn begin(&mut self) {
         let asks = self.asks_for_schedule();
         if self.brought.is_none() && !asks {
             return self.first_look();
@@ -232,7 +209,7 @@ impl App {
     /// The desktop may have other colours or fonts now, such as the dark ones in the evening.
     pub fn follow(&mut self) {
         let b = &mut self.bridge;
-        if look::retro(&b.settings) || self.followed.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) {
+        if self.followed.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) {
             return;
         }
         self.followed = Some(Instant::now());
@@ -253,7 +230,7 @@ impl App {
     pub fn dress(&self, ctx: &Context) -> Arc<Look> {
         let b = &self.bridge;
         let look = Look::of(&b.settings, &b.desk, &b.system.desktop);
-        ctx.set_fonts(look::fonts(&look, &b.desk));
+        ctx.set_fonts(look::fonts(&b.desk));
         look.wear(ctx)
     }
 
@@ -416,17 +393,8 @@ impl App {
     pub fn draw(&mut self, ui: &mut Ui) {
         let look = worn(ui);
         ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |node| node.set_label(names::NAME));
-        if let Some(start) = &mut self.start {
-            if start.show(ui) || !look.retro {
-                self.start = None;
-                if !self.begun {
-                    self.bridge.later(App::begin_work);
-                }
-            }
-            return frame::glass(ui.ctx(), &look);
-        }
         self.keys(ui);
-        let own_frame = frame::wanted(&self.bridge.settings, &look, &self.bridge.system.desktop, self.bridge.frames);
+        let own_frame = frame::wanted(&self.bridge.system.desktop, self.bridge.frames);
         if own_frame {
             frame::bar(ui);
         }
@@ -482,10 +450,6 @@ impl App {
             frame::edges(ui);
         }
         focus::settle(ui.ctx());
-        frame::glass(ui.ctx(), &look);
-        if pointer::wanted(&self.bridge.settings, &look) {
-            pointer::show(ui.ctx(), &look, look.letters);
-        }
     }
 
     /// The menu, and beside it the arrow that folds it away.
@@ -647,7 +611,7 @@ impl App {
             }
             let frame = Frame::new()
                 .fill(look.shades.raised)
-                .stroke(Stroke::new(1.0, if look.retro { look.shades.hi } else { look.shades.bar }))
+                .stroke(Stroke::new(1.0, look.shades.bar))
                 .corner_radius(look.round())
                 .inner_margin(Margin::symmetric(8, 4));
             frame

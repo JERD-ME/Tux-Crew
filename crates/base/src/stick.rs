@@ -6,12 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::base64;
-use crate::files::mount_table;
+use crate::disk::{self, Look, word};
+pub use crate::disk::{COMES_AND_GOES, No, Shut, is_away};
 use crate::pc::Pc;
-use crate::text::bytes_without_escapes;
-
-/// Where drives are mounted that come and go. What is mounted elsewhere belongs to the system.
-pub const COMES_AND_GOES: [&str; 3] = ["/run/media/", "/media/", "/mnt/"];
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Stick {
@@ -30,38 +27,6 @@ pub struct Stick {
     pub shut: Vec<Shut>,
     /// Why nothing may be written to it.
     pub no: Option<No>,
-}
-
-/// A part, or the whole drive, that nobody can look into now.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Shut {
-    /// The names by which it would be mounted: its label or its id. None are known of an encrypted one, or where udev says nothing.
-    pub names: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum No {
-    /// Its switch is set to that, or it is worn out.
-    ReadOnly,
-    /// The system uses it, at this place.
-    Used(PathBuf),
-    Swap,
-    /// Something lies on it that is at work: an open encrypted drive, LVM, a RAID or a file system on several disks.
-    Held(String),
-    /// A line in this file names it, so it belongs to this PC.
-    AtStart(&'static str),
-}
-
-/// The word in a small file of the kernel.
-fn word(folder: &Path, name: &str) -> String {
-    fs::read_to_string(folder.join(name)).map(|text| text.split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default()
-}
-
-fn names_in(folder: &Path) -> Vec<String> {
-    let all = fs::read_dir(folder).into_iter().flatten().flatten();
-    let mut names: Vec<String> = all.map(|one| one.file_name().to_string_lossy().into_owned()).collect();
-    names.sort();
-    names
 }
 
 /// The way of a USB port or of a card reader through the hardware. None: the drive is built in.
@@ -86,77 +51,10 @@ fn way(pc: &Pc, name: &str) -> Option<PathBuf> {
     (!fixed || word(&folder, "removable") == "1").then_some(way)
 }
 
-/// As udev writes a label into the name of a link: what isn't usual in names becomes "\x20" and the like.
-fn as_link(label: &str) -> String {
-    let usual = |c: char| c.is_ascii_alphanumeric() || "#+-.:=@_".contains(c) || !c.is_ascii();
-    label.chars().map(|c| if usual(c) { c.to_string() } else { format!("\\x{:02x}", c as u32) }).collect()
-}
-
-/// What a line of fstab or crypttab means: the name of the drive or of a part of it.
-fn meant(pc: &Pc, what: &str) -> Option<String> {
-    let what = String::from_utf8_lossy(&bytes_without_escapes(what.as_bytes())).into_owned();
-    let path = match what.split_once('=').filter(|_| !what.starts_with('/')) {
-        None => what,
-        Some((key, value)) => format!("/dev/disk/by-{}/{}", key.to_lowercase(), as_link(value.trim_matches('"'))),
-    };
-    let path = Path::new(&path);
-    path.starts_with("/dev").then_some(())?;
-    let to = fs::read_link(pc.path(path)).unwrap_or_else(|_| path.into());
-    Some(to.file_name()?.to_string_lossy().into_owned())
-}
-
-fn at_start(pc: &Pc, own: &[String]) -> Option<No> {
-    for (file, place) in [("/etc/fstab", 0), ("/etc/crypttab", 1)] {
-        let text = pc.read(file).unwrap_or_default();
-        let lines = text.lines().filter(|line| !line.trim_start().starts_with('#'));
-        if lines.filter_map(|line| meant(pc, line.split_whitespace().nth(place)?)).any(|name| own.contains(&name)) {
-            return Some(No::AtStart(file));
-        }
-    }
-    None
-}
-
-/// What udev has found out about this one. None: it has no files, or they are only for reading, as on the stick that an image was written to.
-fn shut(pc: &Pc, number: &str) -> Option<Shut> {
-    let Some(text) = pc.read(format!("/run/udev/data/b{number}")) else { return Some(Shut::default()) };
-    let of = |key: &str| text.lines().find_map(|line| line.strip_prefix("E:ID_FS_")?.strip_prefix(key)?.strip_prefix('=')).unwrap_or_default();
-    match (of("USAGE"), of("TYPE")) {
-        ("filesystem", "iso9660" | "udf" | "squashfs" | "erofs") => None,
-        ("filesystem", _) => Some(Shut { names: [of("LABEL"), of("UUID")].into_iter().filter(|name| !name.is_empty()).map(String::from).collect() }),
-        ("crypto" | "raid", _) => Some(Shut::default()),
-        _ => None,
-    }
-}
-
-/// Is this a path on a drive that comes and goes, and it isn't there now?
-pub fn is_away(pc: &Pc, path: &Path) -> bool {
-    let Some(top) = COMES_AND_GOES.iter().find(|top| path.starts_with(top) && path != Path::new(top)) else { return false };
-    if mount_table(pc).iter().any(|m| path.starts_with(&m.place) && m.place.starts_with(top) && m.place != Path::new(top)) {
-        return false;
-    }
-    let real = pc.path(path);
-    match fs::read_dir(&real) {
-        Ok(mut all) => all.next().is_none(), // the place is waiting for it
-        Err(_) => real.symlink_metadata().is_err(),
-    }
-}
-
 impl Stick {
-    /// Could this path, which isn't there now, be on a part that isn't mounted? Desktops mount a drive below the name of the user, and call the
-    /// folder like its label or its id, with a number behind it when there is one already. Of other places nobody can know.
+    /// Could this path, which isn't there now, be on a part that isn't mounted?
     pub fn could_have(&self, pc: &Pc, path: &Path) -> bool {
-        let users = pc.read("/etc/passwd").unwrap_or_default();
-        let is_user = |name: &str| users.lines().any(|line| line.split(':').next() == Some(name));
-        let place = ["/run/media/", "/media/"].iter().find_map(|top| {
-            let mut parts = path.strip_prefix(top).ok()?.iter().map(|part| part.to_string_lossy().into_owned());
-            is_user(&parts.next()?).then(|| parts.next())?
-        });
-        let plain = |name: &str| name.chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect::<String>();
-        let is_it = |name: &String, place: &str| plain(place).strip_prefix(&plain(name)).is_some_and(|rest| rest.bytes().all(|b| b.is_ascii_digit()));
-        self.shut.iter().any(|part| match &place {
-            Some(place) if !part.names.is_empty() => part.names.iter().any(|name| is_it(name, place)),
-            _ => true,
-        })
+        disk::could_have(pc, &self.shut, path)
     }
 }
 
@@ -164,45 +62,13 @@ impl Stick {
 pub fn one(pc: &Pc, name: &str) -> Option<Stick> {
     let way = way(pc, name)?;
     let folder = pc.path(format!("/sys/block/{name}"));
-    let size = word(&folder, "size").parse::<u64>().ok()?.checked_mul(512).filter(|size| *size > 0)?; // a reader without a card has none
-    let number = word(&folder, "dev");
-    let parts: Vec<String> = names_in(&folder).into_iter().filter(|part| folder.join(part).join("partition").exists()).collect();
-    let own: Vec<String> = std::iter::once(name.to_string()).chain(parts.iter().cloned()).collect();
-    let mut numbers: Vec<String> = parts.iter().map(|part| word(&folder.join(part), "dev")).collect();
-    numbers.push(number.clone());
-    let is_own = |source: &Path| source.strip_prefix("/dev").ok().and_then(Path::to_str).is_some_and(|name| own.iter().any(|one| one == name));
-
-    let table = mount_table(pc);
-    // a drive with parts has no files of its own
-    let of_parts = parts.iter().zip(&numbers).map(|(part, number)| (part.as_str(), number));
-    let bearers: Vec<(&str, &String)> = if parts.is_empty() { vec![(name, &number)] } else { of_parts.collect() };
-    let open = |part: &str, number: &String| table.iter().any(|m| m.disk == *number || m.source == Path::new("/dev").join(part));
-    let shut = bearers.into_iter().filter(|(part, number)| !open(part, number)).filter_map(|(_, number)| shut(pc, number)).collect();
-    let mounts = table.into_iter().filter(|m| numbers.contains(&m.disk) || is_own(&m.source));
-    let mut places: Vec<PathBuf> = mounts.map(|m| m.place).collect();
-    places.sort_by_key(|place| std::cmp::Reverse(place.components().count()));
-    let used = places.iter().find(|place| !COMES_AND_GOES.iter().any(|folder| place.starts_with(folder) && *place != Path::new(folder)));
-    let swaps = pc.read("/proc/swaps").unwrap_or_default();
-    let swaps = swaps.lines().skip(1).filter_map(|line| line.split_whitespace().next()).any(|path| is_own(Path::new(path)));
-    let mut held = names_in(&folder.join("holders"));
-    held.extend(parts.iter().flat_map(|part| names_in(&folder.join(part).join("holders"))));
-    let several = |fs: &PathBuf| Some(names_in(&fs.join("devices"))).is_some_and(|all| all.len() > 1 && all.iter().any(|one| own.contains(one)));
-    held.extend(pc.list("/sys/fs/btrfs").iter().filter(|fs| several(fs)).map(|_| "btrfs".to_string()));
-
-    let no = match () {
-        () if used.is_some() => used.cloned().map(No::Used),
-        () if swaps => Some(No::Swap),
-        () if !held.is_empty() => Some(No::Held(held.join(", "))),
-        () => at_start(pc, &own).or_else(|| (word(&folder, "ro") == "1").then_some(No::ReadOnly)),
-    };
-    let about = [word(&folder, "device/vendor"), word(&folder, "device/model"), word(&folder, "device/name")];
-    let about = about.into_iter().filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ");
+    let Look { size, number, places, shut, no, .. } = disk::look(pc, &folder, name)?;
     let mark = [way.to_string_lossy().into_owned(), size.to_string(), number.clone(), word(&folder, "diskseq")].join("\n");
-    Some(Stick { name: name.into(), size, about, mark: base64::encode(mark.as_bytes()), number, places, shut, no })
+    Some(Stick { name: name.into(), size, about: disk::about(&folder), mark: base64::encode(mark.as_bytes()), number, places, shut, no })
 }
 
 pub fn all(pc: &Pc) -> Vec<Stick> {
-    names_in(&pc.path("/sys/block")).iter().filter_map(|name| one(pc, name)).collect()
+    disk::names_in(&pc.path("/sys/block")).iter().filter_map(|name| one(pc, name)).collect()
 }
 
 /// Made-up drives for the tests of all parts of the app.
@@ -225,6 +91,7 @@ pub mod made_up {
         for part in 1..=parts {
             put(&format!("{name}{part}/partition"), format!("{part}\n"));
             put(&format!("{name}{part}/dev"), format!("8:{}\n", minor + part));
+            put(&format!("{name}{part}/size"), format!("{}\n", blocks / parts as u64 - 2048));
         }
         fs::create_dir_all(pc.path("/sys/block")).unwrap();
         let link = pc.path(format!("/sys/block/{name}"));
@@ -319,7 +186,10 @@ mod tests {
             fs::create_dir_all(pc.path(format!("/sys/fs/btrfs/abc/devices/{part}"))).unwrap();
         }
         assert_eq!(no(), Some(No::Held("btrfs".into())));
+        // only this one, but mounted where nobody can see it from here, such as in a container
         fs::remove_dir(pc.path("/sys/fs/btrfs/abc/devices/sdc1")).unwrap();
+        assert_eq!(no(), Some(No::Held("btrfs".into())));
+        made_up::mounts(&pc, &[("0:44", "/dev/sdb1", "/run/media/alex/A")]);
         assert_eq!(no(), None);
     }
 

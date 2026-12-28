@@ -184,17 +184,31 @@ pub fn trn(one: &str, several: &str, n: u64, more: &[(&str, Value)]) -> String {
     fill(text, english, &values)
 }
 
-/// The name of a page, or of a group of them, as it is written in a sentence. The code calls it "BIG FILES", and the menu shows it in capitals.
+/// The name of a page, or of a group of them. The code calls it "BIG FILES", and the groups by the penguins that stand for them. One group has the
+/// name that a page would have, so that has another one.
 pub fn page_name(name: &str) -> String {
     match name {
+        "DOCTOR" => tr!("Health"),
+        "JANITOR" => tr!("Cleanup"),
+        "GUARD" => tr!("Security"),
+        "SECURITY" => tr!("Protection"),
+        "WATCHMAN" => tr!("Monitoring"),
+        "MECHANIC" => tr!("System"),
+        "OPERATOR" => tr!("Network and time"),
+        "BUTLER" => tr!("Automation"),
         // System info has a line "Power" too, in watts. Most languages have another word for that
         "POWER" => tr!("Power (page)").replace(" (page)", ""),
         "TASK MANAGER" => tr!("Task Manager"),
         "WHAT IS WRONG" => tr!("What's wrong?"),
         "APPS & SOURCES" => tr!("Apps & Sources"),
         "DATE & TIME" => tr!("Date & Time"),
+        "MEMORY & LIMITS" => tr!("Memory & limits"),
         "MOVE TO A NEW PC" => tr!("Move to a new PC"),
         "WRITE A USB STICK" => tr!("Write a USB stick"),
+        "AT EACH START" => tr!("At each start (fstab)"),
+        "SERVER DRIVES" => tr!("Server drives (iSCSI)"),
+        "MOBILE MODEM" => tr!("Mobile modem"),
+        "RAID" => "RAID".into(),
         _ => tr(&capital(name), &[]),
     }
 }
@@ -334,25 +348,6 @@ pub fn choose(choice: &Path, code: &str) -> std::io::Result<()> {
     std::fs::write(choice, format!("{code}\n"))
 }
 
-/// The language of the desktop, if there is a translation.
-pub fn of_system(env: impl Fn(&str) -> Option<String>) -> &'static str {
-    let get = |name: &str| env(name).filter(|v| !v.is_empty());
-    let place = get("LC_ALL").or_else(|| get("LC_MESSAGES")).or_else(|| get("LANG")).unwrap_or_else(|| "C".into());
-    if matches!(place.split('.').next(), Some("C" | "POSIX")) && get("LC_ALL").is_some() {
-        return ENGLISH;
-    }
-    let wanted = get("LANGUAGE").unwrap_or_default();
-    for one in wanted.split(':').chain([place.as_str()]) {
-        let full = one.split(['.', '@']).next().unwrap_or_default();
-        let short = full.split('_').next().unwrap_or_default();
-        let relative = || FILES.iter().find(|(c, _)| !short.is_empty() && c.starts_with(&format!("{short}_"))).map(|(c, _)| *c);
-        if let Some(code) = known(full).or_else(|| known(short)).or_else(relative) {
-            return code;
-        }
-    }
-    ENGLISH
-}
-
 /// From now on, all texts are in this language.
 pub fn choose_now(code: &str) {
     let new = FILES.iter().find(|(c, _)| *c == code).map(|(code, file)| {
@@ -429,17 +424,6 @@ mod tests {
         assert_eq!(chosen(&file), "de");
         std::fs::write(&file, "xx\n").unwrap();
         assert_eq!(chosen(&file), ENGLISH);
-    }
-
-    #[test]
-    fn the_system_language() {
-        let asked = |vars: &'static [(&str, &str)]| of_system(|name| vars.iter().find(|(n, _)| *n == name).map(|(_, v)| v.to_string()));
-        assert_eq!(asked(&[("LANG", "de_AT.UTF-8")]), "de");
-        assert_eq!(asked(&[("LANG", "pt_PT.UTF-8")]), "pt_BR");
-        assert_eq!(asked(&[("LANG", "nl_NL.UTF-8"), ("LANGUAGE", "nl:fr")]), "fr");
-        assert_eq!(asked(&[("LC_ALL", "C"), ("LANGUAGE", "de")]), "en");
-        assert_eq!(asked(&[("LANG", "ja_JP.UTF-8")]), "en");
-        assert_eq!(asked(&[]), "en");
     }
 
     #[test]

@@ -10,6 +10,7 @@ mod bench;
 mod bluez;
 mod booted;
 mod codecs;
+mod disks;
 mod distro;
 mod downloads;
 mod earlier;
@@ -18,6 +19,7 @@ mod firewalls;
 mod goback;
 mod helper;
 mod kernels;
+mod links;
 mod looks;
 mod moving;
 mod points;
@@ -70,6 +72,8 @@ const TESTS: &[(&str, Who, fn(&mut Bench))] = &[
     ("codecs", Who::Root, codecs::run),  // needs the internet
     ("moving", Who::Root, moving::run),  // the same
     ("sticks", Who::Root, sticks::run),  // needs an emulated PC with a USB stick
+    ("disks", Who::Root, disks::run),    // needs one with more drives
+    ("links", Who::Root, links::run),    // needs one with three network cards
     ("stores", Who::Root, stores::run),  // needs the internet
     ("snaps", Who::Root, stores::snaps), // the same
     ("tools", Who::User, tools::run),

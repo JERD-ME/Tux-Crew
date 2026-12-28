@@ -123,7 +123,8 @@ pub struct Fix {
 
 impl std::fmt::Debug for Fix {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Fix({:?}, {:?})", self.id, self.title)
+        // what comes after the first word can be a password
+        write!(f, "Fix({:?}, {:?})", verb(&self.id), self.title)
     }
 }
 

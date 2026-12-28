@@ -45,12 +45,17 @@ pub const TOOLS: &[Tool] = &[
     tool("iptables", &["iptables"], "FIREWALL"),
     offered(tool("smartmontools", &["smartctl"], "DRIVES")),
     tool("UDisks", &["udisksctl"], "DRIVES"),
+    tool("cryptsetup", &["cryptsetup"], "DRIVES"),
+    tool("GNU ddrescue", &["ddrescue"], "DRIVES"),
+    tool("mdadm", &["mdadm"], "RAID"),
+    tool("Open-iSCSI", &["iscsiadm"], "SERVER DRIVES"),
     tool("btrfs-progs", &["btrfs"], "RESTORE POINTS"),
     tool("Snapper", &["snapper"], "RESTORE POINTS"),
     tool("Timeshift", &["timeshift"], "BACKUPS"),
     offered(tool("rsync", &["rsync"], "BACKUPS")),
     offered(tool("rclone", &["rclone"], "BACKUPS")),
     tool("NetworkManager", &["nmcli"], "NETWORK"),
+    tool("ModemManager", &["mmcli"], "MOBILE MODEM"),
     tool("BlueZ", &["bluetoothctl"], "BLUETOOTH"),
     tool("CUPS", &["lpstat"], "PRINTERS"),
     tool("chrony", &["chronyc"], "DATE & TIME"),
@@ -585,6 +590,6 @@ mod tests {
     fn each_part_exists() {
         let names: BTreeSet<&str> = TOOLS.iter().map(|tool| tool.name).collect();
         assert_eq!(names.len(), TOOLS.len());
-        assert!(TOOLS.iter().all(|tool| words::page_name(tool.part) != tool.part || tool.part == "x"));
+        assert!(TOOLS.iter().all(|tool| words::page_name(tool.part) != tool.part || tool.part == "RAID"));
     }
 }

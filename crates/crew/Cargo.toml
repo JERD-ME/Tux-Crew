@@ -25,6 +25,7 @@ sha2.workspace = true
 tar.workspace = true
 tempfile.workspace = true
 ureq.workspace = true
+zbus.workspace = true
 
 [dev-dependencies]
 lzma-rust2 = { workspace = true, features = ["encoder"] }

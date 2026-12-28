@@ -5,6 +5,7 @@
 //! A page is a `Tool`. It says how its list is read and what its buttons do, and `ListPage` does the rest. Everything a button starts runs in
 //! the live output, where it is asked for first if it changes something.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -164,6 +165,8 @@ pub enum Next {
     Listed(Box<Listed>),
     /// There is something to fill in first.
     Fill(Form),
+    /// Something else has to be chosen first, such as a file or on another page.
+    Do(Box<dyn FnOnce(&mut App)>),
 }
 
 /// A step, and what is asked once its list is there.
@@ -301,8 +304,10 @@ enum Kind {
     Tick(bool),
 }
 
+type Name = Cow<'static, str>;
+
 pub struct Field {
-    id: &'static str,
+    id: Name,
     title: String,
     hint: String,
     kind: Kind,
@@ -310,23 +315,25 @@ pub struct Field {
     only_if: Option<(&'static str, Vec<&'static str>)>,
     /// It takes a whole line.
     long: bool,
+    /// A new line starts with it.
+    below: bool,
 }
 impl Field {
-    fn new(id: &'static str, title: String, kind: Kind) -> Field {
-        Field { id, title, hint: String::new(), kind, only_if: None, long: false }
+    fn new(id: impl Into<Name>, title: String, kind: Kind) -> Field {
+        Field { id: id.into(), title, hint: String::new(), kind, only_if: None, long: false, below: false }
     }
-    pub fn text(id: &'static str, title: String) -> Field {
+    pub fn text(id: impl Into<Name>, title: String) -> Field {
         Field::new(id, title, Kind::Text(String::new()))
     }
     /// A password. It can't be read on the screen, and is gone when the fields are closed.
-    pub fn secret(id: &'static str, title: String) -> Field {
+    pub fn secret(id: impl Into<Name>, title: String) -> Field {
         Field::new(id, title, Kind::Secret(String::new()))
     }
     /// names: what is shown, and what it stands for.
-    pub fn choice(id: &'static str, title: String, names: Vec<(String, String)>) -> Field {
+    pub fn choice(id: impl Into<Name>, title: String, names: Vec<(String, String)>) -> Field {
         Field::new(id, title, Kind::Choice(names, 0))
     }
-    pub fn tick(id: &'static str, title: String) -> Field {
+    pub fn tick(id: impl Into<Name>, title: String) -> Field {
         Field::new(id, title, Kind::Tick(false))
     }
     pub fn hint(mut self, hint: impl Into<String>) -> Field {
@@ -350,8 +357,12 @@ impl Field {
         self.long = true;
         self
     }
+    pub fn below(mut self) -> Field {
+        self.below = true;
+        self
+    }
     fn place(&self) -> Id {
-        Id::unique(("something to fill in", self.id))
+        Id::unique(("something to fill in", &*self.id))
     }
 }
 
@@ -406,11 +417,19 @@ impl Form {
                 ui.spacing_mut().item_spacing.x = look.px(12.0);
                 let hidden: Vec<bool> =
                     self.fields.iter().map(|f| f.only_if.as_ref().is_some_and(|(id, all)| !all.contains(&self.value(id)))).collect();
-                for (n, (field, _)) in self.fields.iter_mut().zip(hidden).enumerate().filter(|(_, (_, hidden))| !hidden) {
+                let mut first = fresh;
+                for (field, _) in self.fields.iter_mut().zip(hidden).filter(|(_, hidden)| !hidden) {
                     let id = field.place();
+                    if field.below {
+                        ui.end_row();
+                    }
                     let mut title = (!matches!(field.kind, Kind::Tick(_))).then(|| format!("{}:", field.title));
                     // above it, where both don't fit next to each other
-                    let wanted = look.px(if field.long { 520.0 } else { 170.0 });
+                    let wanted = look.px(match field.kind {
+                        _ if field.long => 520.0,
+                        Kind::Choice(..) => 190.0,
+                        _ => 170.0,
+                    });
                     if let Some(above) = title.take_if(|title| kit::wide(ui, title) + look.px(6.0) + wanted > ui.max_rect().width()) {
                         if ui.cursor().left() > ui.max_rect().left() + 1.0 {
                             ui.end_row();
@@ -418,7 +437,7 @@ impl Form {
                         kit::text(ui, above);
                         ui.end_row();
                     }
-                    let response = kit::together(ui, ("field", field.id), |ui| {
+                    let response = kit::together(ui, ("field", field.id.clone()), |ui| {
                         ui.spacing_mut().item_spacing.x = look.px(6.0);
                         if let Some(title) = title {
                             kit::text(ui, title);
@@ -434,7 +453,7 @@ impl Form {
                                 });
                                 Some(response)
                             }
-                            Kind::Secret(text) => Some(kit::secret(ui, id, text, &field.title, wide)),
+                            Kind::Secret(text) => Some(kit::secret(ui, id, text, &field.title, &field.hint, wide)),
                             Kind::Choice(names, at) => {
                                 let names: Vec<String> = names.iter().map(|(name, _)| name.clone()).collect();
                                 kit::choice(ui, &field.title, at, &names);
@@ -447,7 +466,7 @@ impl Form {
                         }
                     });
                     let Some(response) = response else { continue };
-                    if fresh && n == 0 {
+                    if std::mem::take(&mut first) {
                         response.request_focus();
                     }
                     if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -644,11 +663,11 @@ impl<T: Tool> List<T> {
                     let cell = Cell::new(thing.cells.get(column).map_or("", String::as_str));
                     let shades = look.shades;
                     match thing.shade {
-                        // on a ground of its own, so that it stands out in one colour, too
+                        // on a ground of its own, so that it doesn't only stand out by its colour
                         Shade::Fail if column == 1 => cell.shade(shades.on_fail).ground(move |ui, place, _| {
                             ui.painter().rect_filled(Rect::from_min_max(place.min, pos2(place.right() - 2.0, place.bottom())), 0.0, shades.fail);
                         }),
-                        Shade::Warn if chosen != Some(n) => cell.shade(shades.hi),
+                        Shade::Warn if column == 1 && chosen != Some(n) => cell.shade(shades.warn),
                         Shade::Dim => cell.dim(),
                         _ => cell,
                     }
@@ -915,7 +934,7 @@ impl<T: Tool> ListPage<T> {
         self.go(bridge, next);
     }
 
-    fn go(&mut self, bridge: &mut Bridge, next: Next) {
+    pub fn go(&mut self, bridge: &mut Bridge, next: Next) {
         match next {
             Next::Nothing => {}
             Next::Say(why) => self.say(why),
@@ -945,6 +964,7 @@ impl<T: Tool> ListPage<T> {
                 );
             }
             Next::Listed(listed) => self.list_first(bridge, *listed),
+            Next::Do(work) => bridge.later(work),
             Next::Fill(form) => {
                 if let Some(open) = &mut self.form {
                     (open.form, open.fresh) = (form, true);

@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The user's small choices, such as the colour of the screen: a file with one value for each name.
+//! The user's small choices, such as the size of the text: a file with one value for each name.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -111,7 +111,7 @@ impl Settings {
     }
 }
 
-/// The values from a file with lines such as colour=green. Only what stands in its first group.
+/// The values from a file with lines such as fruit=apple. Only what stands in its first group.
 pub fn from_ini(text: &str) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
     for line in text.lines().skip_while(|l| l.trim() != "[General]").skip(1).take_while(|l| !l.starts_with('[')) {
@@ -156,16 +156,16 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("a/settings.json");
         let (one, two) = (Settings::at(file.clone()), Settings::at(file.clone()));
-        one.set("colour", "amber");
-        two.turn("sounds", true);
+        one.set("fruit", "apple");
+        two.turn("alerts", true);
         two.set_list("released", &["a b".into(), "c".into()]);
         let new = Settings::at(file);
         assert_eq!(
-            (new.or("colour", "green"), new.on("sounds", false), new.on("frame", true), new.list("released").len()),
-            ("amber".into(), true, true, 2)
+            (new.or("fruit", "pear"), new.on("alerts", false), new.on("frame", true), new.list("released").len()),
+            ("apple".into(), true, true, 2)
         );
-        new.forget("colour");
-        assert_eq!((new.get("colour"), new.number("colour", 7)), (None, 7));
+        new.forget("fruit");
+        assert_eq!((new.get("fruit"), new.number("fruit", 7)), (None, 7));
     }
 
     #[test]
@@ -200,11 +200,11 @@ mod tests {
 
     #[test]
     fn the_file_of_the_older_version() {
-        let text = "[General]\ncolour=amber\ntext-size=24\nmenu%20open=\"DOCTOR,GUARD\"\nnote=\"a;\\\"b\\xe9\"\n\n[Other]\ncolour=red\n";
+        let text = "[General]\nfruit=apple\ntext-size=24\nmenu%20open=\"DOCTOR,GUARD\"\nnote=\"a;\\\"b\\xe9\"\n\n[Other]\nfruit=plum\n";
         let found = from_ini(text);
         assert_eq!(
-            (found["colour"].as_str(), found["text-size"].as_str(), found["menu open"].as_str(), found["note"].as_str()),
-            ("amber", "24", "DOCTOR,GUARD", "a;\"bé")
+            (found["fruit"].as_str(), found["text-size"].as_str(), found["menu open"].as_str(), found["note"].as_str()),
+            ("apple", "24", "DOCTOR,GUARD", "a;\"bé")
         );
         assert_eq!(found.len(), 4);
     }

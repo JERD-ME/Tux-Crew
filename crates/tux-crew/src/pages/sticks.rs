@@ -136,6 +136,6 @@ impl Tool for Writer {
     }
 
     fn after(app: &mut App) {
-        app.pages.drives.forget();
+        super::drives::forget_others(app, "WRITE A USB STICK");
     }
 }

@@ -15,9 +15,8 @@ use crew::history::{self, Kind, Once, Run};
 use crew::live::{self, PACKAGE_STEPS, Record, Step, StepOutput, Summary, Watch};
 use crew::pc::{Emit, Pc, Stopper};
 use crew::settings::Settings;
-use crew::sounds::Sound;
 use crew::step::{Ended, Fix, Mark, ended, verb};
-use crew::{changes, checks, restore, saves, sticks, topgrade, tr};
+use crew::{changes, checks, rescue, restore, saves, sticks, topgrade, tr};
 
 use crate::app::App;
 use crate::bridge::{Bridge, How, Work};
@@ -467,6 +466,7 @@ fn begin(app: &mut App, fix: &Fix, row: Option<(Place, usize)>) {
             "scrub" => Some(tr!("Stop the disk check")),
             topgrade::ID => Some(tr!("Stop Topgrade")),
             sticks::WRITE => Some(tr!("Stop writing")),
+            rescue::RESCUE => Some(tr!("Stop the copy")),
             // it is stopped in the middle, and not after it
             _ if fix.stop.is_some() && !fix.root => Some(tr!("Stop")),
             _ => None,
@@ -562,7 +562,6 @@ pub fn run_fixes(app: &mut App, place: Place, rows: Vec<(usize, Fix)>, lists: BT
             Ok(run) => run,
             Err(why) => {
                 place(app).outcome = tr!("Stopped: {error}", error = why);
-                app.bridge.chime(Sound::Fail);
                 return;
             }
         };
@@ -579,10 +578,8 @@ pub fn run_fixes(app: &mut App, place: Place, rows: Vec<(usize, Fix)>, lists: BT
         }
         text += &tr!("\nLog: {path}", path = run.log);
         panel.outcome = text;
-        let sound = if failed.is_empty() { Sound::Done } else { Sound::Fail };
         panel.run = Some(run.clone());
         app.bridge.show_summary(run);
-        app.bridge.chime(sound);
     });
 }
 
@@ -861,19 +858,6 @@ fn ask_about(bridge: &mut Bridge, fix: &Fix, about: String, list: Vec<String>, a
     });
 }
 
-/// So many seconds are long enough to go away meanwhile. A shorter step makes no sound.
-const LONG: f64 = 10.0;
-
-/// The sound after one step that took so many seconds.
-fn sound_after(fix: &Fix, seconds: f64, result: &Result<Result<Ended, String>, String>) -> Option<Sound> {
-    match result {
-        _ if seconds < LONG => None,
-        Ok(Ok(end)) if end.code == ended::STOPPED => None, // the user has just pressed the button
-        Ok(Ok(end)) if fix.outcome(end).0 != Mark::Fail => Some(Sound::Done),
-        _ => Some(Sound::Fail),
-    }
-}
-
 fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send + 'static) {
     if !bridge.take_turn() {
         bridge.tell(not_now());
@@ -994,10 +978,6 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
     };
     let fix = fix.clone();
     bridge.start(how, work, move |app, result| {
-        let seconds = app.bridge.pc.steady() - *locked(&begun);
-        if let Some(sound) = sound_after(&fix, seconds, &result) {
-            app.bridge.chime(sound);
-        }
         app.bridge.worked = matches!(&result, Ok(Ok(end)) if end.code == ended::DONE);
         app.pages.changed_by([fix.verb()]);
         let part = match result.and_then(|r| r) {
@@ -1093,19 +1073,4 @@ pub fn ask_admin<T: Send + 'static>(
         return;
     };
     bridge.later(move |app| then(app, Err(refused)));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_long_step_is_heard() {
-        let fix = Fix::admin("clean", "Clean", "");
-        let heard = |seconds, code: i32| sound_after(&fix, seconds, &Ok(Ok(code.into())));
-        assert_eq!((heard(LONG, ended::DONE), heard(LONG - 1.0, ended::DONE)), (Some(Sound::Done), None));
-        assert_eq!((heard(60.0, ended::FAILED), heard(1.0, ended::FAILED)), (Some(Sound::Fail), None));
-        assert_eq!(heard(60.0, ended::STOPPED), None, "the user has just stopped it");
-        assert_eq!(sound_after(&fix, 60.0, &Ok(Err("no password".into()))), Some(Sound::Fail));
-    }
 }

@@ -371,9 +371,9 @@ impl<'a> Table<'a> {
                 };
                 response.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), &state));
             }
-            let ink = if (response.hovered() || response.has_focus()) && self.sort.is_some() { s.hi } else { s.dim };
+            let ink = if (response.hovered() || response.has_focus()) && self.sort.is_some() { s.fg } else { s.dim };
             if response.has_focus() {
-                ui.painter().rect_stroke(place.shrink(1.0), look.round(), Stroke::new(1.0, s.hi), StrokeKind::Inside);
+                ui.painter().rect_stroke(place.shrink(1.0), look.round(), Stroke::new(1.0, s.fg), StrokeKind::Inside);
             }
             let sign = if now.is_some() { look.px(14.0) } else { 0.0 };
             let inside = place.shrink2(vec2(gap, 0.0));
@@ -443,7 +443,7 @@ impl<'a> Table<'a> {
             let shade = match cell.shade {
                 Some(shade) => shade,
                 None if chosen => s.ink,
-                None if line.head => s.hi,
+                None if line.head => s.fg,
                 None if cell.dim => s.dim,
                 None => s.fg,
             };
@@ -536,7 +536,7 @@ mod tests {
             let pc = Pc::pretend(folder.path());
             let ctx = Context::default();
             let look = Look::of(&Settings::of(&pc), &Desk::default(), "KDE");
-            ctx.set_fonts(fonts(&look, &Desk::default()));
+            ctx.set_fonts(fonts(&Desk::default()));
             look.wear(&ctx);
             let mut rig = Rig { stage: Stage::new(ctx, 600.0, 400.0, 1.0), chosen: None, last: Touched::default(), cells: 0 };
             rig.frame(vec![]);

@@ -15,7 +15,6 @@ use crew::hwinfo::Screen;
 use crew::instance::Only;
 use crew::moving::{self, Brought};
 use crew::pc::{Pc, Stopper};
-use crew::settings::Settings;
 use crew::{alerts, names, notices, renew, schednote, schedule, tr};
 use eframe::glow::{self, HasContext as _};
 use eframe::{Frame, NativeOptions, Renderer, UserEvent};
@@ -27,7 +26,7 @@ use winit::window::Window;
 use crate::app::App;
 use crate::bridge::whole;
 use crate::wayland::Wayland;
-use crate::{frame, logo, look, software};
+use crate::{frame, logo, software};
 
 /// The option to draw without the graphics card.
 pub const NO_OPENGL: &str = "--no-opengl";
@@ -198,7 +197,7 @@ impl Shell {
             }
         }
         let b = &self.app.bridge;
-        let decorated = !frame::wanted(&b.settings, &look::of_context(ctx), &b.system.desktop, b.frames);
+        let decorated = !frame::wanted(&b.system.desktop, b.frames);
         if self.decorated != Some(decorated) {
             if self.decorated.is_some() {
                 ctx.send_viewport_cmd(ViewportCommand::Decorations(decorated));
@@ -277,8 +276,7 @@ pub fn open(pc: &Pc, admin: Arc<dyn Admin>, show_last: bool, brought: Option<Bro
     let _ = moving::settle(pc);
     let _ = schedule::look_after(pc);
     let _ = alerts::look_after(pc);
-    let settings = Settings::of(pc);
-    let desk = if look::retro(&settings) { Desk::default() } else { desk::ask(pc, false) };
+    let desk = desk::ask(pc, false);
     let desktop = crew::system::desktop(pc);
     // without one of its libraries it doesn't give an error, it panics
     let mut events = match whole(|| EventLoop::<UserEvent>::with_user_event().build()).and_then(|built| built.map_err(|e| e.to_string())) {
@@ -287,7 +285,7 @@ pub fn open(pc: &Pc, admin: Arc<dyn Admin>, show_last: bool, brought: Option<Bro
     };
     let wayland = Wayland::of(&events);
     let frames = wayland.as_ref().is_none_or(Wayland::draws_frames);
-    let own_frame = frame::wanted(&settings, &look::Look::of(&settings, &desk, &desktop), &desktop, frames);
+    let own_frame = frame::wanted(&desktop, frames);
     let viewport = ViewportBuilder::default()
         .with_app_id(names::ID)
         .with_title(names::NAME)

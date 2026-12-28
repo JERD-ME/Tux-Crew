@@ -180,7 +180,7 @@ impl Prompt {
                 ui.horizontal_top(|ui| {
                     ui.add_space(4.0);
                     let most = (ui.available_width() - wide - look.px(16.0)).max(look.px(120.0)).min(room);
-                    let mut job = LayoutJob::single_section(words, TextFormat { font_id: look.fixed(), color: look.shades.hi, ..Default::default() });
+                    let mut job = LayoutJob::single_section(words, TextFormat { font_id: look.fixed(), color: look.shades.fg, ..Default::default() });
                     job.wrap.max_width = most;
                     ui.vertical(|ui| {
                         ui.set_max_width(most);

@@ -11,7 +11,7 @@ crew.workspace = true
 nix = { workspace = true, features = ["sched"] }
 regex.workspace = true
 tempfile.workspace = true
-zbus = { version = "5", default-features = false, features = ["async-io"] } # already part of the app, for screen readers
+zbus.workspace = true
 
 [lints]
 workspace = true
