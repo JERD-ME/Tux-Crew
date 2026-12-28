@@ -15,7 +15,7 @@ Please don't describe it in a public issue. Use the private form on GitHub inste
 
 These help most:
 
-- the version of the app (Settings, or `./Tux_Crew-x86_64.AppImage --version`), your distribution and its version
+- the version of the app, which `./Tux_Crew-x86_64.AppImage --version` says, your distribution and its version
 - what you did, step by step, and what happened
 - what somebody could do with it
 
