@@ -14,7 +14,7 @@ It looks at your PC, tells you what it found, and offers steps with a tick box e
 
 **This app deletes files, removes packages and changes system settings.** Make a backup of what you can't lose before you use it.
 
-- **It is new.** It was tested almost only by automatic tests, in copies of the distros listed below and with throwaway data. Few people have used it on their own PC. The whole source was reviewed, but not by anybody from outside the project. [What was tested and what wasn't](docs/manual.md#what-was-tested)
+- **It is new.** It was tested mostly by automatic tests, in copies of the distros listed below and with throwaway data. Only Few people have used it on their own PC. The whole source was reviewed, but not by anybody from outside the project. [What was tested and what wasn't](docs/manual.md#what-was-tested)
 - **What is deleted is gone.** There is no undo, except for old installers, broken links, duplicates and photos, which go into the Trash. Restore points are for system files. Your own are only in them where `/home` isn't kept apart, and the page says so.
 - **Read the list** that you see before each deletion. The app can't know which of your files matter to you.
 - **Some steps on the page Drives erase whole drives:** encryption, a new RAID, writing a USB stick, and a copy of a failing drive onto another one. The question says what is on the drive, and a second one follows. The drive that the system runs from is never offered.
