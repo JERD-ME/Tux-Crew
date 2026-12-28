@@ -29,17 +29,20 @@ Pages that belong to the same task are one entry in the menu, with a button for 
 
 | In the menu | Its parts |
 |---|---|
-| Fix something | What's wrong?, Repairs, Help report, Undo an update, Restore points |
+| Fix something | What's wrong?, Repairs, Help report, Restore points, Undo an update |
 | Crashes and logs | Crashes, Logs |
 | Privacy | Clean up, Clipboard, Photos |
 | Files | Big files, Duplicates, Loose ends, Containers, Developer files |
+| Apps & Sources | Installed apps, Get new apps, Software sources, Move to a new PC |
 | Security | Security check, Virus scan, Blocked programs, Camera and mic, App permissions, Browser extensions |
 | Accounts | Accounts, Leaked passwords |
 | Startup | Startup, Timers, Default apps |
+| Gaming | Games, Game saves, Leftover game data |
+| Drives | Drives, Write a USB stick |
 | Connections | Network, Network check, Bluetooth, Printers |
 | Schedule | Schedule, Profiles |
 
-A part is only listed where it is of use: Containers where Docker, Podman or Distrobox is installed, for example, and Developer files where there are some.
+A part is only listed where it is of use: Containers where Docker, Podman or Distrobox is installed, for example, Get new apps where Flatpak or Snap is, and Developer files where there are some.
 
 **Rescan** at the top of a page reads everything again and changes nothing. The arrow in the middle of the menu's edge, or F9, folds the menu away and brings it back.
 
@@ -64,6 +67,8 @@ Many pages show what a program of your system says, such as `nmcli` or `firewall
 You choose what the trouble is, such as "The PC is slow" or "No sound". The app then runs the checks that can say something about it, puts the likely cause at the top, and has a button that leads to the repair or to the page that knows more. The checks only read. Only troubles that this PC can have are listed.
 
 What it says are causes that are often behind such a trouble, not a proof. If nothing is found, the help report is the next step.
+
+**Videos don't play:** Fedora and openSUSE leave out the parts for some of the usual kinds of video, such as H.264 and H.265, because of patents. The app says which packages are missing and offers to install them. On Fedora they come from RPM Fusion, on openSUSE from Packman, both kept up by volunteers. If that source isn't set up yet, the app asks about it first, and checks its key before it uses it: RPM Fusion's comes from a package of Fedora, and Packman's has to have the fingerprint that the app knows. On Debian, Ubuntu, Arch and their relatives, everything comes from the distribution. On AlmaLinux, Rocky Linux and RHEL, RPM Fusion has to be set up by hand, and the page has the address of the instructions. For Flatpak apps, it looks for the add-on with codecs that they ask for.
 
 ## Help report
 
@@ -95,7 +100,7 @@ The update steps of the Check-up page cover the packages of the system, Flatpak 
 
 ## The look
 
-The app looks like an old computer. "Retro look" in Settings and on the welcome screen turns all of that off: the font, the one color, the screen effects, the pointer, the window frame, the startup screen, the sounds and the penguins, and gives the sections of the menu ordinary names. Then it takes over what your desktop tells to an app like this one, and follows when that changes: at once where the desktop says so, and otherwise when you come back to the window.
+The app looks like an old computer. "Retro look" in Settings and on the welcome screen turns all of that off: the font, the one color, the screen effects, the pointer, the window frame, the startup screen and the sounds, and gives the sections of the menu ordinary names. The penguin at the top stays, in black and white with a yellow beak and yellow feet. The app takes over what your desktop tells to an app like this one, and follows when that changes: at once where the desktop says so, and otherwise when you come back to the window.
 
 | Desktop | What the app gets |
 |---|---|
@@ -119,7 +124,7 @@ The page reads what the system, its services and the kernel wrote down (`journal
 - **Duplicates** finds files of 1 MB or more whose content is the same to the last byte, in your home folder or in a folder that you choose. Nothing is ticked. At least one of each always stays, and what you tick goes into the Trash. Before a file goes, the app looks again whether it and the one that stays are unchanged. Hidden files, games of Steam, Windows programs in Wine, backups made with this app and the never-touch list are left out, because copies there have a reason. On btrfs and XFS, copies can share their space, and then less becomes free.
 - **Loose ends** lists installers in Downloads (AppImage, packages, images of discs, installers for Windows), and links and menu entries that lead nowhere. What you choose goes into the Trash. An AppImage that a menu entry starts is marked as in use. A link can also lead to a drive that isn't plugged in, and the page says where it leads.
 - **Containers** shows what Docker, Podman and Distrobox keep: images, containers, volumes and what was left from builds. What runs or is in use can't be deleted. Images that can be downloaded again are apart from what exists only here, such as volumes with the data of a database, containers with changes inside, and images that were built on this PC. Nothing is ticked.
-- **Developer files** lists packages that build tools have downloaded (npm, pip, Cargo, Gradle, Maven, Go and others), and what they have built in the folders of your projects. Only what the tool itself can make again is offered, and in a project only where the files beside it show that a tool made it. Source code is never listed. A project in which a tool works right now is left alone. Nothing is ticked.
+- **Developer files** lists packages that build tools have downloaded (npm, pip, Cargo, Gradle, Maven, Go and others), and what they have built in the folders of your projects. Only what the tool itself can make again is offered, and in a project only where the files beside it show that a tool made it. A build folder with something in it that no build makes, such as results or a repository, isn't offered, and the page says how many there are. Source code is never listed. A project in which a tool works right now is left alone. Nothing is ticked.
 - **Photos** reads only the pictures that you add: JPEG, PNG, WebP, HEIC and AVIF. It says what each one tells, such as the place, the time and the phone. Cleaning makes a copy without that, which takes the place of the picture. The old one goes into the Trash and still tells everything until you empty it. The picture itself isn't packed again, so it loses nothing. Only a short film or extra brightness (HDR) that some phones add is lost.
 
 ## Browsers on the Privacy page
@@ -139,6 +144,17 @@ Not tried with the real browser, only written from source code or documentation:
 - ClamAV can be wrong in both directions. Search the web for the name that it gives a file before you delete something that you know.
 - It needs its list of known viruses. "Renew the list" loads it, some hundred megabytes at the first time.
 
+### Check a download
+
+The button "Check a download…" on the same page finds out whether a file is what its maker has put online. It needs no ClamAV.
+
+- **Checksums:** paste the one from the website, or the whole list, or save the file with it, such as `SHA256SUMS`, into the folder of the download. MD5, SHA-1, SHA-224 to SHA-512 and BLAKE2b are known. MD5 and SHA-1 only show that nothing got lost on the way, and the page says so.
+- **Signatures** of GnuPG, for the file itself or for the list with the checksums, are checked when they lie next to the download. That needs the program `gpg`. The key is looked for in your own GnuPG, among those that your system trusts for its packages, and next to the download. The page never fetches one from the internet.
+- A signature is worth as much as the key. With one that was only next to the download, compare the long number that the page shows with the one on the maker's website: anybody can make a key with any name.
+- "The checksum is right" means that the file is the one that the website speaks of. If somebody has taken over the website, they can have changed both. A signature with a key that you already had tells you more.
+- If it doesn't match, don't open the file. The page changes and deletes nothing.
+- Signatures of minisign and Sigstore can't be checked here.
+
 ## Blocked programs
 
 SELinux (Fedora, openSUSE and their relatives) and AppArmor (Ubuntu, Debian and others) keep programs to what they are there for. When they block something, the program often only says "permission denied", or nothing at all. The part "Blocked programs" on the page Security lists what was blocked in the last week, and says in plain words which program wanted what.
@@ -154,8 +170,8 @@ SELinux (Fedora, openSUSE and their relatives) and AppArmor (Ubuntu, Debian and 
 The page finds out which firewall is in charge, `firewalld`, `ufw`, `nftables` or `iptables`, and has the controls that this one offers. Only one is shown: with firewalld at work, which is how Fedora and openSUSE come, it is firewalld, even if iptables is installed as well. The page doesn't turn one on while another one is at work.
 
 - **All of them:** let something in or block it, by port, program or address, coming in or going out. Remove a rule, turn the firewall on or off, and see which programs wait for others. Whether another computer gets through to one of them is up to the rules.
-- **firewalld:** zones too, with the network cards, networks and services in them, ports that are passed on, and what counts only until the next start.
-- **ufw:** the order of the rules, what happens to all that no rule is about, and the log. The rules can only be read with your password.
+- **firewalld:** zones too, with the network cards, networks and services in them, ports that are passed on, and what counts only until the next start. A limit, such as 6 times in a minute, takes the place of the rules in the same zone that let it in without one.
+- **ufw:** what happens to all that no rule is about, and the log. The first rule that fits is the one that counts. So what you block goes in front of all other rules, and what you let in goes in front of a rule that would already decide about it. The rules can only be read with your password.
 - **nftables:** rules in the table that its start file makes (`/etc/nftables.conf`, on Fedora `/etc/sysconfig/nftables.conf`). Tables of firewalld, ufw, Docker, virtual machines and other programs are only shown, because their owner would write them again. The new rules are checked and shown before the question. Then they are on trial: unless you confirm them within 30 seconds, the old ones come back by themselves. Copies of the earlier rules are kept in `/var/lib/tux-crew/nftables`, and you can go back to them.
 - **iptables:** your own rules for IPv4 and IPv6 in one list, in every table. A change is shown first and is on trial for 30 seconds, as with nftables. It works with both kinds of iptables, the one on top of nftables and the old one.
   - Rules and chains that Docker, libvirt, fail2ban, Tailscale and others have made there are only shown. A change leaves them as they are, and they are never written into a file, because these programs make them anew by themselves. The chain `DOCKER-USER` is an exception: Docker makes it for your own rules, so they can be changed and are kept.
@@ -188,12 +204,6 @@ You type a password, and the page looks it up in the leaks that [Have I Been Pwn
 
 The extensions of all browsers built on Chromium or Firefox, in every profile: whether they are on, where they came from and what they may do, in plain words, such as "Can read and change everything on every website". The page only looks. Extensions are removed in the browser itself.
 
-## Software sources
-
-Where the package manager and Flatpak get programs and updates from, who runs each source, whether its packages are checked and whether the way to it is encrypted. You can turn sources off and on. What you installed from one stays, but gets no more updates while it is off.
-
-**Remove…** takes a source out for good. A copy of the old file is kept in `/var/lib/tux-crew/removed-sources`, readable only by the administrator, because there can be a password in it. A source of your distribution can be removed too, after a warning: without it there may be no more updates, not even against security holes. Some can't be removed here, and the page says why: one of Flatpak that something is still installed from, one that another program would set up again, and one that shares a file with sources of the distribution.
-
 ## Task Manager
 
 - Programs are listed the way the system groups them: an app or service with all its processes. Open a line to see the single ones. Apps and games have their real names, those of Steam too, which the app reads from Steam's own files on this PC. Without the retro look, their icons stand in front.
@@ -201,8 +211,9 @@ Where the package manager and Flatpak get programs and updates from, who runs ea
 - What isn't yours needs your password. Programs that hold the system or your session together can't be stopped from here, such as systemd, D-Bus and the login screen. For the desktop, the network and package managers there is a warning first.
 - The list and the graphs are read twice a second, only while the page is visible. The box next to the graphs changes that, from four times a second to every 2 seconds.
 - The memory graph shows what is in use and, fainter, what programs have reserved (allocated).
+- The swap graph shows how much swap space is in use and, fainter, how much there is (allocated): files, parts of drives, and memory that is used compressed (zram). Its own page has each of them. Without swap space, it says so.
 - Press a graph to see everything about that part. **Each thread** splits the processor's graph. **All graphs** goes back.
-- With the retro look off, each kind of graph has its color: blue for the processor, orange for memory, red for the graphics card, green for drives and purple for the network. With the retro look on they have the screen color, like everything else.
+- With the retro look off, each kind of graph has its color: blue for the processor, orange for memory, red for the graphics card, green for drives, purple for the network and yellow for swap space. With the retro look on they have the screen color, like everything else.
 - Graphics cards: NVIDIA with the maker's driver (asked directly, `nvidia-smi` isn't needed), AMD and Intel. A value that a driver doesn't give is left out, never guessed. A card that is turned off to save power isn't asked, because that would wake it up. One that could turn itself off and has nothing to do is asked only every 30 seconds.
 - **GPU** in the list is what the driver says about each program. For AMD and Intel cards the system shows this for your own programs only. The graph then says so where it depends on it. **Disk** is shown for your own programs only, because the system hides it for others. The processor's power needs your password once, on the page System info. Network use of single programs isn't shown: it would need a tool that listens to the traffic as root.
 
@@ -214,7 +225,7 @@ Where the package manager and Flatpak get programs and updates from, who runs ea
 
 **Graphics** has a page for each card. For an NVIDIA card with the maker's driver it shows everything that `nvidia-smi -q` says, as a list: versions, power, clocks, temperatures and their limits, memory, fans, the PCIe link, why the card slows down, the clocks it supports, and the programs that use it. Lines that the driver leaves empty are left out. It is a look at one moment: Rescan looks again, and **Live sensors** shows the main values every 2 seconds. It needs the program `nvidia-smi`, which some distros keep in a package of its own; without it the page shows a short list. The programs are never part of the text that you save.
 
-**Health over time** draws one value a day for the free space, the wear of the drives, the temperatures and the time that the PC takes to start. A value is written down with each check-up and each time you open that part. With "Also write them down while the app is closed", which is off until you tick it, the small part of the app that shows the alerts does that too. The values stay on this PC, for up to 800 days, and "Delete these values…" removes them. A drive's wear needs udisks 2.10 or newer.
+**Health over time** draws one value a day for the free space, the wear of the drives, the temperatures and the time that the PC takes to start. A value is written down with each check-up and when you open that part. With "Also write them down while the app is closed", which is off until you tick it, the small part of the app that shows the alerts does that too. The values stay on this PC, for up to 800 days, and "Delete these values…" removes them. A drive's wear needs udisks 2.10 or newer.
 
 The page only reads. The pages "All kernel settings" (sysctl) and "Security chip" (TPM) are part of it: they show the values and which file sets them, and nothing can be changed there, because a wrong value can keep a PC from starting. "Save as text" and "copy" leave out serial numbers, addresses, and the names of the PC and the account, unless you tick the box for them. Look at the text before you share it.
 
@@ -228,16 +239,56 @@ Which app opens web links, email links, pictures, music, videos, PDF files, docu
 
 ## Gaming
 
-The installed games of Steam, with their launch options and what they run with: the version for Linux, a version of Proton that you chose, or what Steam decides. Games that you added to Steam by hand are in the list too. The page is only there where Steam is, whether it came from your distribution, as a Flatpak or as a Snap. With several of these, or with several accounts, a choice at the top says which one the page is about, and it begins with the one that was used last. Launch options belong to an account, the version of Proton counts for all of them.
+The installed games of Steam, with their launch options and what they run with: the version for Linux, a compatibility tool that you chose, such as a version of Proton, or what Steam decides. Games that you added to Steam by hand are in the list too. It works with Steam from your distribution, as a Flatpak and as a Snap. With several of these, or with several accounts, a choice at the top says which one the page is about, and it begins with the one that was used last. Launch options belong to an account, the compatibility tool counts for all of them. Where Steam isn't there, but Lutris, Heroic or Bottles is, the page has only the [tools to download](#compatibility-tools).
 
 - Tick the games that you want to change, or "Tick all". While something is in the search field, "Tick all" only takes the games that fit it.
 - **Launch options…** replaces what the ticked games have, adds to it, or removes it. What you type goes into Steam as it is, with one exception: where only settings and helpers are given that belong before the game, such as `gamemoderun`, the `%command%` that stands for the game is added. "Add" keeps what a game has: a setting that is there already gets the new value, and an option that is there already isn't doubled. Where an option is there several times, such as `+exec`, the new one is added. A game with a command line of its own, such as one with `;` or `&&`, is left out, and the page says so.
-- **Proton version…** chooses the version, or lets Steam decide again. The question warns you when a game has a version for Linux, which would be given up, and when its data was used with a newer Proton already.
-- **Look for the latest GE-Proton…** asks GitHub for the newest version of [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom), a version of Proton with more fixes for games, made by others than Valve. After your yes it is downloaded, compared with its checksum and unpacked into Steam's folder `compatibilitytools.d`. Those that its makers call broken in their title are left out, and the question says so. Versions that you have stay. After that, you can choose it for the ticked games right away.
+- **Compatibility tool…** chooses what the ticked games run with, or lets Steam decide again. The question warns you when a game has a version for Linux, which would be given up, and when its data was used with a newer Proton already.
 
-Before anything is saved, the question shows for each game what it has now and what it will have. Steam keeps these settings in memory and writes them when it closes, so an open Steam has to be closed for that. The app does it in the way that Steam has for it, and opens it again afterwards. While a game runs, nothing is changed.
+Before anything is saved, the question names the account and the Steam that it is about, where there are several, and shows for each game what it has now and what it will have. Steam keeps these settings in memory and writes them when it closes, so an open Steam has to be closed for that. The app does it in the way that Steam has for it, and opens it again afterwards. While a game runs, nothing is changed.
 
-Only the few lines that need it are changed in Steam's files, and a file that has something unknown in it is left alone. The file as it was before stays beside it, with the ending `.before-tux-crew`. "Undo the last change…" gives the games back what they had, up to 20 changes back. What you changed in Steam since then stays.
+Only the few lines that need it are changed in Steam's files, and a file that has something unknown in it is left alone. The file as it was before stays beside it, with the ending `.before-tux-crew`. "Undo the last change…" gives the games back what they had, up to 20 changes back. Changes to a Steam or an account that is gone are passed over. What you changed in Steam since then stays.
+
+### Compatibility tools
+
+"Get a compatibility tool" is a menu with programs that help games run and that neither Valve nor your distribution makes. Choose one, say which program on this PC should get it, and press "Download…".
+
+| Tool | What it does | For |
+|---|---|---|
+| [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) | Proton with more fixes for games. The usual choice | Steam, Heroic, Bottles |
+| [SteamTinkerLaunch](https://github.com/sonic2kk/steamtinkerlaunch) | A window before a game starts, with settings for Proton, mods and helpers | Steam |
+| [Proton-Tkg](https://github.com/Frogging-Family/wine-tkg-git) | Proton with many patches. Its new builds are only for people who are signed in on GitHub, so what you get is an old one | Steam, Heroic, Bottles |
+| [Luxtorpeda](https://codeberg.org/luxtorpeda/luxtorpeda) | Old games with engines made for Linux | Steam |
+| [Boxtron](https://github.com/dreamer/boxtron) | DOS games with the DOSBox of your system. Not developed any more | Steam |
+| [Roberta](https://github.com/dreamer/roberta) | Classic adventure games with the ScummVM of your system. Not developed any more | Steam |
+| [NorthstarProton](https://github.com/R2NorthstarTools/NorthstarProton) | For Titanfall 2 with the mod Northstar, whose people recommend GE-Proton by now | Steam |
+| [Steam-Play-None](https://github.com/Scrumplex/Steam-Play-None) | Runs a game's own version for Linux as it is | Steam |
+| [Wine-GE](https://github.com/GloriousEggroll/wine-ge-custom) | Wine with fixes for games. It has ended, GE-Proton does that job now | Lutris, Heroic, Bottles |
+| [Lutris-Wine](https://github.com/lutris/wine) | The Wine that Lutris came with for years | Lutris, Heroic, Bottles |
+| [Kron4ek's Wine-Builds](https://github.com/Kron4ek/Wine-Builds) | Wine without changes, for every distro | Lutris, Heroic, Bottles |
+| [DXVK](https://github.com/doitsujin/dxvk), [DXVK async](https://gitlab.com/Ph42oN/dxvk-gplasync) | Direct3D 8 to 11 with Vulkan. D8VK is a part of it by now. The async one is not for online games with a protection against cheats | Lutris, Bottles |
+| [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton) | Direct3D 12 with Vulkan | Lutris, Bottles |
+
+- The app asks the page of the project for the newest version. The question then says how large it is, if the project tells that, where it comes from, where it goes and what it needs from your system. A version that its own makers call broken in the title is left out, and the question says so.
+- The file is compared with the checksum of the project. Some give none, and the question says that too. Then it is unpacked into the folder where the program looks for such tools. Versions that you have stay, except for the tools that only have one folder: there, a new version replaces the old one. That doesn't happen while a game runs, nor with a folder on your never-touch list.
+- After that, you can give a tool for Steam to the ticked games right away, with "Compatibility tool…".
+- For a Steam from Flathub, some tools need programs that its sandbox can't reach. Where Flathub has an add-on with everything in it, the app offers that one instead.
+
+### Game saves
+
+What the games of Steam keep for you: saves and settings, with their size, the day of the last change and the last copy. For a game made for Windows, they are in the folder that Proton has made for it, and that folder goes when somebody deletes the game's Proton files. Steam Cloud covers only some games. The page says for which ones it has taken files from this PC.
+
+- **Choose the folder for copies…** first, best on another drive. The app makes the folder "Tux Crew game saves" there.
+- **Back up now…** and **Back up all…** make one file for each game, a normal `.tar.gz`. A game that hasn't changed since the last copy gets no new one. The newest 5 stay, and of the older ones the last of each month, for 12 months.
+- **Bring saves back…** puts the files in place as they were on the day that you choose. Before the question you see which files are replaced and which are made anew. What is there now is copied first, and files that aren't in the copy stay. A file only goes where this game keeps its saves: anything else in the copy is left out, and the page says so. On another PC, install the game and start it once before.
+- No list says which file is a save. So the copy has everything from the folders for the user's files, without caches and logs. A game with more than 1 GB there is only copied when you choose it yourself, because that is often mods. One with more than 50,000 files can't be copied here.
+- The page Schedule can make the copies by itself, once the folder is chosen.
+
+### Leftover game data
+
+What removed games have left in Steam's folders: their shader caches, which Steam makes again, and the folders of Proton, which can hold the only copy of your saves. Nothing is ticked. The folders of Proton are in a group of their own, and what can hold saves without a copy is asked about twice. "Show" says which saves were found and whether they have a copy. If it isn't certain which games are installed, because a list can't be read or a drive isn't connected, nothing is listed at all. The schedule doesn't offer this.
+
+Connect every drive and memory card with games before you look. Steam can take a card off its list when you take it out, and then its games look uninstalled. The app remembers the libraries that it has seen, and asks about one that is missing. It can't know of one that was never there while the app was open.
 
 ## Power
 
@@ -253,6 +304,18 @@ Mounting, unmounting, unlocking and safe removal go through `udisks2`, the servi
 
 **Self-test:** drives can test themselves. The short test takes about two minutes and looks at a small part, the long one reads the whole drive, which can take hours. It runs inside the drive, so you can go on using the PC and close the app. It deletes nothing. The page says how the last ones went, and what to do when one found a fault. It needs smartmontools and your password. Many USB adapters don't pass the test on.
 
+## Write a USB stick
+
+Writes the image of a system, a file that ends with `.iso` or `.img`, to a USB stick or a memory card, so that a PC can start from it.
+
+1. **Choose the image…** "Check the image…" leads to the [check of downloads](#virus-scan), which compares it with what its maker has put online. After a right result there, a button leads back here.
+2. Tick the stick, and press **Erase and write…** The question says what kind of drive it is, how large it is and what is on it.
+3. After your yes and a second one, the image is written. Then the whole of it is read back and compared.
+
+**Everything on the stick is gone after that.** So only drives are listed that come in from outside, through USB or a card reader. The drive that the system runs from, built-in ones, and one that the system uses are never offered, and the admin helper looks at all of that once more by itself. If another stick is in the place of the one that you chose, nothing is written. Something that is open on the stick, such as an unlocked encrypted part, has to be closed first.
+
+The app writes the image as it is. That is right for nearly every Linux system. An image that is only made for DVDs, such as the one of Windows, is refused, because no PC would start from the stick. Windows has the Media Creation Tool for that.
+
 ## Network
 
 - It needs NetworkManager, which most desktops use.
@@ -264,7 +327,7 @@ Mounting, unmounting, unlocking and safe removal go through `udisks2`, the servi
 
 ## Network check
 
-It follows the way out step by step and says at which one it ends: this PC and its cable or Wi-Fi, the router, the internet behind it, the names (DNS), and web pages. It changes nothing. It asks your router, the public DNS servers 1.1.1.1 (Cloudflare) and 9.9.9.9 (Quad9), also at their IPv6 addresses where the PC has one, looks at the first steps of the way there (`tracepath`), looks up `github.com`, and opens a small test page of GNOME (`nmcheck.gnome.org`) to notice networks that want you to sign in. Those see your network address, like any website.
+It follows the way out step by step and says at which one it ends: this PC and its cable or Wi-Fi, the router, the internet behind it, the names (DNS), and web pages. It changes nothing. It asks your router, the public DNS servers 1.1.1.1 (Cloudflare) and 9.9.9.9 (Quad9), Cloudflare also at its IPv6 address where the PC has one, looks at the first steps of the way there (`tracepath`), looks up `github.com`, and opens a small test page of GNOME (`nmcheck.gnome.org`) to notice networks that want you to sign in. Those see your network address, like any website.
 
 A router that doesn't answer to a ping isn't broken. The page says so and goes on.
 
@@ -272,18 +335,18 @@ A router that doesn't answer to a ping isn't broken. The page says so and goes o
 
 Which printers there are, what they print, and why nothing comes out, such as no paper or a printer that was stopped after an error. You can start a printer again, clear what waits, take one document out, choose the default printer for your account, and restart the print service. Printers are added and set up in the settings of your desktop. It needs CUPS, which most desktops use.
 
-## Bluetooth, date and time
+## Bluetooth, Date & Time
 
 - **Bluetooth** is listed where the PC has it. Finding devices takes some seconds. Only pair what is yours: some devices can type and move the mouse after that.
-- **Date and time** sets the time zone and the clock, over the network or by hand. It needs systemd. With the clock of the mainboard on local time, as Windows does it, the page says what that means.
+- **Date & Time** sets the time zone and the clock, over the network or by hand. It needs systemd. With the clock of the mainboard on local time, as Windows does it, the page says what that means.
 
-## Apps
+## Installed apps
 
 - The page lists the apps in your app menu that came as a package, and all Flatpak and Snap apps. Apps that somebody put there by hand and AppImages aren't listed, because nothing on the PC knows which files are theirs.
 - **Uninstall…** shows the whole list first: every package that would go, other apps that would go with it, and what was found in your home folder.
 - Packages that only this app needed go too. Packages that nothing needed before stay, because they have nothing to do with it.
 - It refuses when the list has something that the system needs, such as the desktop, the network or the package manager.
-- Files in the home folder are found by their names. The cache and dead menu entries are ticked, settings and data are not, and those need one more yes. They only go once the app itself is gone.
+- Files in the home folder are found by their names. You are asked about the cache and dead menu entries together, and about each folder with settings and data on its own. They only go once the app itself is gone.
 - Settings that a package keeps in `/etc` stay.
 
 Flatpak and Snap apps have more:
@@ -292,6 +355,34 @@ Flatpak and Snap apps have more:
 - **Hold updates…** keeps an app as it is until you allow updates again. It gets no security updates in that time.
 - **Permissions** leads to what a Flatpak app may reach, or shows what a Snap app may do, and turns that off and on.
 - **Channel…** and **Snap update times…** are for Snap: finished or newer test versions, and when Snap looks for updates.
+
+## Get new apps
+
+Finds Flatpak and Snap apps that you don't have yet, and installs them. Write a name, or what the app should do, best in English.
+
+- **Before it is installed**, you see who made it and whether the store has checked that, the version, the licence, how much has to be downloaded and, for Flatpak, what the app can reach without asking. Snap only says that after the installation. An app that nobody looks after any more, one without a sandbox and one from a source that isn't checked get a warning. If the store has another app there by the time you say yes, nothing is installed.
+- **Stop the installation** ends it while it is still on its way.
+- **For whom:** a Flatpak app can be for everybody on this PC, which needs your password, or only for you, if its source is there for both. Snap apps are always for everybody.
+- **Flathub** is the largest source for Flatpak apps. If it isn't one of yours, the page offers to add it, after a question.
+- Packages of your distribution aren't in the list. The app store of your desktop has those.
+
+## Software sources
+
+Where the package manager and Flatpak get programs and updates from, who runs each source, whether its packages are checked and whether the way to it is encrypted. You can turn sources off and on. What you installed from one stays, but gets no more updates while it is off.
+
+**Remove…** takes a source out for good. A copy of the old file is kept in `/var/lib/tux-crew/removed-sources`, readable only by the administrator, because there can be a password in it. A source of your distribution can be removed too, after a warning: without it there may be no more updates, not even against security holes. Some can't be removed here, and the page says why: one of Flatpak that something is still installed from, one that another program would set up again, and one that shares a file with sources of the distribution.
+
+## Move to a new PC
+
+For another PC, or after a fresh installation: a file with the names of your apps, and what of it is still missing where you open it.
+
+- **Save a list of your apps…** writes down the packages that you asked for, without those that only came along with others, the Flatpak and Snap apps, and the sources that you added. Keep the file on another drive or in your cloud. Your files, settings and passwords aren't in it. For those, there are [Backups](#backups) and [Settings in a file](#settings-in-a-file).
+- **Open a saved list…** on the other PC compares it with what is there. Nothing is ticked for you. Sources come first, because apps can come from there, then Flatpak, Snap, apps from packages, and other packages such as tools for the terminal.
+- **On the same distribution**, nearly everything can be found again. What came from a downloaded file (.rpm, .deb), what was built on the PC, and AppImages, you have to get yourself. AppImages aren't in the list.
+- **On another distribution**, Flatpak and Snap apps fit. Packages fit as far as they have the same name there: what doesn't exist is left out, and you see the full list before anything is installed. The sources of the old one don't fit, and the page names them.
+- A source of packages is only set up when its address is a safe one (https), its packages are signed, and its key is there: in the file, or at the address that the source names. What needs a password or an access key, what is made for another version of the system, what the distribution has but doesn't turn on by itself, such as CRB or backports, and everything else that the app can't do, is listed under "By hand".
+- The address of a source can have a key in its path, which nobody can tell from any other folder. If you pay for one, or it is from your work, look through the file before you give it to somebody.
+- Open only lists that you made yourself. Whoever runs a source can bring anything onto the PC with an update.
 
 ## The never-touch list
 
@@ -315,7 +406,7 @@ Flatpak and Snap apps have more:
 
 ## Restore points
 
-On a system that is installed on btrfs, the app takes a snapshot of the system files before it installs updates, removes packages, or rebuilds the driver or the boot image. Scheduled runs do the same. "Fix something", "Restore points" lists them. There you can look inside, see which files are different now, and save a copy of an old one. You can turn this off there.
+On a system that is installed on btrfs, the app takes a snapshot of the system files before it updates, installs or removes packages, undoes an update, or rebuilds the driver or the boot image. Scheduled runs do the same. "Fix something", "Restore points" lists them. There you can look inside, see which files are different now, and save a copy of an old one. You can turn this off there.
 
 - **It is no backup.** It is on the same disk. `/home` isn't in it when it is kept apart, as most distros with btrfs do. The page says whether your own files are in it, and which system parts it found to be left out, often `/boot`.
 - What is deleted later, also by this app, stays in the restore points made before that. This matters if you delete something private: with `/home` in the same part as the system, or with things like system logs, delete the restore points too.
@@ -334,6 +425,7 @@ Choose a restore point and press "Go back to it…", and it becomes the system t
 - The schedule of this app stays as it is now, in both systems. If it installs updates, take them off first when one of them is the reason for going back.
 - Nothing changes until you restart the PC, and until then you can call it off.
 - The system of today isn't lost. It becomes a restore point, and it also stays as a whole until you delete it. If the PC doesn't start well afterwards, choose "System kept by Tux Crew" in the menu at the start. It needs its kernel in `/boot`: this app's own updates leave the older kernels there as long as that system is kept, but other update programs can take them away after a few new kernels.
+- The restore points are there in both systems, also those that one of them has made in the meantime. If a folder on your never-touch list has a version of its own in the other system, that system can't be deleted before you take the folder off the list.
 - Programs in `/home` that were made for the newer system, and settings that newer versions have written, can cause trouble.
 - **It was tried with real restarts in a virtual machine with Fedora, not on a real PC**, and not with an encrypted disk, the NVIDIA driver or a desktop. Have a backup before you use it.
 
@@ -342,7 +434,7 @@ Choose a restore point and press "Go back to it…", and it becomes the system t
 - A backup is a folder that is copied somewhere else as normal files, under its own name: to another drive (rsync), to another computer through SSH (rsync), or to a cloud storage that rclone knows. Nothing is packed, so you get at your files without this app. The copy isn't encrypted by this app.
 - **What you change or delete** can be kept: then the old files go into a folder beside the copy, one for each run ("Documents, older versions"). Or deleted files stay in the copy, or the copy is made exactly like the folder.
 - Before the first run and whenever you like, "What would change?" compares both without changing anything.
-- When a run would take away more than half of a backup, the question says so. The same if files with the same names are there already that this app didn't put there. A scheduled run leaves that backup alone and waits for you.
+- When a run would take away more than half of a backup, the question says so. The same if files with the same names are there already that this app didn't put there. A scheduled run leaves that backup alone and waits for you. After a question, no more files are taken out of the copy than it said: if more are gone by then, some stay until the next run.
 - If the drive isn't connected, nothing is written. The app leaves a small file `.tux-crew-backup` in the place when you add the backup, to notice that. A backup that wasn't made for 30 days is mentioned after each scheduled run.
 - What can't be read isn't saved. The app says so each time, and names it.
 - Some cloud storages keep neither times nor checksums. There a changed file that is as big as before isn't noticed, and the page says that. exFAT and NTFS drives can't hold links or two names that differ only in capital letters.
@@ -375,14 +467,16 @@ Linux keeps no record of when an app used the camera or the microphone. The page
 - which apps recorded sound at some time. The sound system remembers their volume, without a date
 - what you answered when the desktop asked whether an app may use the camera or the microphone
 
-If you tick "Keep a history from now on", the same small part of the app that shows the alerts looks every 10 seconds and writes down which app used what, from when to when. A shorter use can be missed, and a program that wants to hide from it can. Entries go after 90 days, and a button deletes all of them.
+If you tick "Keep a history from now on", the same small part of the app that shows the alerts looks every 10 seconds and writes down which app used what, from when to when. A shorter use can be missed, and a program that wants to hide from it can. Entries go after 90 days, and of more than 500 only the newest stay. A button deletes all of them.
 
 ## Scheduled runs
 
-A systemd timer runs the AppImage as you: checks, Flatpak, Trash, backups, privacy options in your home folder. For the admin steps you choose one of two ways:
+The drop-down "How often does it run?" at the top of the page says daily, weekly or monthly, with the time and the day. It counts for everything that you tick. Beside a group or a single step, you can choose something else for it.
+
+A systemd timer runs the AppImage as you: checks, Flatpak, Trash, backups, copies of game saves, privacy options in your home folder. For the admin steps you choose one of two ways:
 
 - **Ask for my password** (the default). When a run starts, your system's password window opens. The admin steps wait until you enter the password; everything else runs meanwhile, and nothing is locked. If you close the window, a notification and the Schedule page bring it back, or skip the admin steps this time. Signing out or a restart doesn't lose them: you are asked again after signing in. A step that has already started is finished first, so an update isn't cut off. If the next run comes first, it takes them over. The app never sees your password.
-- **Run without asking.** You enter the password once, when you save. Root then puts a copy of the helper, the plan and a timer in places that only root can write. This part never starts the AppImage or anything else that your account can change. The plan can only hold words from a fixed list. There is no sudo rule and no polkit rule. Changing the plan needs your password. Choosing the other way removes all of it. After an update of the app, the copy is renewed the first time you enter your password in the new version.
+- **Run without asking.** You enter the password once, when you save. Root then puts a copy of the helper, the plan and a timer in places that only root can write. This part never starts the AppImage or anything else that your account can change. The plan can only hold words from a fixed list. There is no sudo rule and no polkit rule. Changing the plan needs your password. Choosing the other way removes all of it. After an update of the app, the copy is renewed the first time you enter your password in the new version. If that doesn't work, the page Schedule says why.
 
 You get one notification when a run starts and one when it ends, with what was done and what needs attention. Privacy items are only counted there, because others can be looking at the screen. A click on the last one opens the summary, on desktops that support that. Without a notification service, the summary is shown the next time you open the app.
 
@@ -475,15 +569,18 @@ Tux Crew has no telemetry and uploads nothing. It sends nothing about your PC. T
 
 - It asks GitHub (api.github.com) for the newest release when you press "Check for updates" in Settings and, only if you turn that on there, once a day while the window is open. Pre-releases are only reported to those who use one.
 - It downloads a new version from GitHub (github.com and the server where GitHub keeps the files) after you said yes to that.
-- The page [Gaming](#gaming) asks GitHub for the latest GE-Proton when you press the button for that, and downloads it from there after you said yes.
-- The [network check](#network-check) asks a few servers whether they answer, only when you start it or choose "No internet, or a bad one" under "What's wrong?".
+- [Compatibility tools](#compatibility-tools) for games: when you press "Download…", the page of that tool is asked for its newest version, on api.github.com, codeberg.org or gitlab.com. After you said yes, it is downloaded from there or from the server where that page keeps its files. For a Steam from Flathub, some come from Flathub, through `flatpak`.
+- The [network check](#network-check) asks a few servers whether they answer, only when you start it or choose "No internet, or a bad one" or "Updates don't work" under "What's wrong?".
 - [Leaked passwords](#leaked-passwords) asks `api.pwnedpasswords.com`, only when you press the button there. It sends the first 5 of the 40 characters of a checksum of the password.
 
 It also starts programs of your system that go online:
 
-- The check-up and the Security page ask for updates: `dnf` on Fedora and its relatives, `checkupdates` on Arch and its relatives, `fwupdmgr` for firmware. On Debian, Ubuntu and openSUSE they only read what the system already knows. The check-up at the start can be turned off in Settings.
+- The check-up, the Security page and "Updates don't work" under "What's wrong?" ask for updates: `dnf` on Fedora and its relatives, and `checkupdates` on Arch and its relatives. On Debian, Ubuntu and openSUSE, and for firmware (`fwupdmgr`), they only read what the system already knows. The check-up at the start can be turned off in Settings.
 - "Check for updates" in Settings, and the daily look if you turned it on, ask the same programs and `snap` whether the tools that this app works with have updates.
-- The page Apps asks the source of a Flatpak app for its older versions, and Snap's store for the channels of an app, when you press the button for that.
+- Installed apps asks the source of a Flatpak app for its older versions, and Snap's store for the channels of an app, when you press the button for that.
+- Get new apps sends the words that you look for to Snap's store (`snap find`) if you have Snap, only when you press the button. Flatpak looks for them on this PC, in the lists of its sources, and downloads newer lists for that from time to time. Before an installation, the source is asked about that app. "Add Flathub…" loads the address of that source from `dl.flathub.org`.
+- "Videos don't play" under "What's wrong?" installs packages through your package manager after you said yes. If you let it set up a source for them, its files come from `mirrors.rpmfusion.org` (Fedora) or `ftp.gwdg.de` (openSUSE). For Flatpak apps it asks their source, and gets the codecs from there.
+- "Move to a new PC" installs through your package manager, `flatpak` and `snap`. For a source from the list, the app loads its key from the address that the source names, with your yes.
 - "Undo an update" asks the servers of your distribution for older versions, and downloads them once you said yes.
 - "What would change?" on the Check-up page asks the same programs, and `flatpak` where there are Flatpak apps.
 - The update steps download updates: your package manager, `flatpak` and `fwupdmgr`. "Repair Flatpak apps" downloads again what is damaged.
@@ -498,27 +595,31 @@ It also starts programs of your system that go online:
 |---|---|
 | `maintenance-logs` in your Documents folder | A log of each run, readable only by you, with the names of what was deleted. The last 60 of each kind are kept |
 | `~/.local/share/tux-crew` | The last 10 snapshots for "What changed?" (package names and versions, services, disk space), the schedule's history, the last 2,000 runs for the History page, the last 50 alerts, the values of health over time, which version an update replaced, the last 20 changes of the page Gaming, and the history of the camera and the microphone if you turned it on. Files in quarantine are in there too |
-| `~/.config/tux-crew` | Settings, your profiles, your never-touch list, your choice of alerts, your list of backups and your part of the schedule |
+| `~/.config/tux-crew` | Settings, your profiles, your never-touch list, your choice of alerts, your list of backups, the folder for copies of game saves, the folders in which Steam's games were seen, and your part of the schedule |
 | `~/.config/systemd/user/tux-crew-schedule.*` | Your timer, only with a schedule |
 | `~/.config/autostart/tux-crew-alerts.desktop` | Starts the alerts and the history of the camera and the microphone when you sign in, only while one of them is on |
 | `~/.config/autostart/*.desktop` | Others only for an app that you turned off on the Startup page. Turning it on again puts back what was there |
 | `~/.local/share/flatpak/overrides/<app>` | Only for a Flatpak app whose permissions you changed. What was in there before is noted in it, and giving the permission back removes the note |
 | `~/.local/share/applications/tux-crew.desktop`, `~/.local/share/icons/hicolor/scalable/apps/tux-crew.svg` | The menu entry, if you added it |
-| `~/.config/systemd/user/<name>.timer` and `.service`, or your crontab | Jobs that you made under Startup, Timers. The first line says so |
+| `~/.config/systemd/user/own-<name>.timer` and `.service`, or your crontab | Jobs that you made under Startup, Timers. The first line of the files says so, and lines in your crontab have no mark |
+| `Tux Crew game saves` | The copies of your game saves, in the place that you chose |
 | `.tux-crew-backup` and `<name>, older versions` | Beside your backups, in the place that you chose |
 | `/.tux-crew` | Restore points, only on btrfs. Only root can open them. The folder goes with the last one |
 | `/var/lib/tux-crew/<user id>`, `/etc/systemd/system/tux-crew-<user id>.*` | The admin part, only with admin steps that run without asking |
+| `/etc/yum.repos.d`, `/etc/zypp/repos.d` or `/etc/apt/sources.list.d`, and `/etc/pki/rpm-gpg` or `/etc/apt/keyrings` | Only the sources that you set up, turned off, turned on or removed here, and the keys of those that you set up |
+| `/etc/dnf/repos.override.d`, `/etc/pacman.conf` | Only sources that you turned off or removed here |
 | `/var/lib/tux-crew/removed-sources` | The files of software sources as they were before you removed one |
+| `/var/lib/tux-crew/new-source` | Only used while a source is set up, and empty afterwards |
 | `/var/lib/tux-crew/nftables` | The rules of nftables as they were before your changes |
 | `/etc/nftables.conf` or the file that your system uses for it | Only if you changed rules of nftables here |
 | `/var/lib/tux-crew/iptables` | The files with rules of iptables as they were before your changes |
 | `/etc/iptables/…` or `/etc/sysconfig/iptables` and `ip6tables` | Only if you changed rules of iptables here |
 | `/var/lib/tux-crew/turned-off` | The names of system services that you turned off on the page Task Manager, so that you find them again |
 | `/etc/tmpfiles.d/tux-crew-battery.conf` | Only if you chose where charging stops |
-| `/etc/apparmor.d/tux-crew.*`, links in `/etc/apparmor.d/force-complain` | Only exceptions and "only log" that you chose under Blocked programs. For SELinux, its own tools keep the switches |
+| `/etc/apparmor.d/tux-crew.*`, links in `/etc/apparmor.d/force-complain` | Only exceptions and "only log" that you chose under Blocked programs. For SELinux, its own tools keep the switches, `/etc/selinux/config` says that it stays on, and `/.autorelabel` is there until the next start if you let all labels be made anew |
 | `~/.config/mimeapps.list` | Only the choices that you made under Default apps |
-| `localconfig.vdf`, `shortcuts.vdf` and `config.vdf` in Steam's folder | Only the launch options and versions of Proton that you changed under Gaming. Beside each is the file as it was before, with the ending `.before-tux-crew` |
-| `compatibilitytools.d` in Steam's folder | Only the versions of GE-Proton that you downloaded under Gaming |
+| `localconfig.vdf`, `shortcuts.vdf` and `config.vdf` in Steam's folder | Only the launch options and compatibility tools that you changed under Gaming. Beside each is the file as it was before, with the ending `.before-tux-crew` |
+| `compatibilitytools.d` in Steam's folder, and the folders of Lutris, Heroic and Bottles for such tools | Only the compatibility tools that you downloaded under Gaming |
 | `/.tux-crew/before`, and an entry in the menu at the start | Only after the whole system was set back, until you delete the other system |
 | `<name of the app>.previous` | Beside the app after an update, until the new version was open once |
 
@@ -539,7 +640,7 @@ sudo systemctl disable --now tux-crew-$(id -u).timer
 sudo rm -f /etc/systemd/system/tux-crew-$(id -u).{service,timer} /var/lib/systemd/timers/stamp-tux-crew-$(id -u).timer
 sudo rm -r /var/lib/tux-crew/$(id -u)
 sudo rm -f /var/lib/tux-crew/turned-off /etc/tmpfiles.d/tux-crew-battery.conf
-sudo rm -rf /var/lib/tux-crew/{removed-sources,nftables,iptables}       # old files of software sources, and rules of the firewall from before your changes
+sudo rm -rf /var/lib/tux-crew/{removed-sources,new-source,nftables,iptables}       # old files of software sources, and rules of the firewall from before your changes
 sudo rmdir /var/lib/tux-crew       # says no when another user has a schedule as well
 sudo systemctl daemon-reload
 
@@ -566,11 +667,15 @@ Not tested at all, or only with stand-ins:
 
 - Any real ARM computer. The file for ARM ran in an emulator, which has the kernel and the hardware of the PC below it. What the app shows of a Raspberry Pi's processor, heat and board was tried with made-up files. Raspberry Pi OS, Fedora Asahi Remix and Arch Linux ARM were not tried.
 - A real report of `nvidia-smi`. The page ran against one that was written from NVIDIA's documentation.
-- Real firmware updates, Snap, and the NVIDIA rebuild.
+- Real firmware updates, and the NVIDIA rebuild.
+- Installing, removing and changing Snap apps. Looking for them ran against Snap's real store on Ubuntu 26.04. A Flatpak app was installed from the real Flathub on Ubuntu 26.04 and Fedora 45.
 - The way back with the whole system on a real PC. It ran with real restarts in a virtual machine with Fedora 45, without an encrypted disk, without NVIDIA and without a desktop.
 - The firewall on a real network. firewalld, ufw and nftables ran for real in a copy of Ubuntu 24.04, and Fedora's own version of ufw only as a stand-in. iptables ran for real in copies of Ubuntu 24.04 (both kinds), Arch Linux, Manjaro and Fedora 45, and with IPv6 only on an emulated ARM PC with Debian 13. The rules of Docker, fail2ban and others there were made by hand, the way these programs make them.
 - Real printers, the self-test of a real drive, real browser profiles with extensions, and Docker. They ran against stand-ins and made-up files.
-- The page Gaming with a real Steam. Its files were made by hand, the way Steam writes them, and GE-Proton came from a made-up GitHub.
+- The page Gaming with a real Steam, Lutris, Heroic or Bottles. Their files were made by hand, the way these programs write them. The compatibility tools came from made-up copies of the projects' pages.
+- A real USB stick. Writing one ran on emulated PCs with Debian 13, Fedora 45 and Ubuntu 26.04, with a stick that only exists there.
+- Playing a video. The packages with the codecs came from the real sources in copies of Fedora 45, Debian 13, Arch and both kinds of openSUSE.
+- Moving to a real new PC. A list went from one copy of a system to another, with real sources, on Fedora 45, Debian 13, Arch and openSUSE Tumbleweed.
 - The schedule's real timers on anything but Ubuntu 24.04 and 26.04. For Fedora, SELinux's rules were read but not tried.
 - Real drives that are mounted, unlocked or taken away, real Wi-Fi, a real Bluetooth radio, OpenVPN files with the real plugin, battery limits, a real TPM.
 - SELinux and AppArmor on a running system: the page ran against recorded messages and made-up tools. Real tools and rules were not there.

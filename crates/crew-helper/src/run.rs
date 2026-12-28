@@ -181,7 +181,14 @@ impl Helper {
         };
         command.env("DNF5_FORCE_INTERACTIVE", "0").process_group(0);
         self.types_command(cmd);
-        let Ok(mut child) = start(command.stdout(self.out.stdio()).stderr(self.out.stdio())) else { return NOT_THERE };
+        let mut child = match start(command.stdout(self.out.stdio()).stderr(self.out.stdio())) {
+            Ok(child) => child,
+            Err(e) => {
+                self.types(Typed::Ended(None));
+                self.out.line(format!("{}: {}", cmd[0], crew_base::text::reason(&e)));
+                return NOT_THERE;
+            }
+        };
         let end = Instant::now() + Duration::from_secs_f64(self.limit);
         let code = self.wait_until(&mut child, &|| Instant::now() >= end);
         self.types(Typed::Ended(None));

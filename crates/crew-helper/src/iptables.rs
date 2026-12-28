@@ -423,6 +423,25 @@ fn script(before: &[Table], after: &[Table], by: By) -> Vec<(String, String)> {
     all
 }
 
+/// How the rules of a chain become others, in lines for the user: "- " and "+ " before what goes and comes. "^ " and "v " before one that is there
+/// already and comes to stand in front of or behind the one in the line after it.
+pub fn changed(old: &[Rule], new: &[Rule]) -> Vec<String> {
+    let (stay, come) = staying(old, new);
+    let mut out: Vec<&str> = old.iter().zip(&stay).filter(|(_, stays)| !*stays).map(|(r, _)| r.text.as_str()).collect();
+    let (mut added, mut moved) = (vec![], vec![]);
+    for (n, rule) in new.iter().enumerate().filter(|(n, _)| !come[*n]) {
+        let Some(at) = out.iter().position(|text| *text == rule.text) else {
+            added.push(format!("+ {}", rule.text));
+            continue;
+        };
+        // the same one at another place
+        out.remove(at);
+        let other = new.get(n + 1).map(|next| ("^", next)).or_else(|| Some(("v", new.get(n.checked_sub(1)?)?)));
+        moved.extend(other.into_iter().flat_map(|(side, other)| [format!("{side} {}", rule.text), format!("  {}", other.text)]));
+    }
+    out.iter().map(|text| format!("- {text}")).chain(added).chain(moved).collect()
+}
+
 /// What is different, in lines for the user.
 fn told(ip: Ip, before: &[Table], after: &[Table]) -> Told {
     let mut found = vec![];
@@ -441,21 +460,7 @@ fn told(ip: Ip, before: &[Table], after: &[Table]) -> Told {
             {
                 lines.extend([format!("- policy {}", policy(x)), format!("+ policy {}", policy(y))]);
             }
-            let (a, b) = (a.map_or(&[][..], |c| &c.rules), b.map_or(&[][..], |c| &c.rules));
-            let (stay, come) = staying(a, b);
-            let mut out: Vec<&str> = a.iter().zip(&stay).filter(|(_, stays)| !*stays).map(|(r, _)| r.text.as_str()).collect();
-            let (mut new, mut moved) = (vec![], vec![]);
-            for (n, rule) in b.iter().enumerate().filter(|(n, _)| !come[*n]) {
-                let Some(at) = out.iter().position(|text| *text == rule.text) else {
-                    new.push(format!("+ {}", rule.text));
-                    continue;
-                };
-                // the same one at another place
-                out.remove(at);
-                let other = b.get(n + 1).map(|next| ("^", next)).or_else(|| Some(("v", b.get(n.checked_sub(1)?)?)));
-                moved.extend(other.into_iter().flat_map(|(side, other)| [format!("{side} {}", rule.text), format!("  {}", other.text)]));
-            }
-            lines.extend(out.iter().map(|text| format!("- {text}")).chain(new).chain(moved));
+            lines.extend(changed(a.map_or(&[], |c| &c.rules), b.map_or(&[], |c| &c.rules)));
             if !lines.is_empty() {
                 found.push((ip, format!("{name} {}", chain.name), lines));
             }
@@ -632,7 +637,7 @@ impl Helper {
 
     /// What comes out of a file with rules, the way iptables writes it itself.
     fn iptables_loaded(&self, ip: Ip, path: &str, text: &str) -> Result<Vec<Table>, String> {
-        let (pc, path) = (self.pc.clone(), self.pc.path(path).display().to_string());
+        let (pc, path) = (self.pc_apart(), self.pc.path(path).display().to_string());
         let sets = sets(&iptables::words(text));
         let ran = apart(move || {
             make_sets(&pc, ip, &sets);
@@ -647,7 +652,7 @@ impl Helper {
 
     /// A rule of the user the way iptables writes it itself. With several addresses in it, it becomes more than one.
     fn iptables_written(&self, side: &Side, name: &str, chain: &str, words: &[String]) -> Result<Vec<Rule>, i32> {
-        let (pc, ip) = (self.pc.clone(), side.ip);
+        let (pc, ip) = (self.pc_apart(), side.ip);
         let others: Vec<String> = table(&side.tables, name).iter().flat_map(|t| &t.chains).filter(|c| !is_first(c)).map(|c| c.name.clone()).collect();
         let sets = sets(words);
         let ran = apart(move || {

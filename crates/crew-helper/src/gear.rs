@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! For the pages Power, Drives, and Date and time: what only root can see or set there.
+//! For the pages Power, Drives, and Date & Time: what only root can see or set there.
 
 use std::path::Path;
 
@@ -82,11 +82,15 @@ pub fn battery_limit(h: &mut Helper, words: &[&str]) -> Step {
         let _ = std::fs::write(h.pc.path(&begins), begin.to_string());
     }
     let before = began(h, name).or(begun);
+    // the point where charging begins only stays lower when the limit is taken
+    let undo = || drop(begun.map(|begun| std::fs::write(h.pc.path(&begins), begun.to_string())));
     if let Err(e) = std::fs::write(h.pc.path(&file), limit.to_string()) {
+        undo();
         return h.end(ended::FAILED, text::reason(&e));
     }
     let real = h.pc.word(&file);
     if real != limit.to_string() {
+        undo();
         return h.end(ended::FAILED, format!("The battery took {real} % instead."));
     }
     if limit == 100

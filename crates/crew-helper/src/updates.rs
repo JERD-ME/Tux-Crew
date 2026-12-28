@@ -13,10 +13,12 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 
 use crate::helper::{Helper, Step};
+use crate::installs::KEEP_SETTINGS;
 use crate::run::end_group;
 
 /// So long a cancelled download may clean up after itself.
 const PATIENCE: Duration = Duration::from_secs(20);
+const UPDATES: &str = "The updates";
 
 /// How much is in a folder.
 fn bytes(folder: &Path) -> u64 {
@@ -61,27 +63,38 @@ fn fetch(h: &mut Helper, folder: &str, cmd: &[&str]) -> Step {
         },
     );
     if stopped || h.ending() {
-        return h.end(ended::STOPPED, format!("The download was cancelled. Nothing was installed.{}", newer_lists(h)));
+        return h.end(ended::STOPPED, format!("The download was cancelled. Nothing was installed.{}", newer_lists(cmd)));
     }
-    if code == 0 || h.pm == Pm::Zypper && zypper_worked(code) { Ok(()) } else { Err(ended::FAILED) }
+    let zypper = h.pm == Pm::Zypper && (zypper_worked(code) || code == SKIPPED && !cmd.contains(&"refresh"));
+    if code == 0 || zypper { Ok(()) } else { Err(ended::FAILED) }
 }
 
-/// zypper says with these that all is done, and that the PC or zypper itself should be started again.
+/// zypper says with this that all is done, but that it left out a source that it couldn't read. Its output says which one. For updates that isn't
+/// all, because those of that source are missing.
+const SKIPPED: i32 = 106;
+const SOME: &str = "Some package sources couldn't be read (see above), so updates may be missing.";
+
+/// zypper says with 102 and 103 that all is done, and that the PC or zypper itself should be started again.
 pub fn zypper_worked(code: i32) -> bool {
     matches!(code, 0 | 102 | 103)
 }
 
-/// pacman reads the new lists first. From then on it installs what is made for the updates.
-fn newer_lists(h: &Helper) -> &'static str {
-    if h.pm == Pm::Pacman {
+/// The same for packages that were named: they are what they should be, also when it had to leave out a source.
+pub fn zypper_did(code: i32) -> bool {
+    zypper_worked(code) || code == SKIPPED
+}
+
+/// For updates, pacman reads the new lists first. From then on it installs what is made for the updates.
+fn newer_lists(cmd: &[&str]) -> &'static str {
+    if cmd.contains(&"-Syuw") {
         " pacman may know the newer versions already, so install the updates before you install anything else with it."
     } else {
         ""
     }
 }
 
-/// The same with a second try, because the next one often gets a better mirror.
-fn download(h: &mut Helper, folder: &str, cmd: &[&str]) -> Step {
+/// The same with a second try, because the next one often gets a better mirror. what: "The updates".
+pub fn download(h: &mut Helper, folder: &str, cmd: &[&str], what: &str) -> Step {
     h.tell("PHASE", "download");
     let mut end = fetch(h, folder, cmd);
     if end == Err(ended::FAILED) {
@@ -91,12 +104,12 @@ fn download(h: &mut Helper, folder: &str, cmd: &[&str]) -> Step {
     if end == Err(ended::FAILED) {
         return h.end(
             ended::NOT_LOADED,
-            format!("The updates couldn't be downloaded, so nothing was installed. The lines above say why.{}", newer_lists(h)),
+            format!("{what} couldn't be downloaded, so nothing was installed. The lines above say why.{}", newer_lists(cmd)),
         );
     }
     end?;
     if h.ending() {
-        return h.end(ended::STOPPED, format!("The download was cancelled. Nothing was installed.{}", newer_lists(h)));
+        return h.end(ended::STOPPED, format!("The download was cancelled. Nothing was installed.{}", newer_lists(cmd)));
     }
     h.tell("PHASE", "install");
     h.say("Downloading is done. Installing what is new.");
@@ -111,6 +124,7 @@ fn zypper_verb(h: &Helper) -> &'static str {
 }
 
 /// What the updates would change, for the only package manager that tells nobody but root. It installs nothing.
+/// PARTLY: a source couldn't be read, so something may be missing.
 pub fn preview_upgrade(h: &mut Helper, _: &[&str]) -> Step {
     h.alone()?;
     if h.pm != Pm::Zypper {
@@ -119,7 +133,11 @@ pub fn preview_upgrade(h: &mut Helper, _: &[&str]) -> Step {
     let verb = zypper_verb(h);
     let code =
         h.show_code(&["zypper", "--non-interactive", "--no-refresh", "--xmlout", verb, "--auto-agree-with-licenses", "--dry-run", "--details"]);
-    if zypper_worked(code) { Ok(()) } else { Err(ended::FAILED) }
+    match code {
+        SKIPPED => Err(ended::PARTLY),
+        code if zypper_worked(code) => Ok(()),
+        _ => Err(ended::FAILED),
+    }
 }
 
 /// Room for one more kernel in /boot, with its start disk and what dracut needs meanwhile.
@@ -138,7 +156,7 @@ pub fn upgrade(h: &mut Helper, _: &[&str]) -> Step {
                 return h.end(ended::HELD, format!("{start}{text}"));
             }
             let all: &[&str] = if two { &["--setopt=installonly_limit=0"] } else { &[] };
-            download(h, cache, &[&["dnf", "-y"], all, &["upgrade", "--refresh", "--downloadonly"]].concat())?;
+            download(h, cache, &[&["dnf", "-y"], all, &["upgrade", "--refresh", "--downloadonly"]].concat(), UPDATES)?;
             h.step(&[&["dnf", "-y", "-C"], all, &["upgrade"]].concat())
         }
         Pm::Apt => {
@@ -148,17 +166,15 @@ pub fn upgrade(h: &mut Helper, _: &[&str]) -> Step {
             if lists == Err(ended::STOPPED) {
                 return lists;
             }
-            download(h, "/var/cache/apt/archives", &["apt-get", "-y", "--download-only", "upgrade", "--with-new-pkgs"])?;
-            // files of settings that you have changed stay as they are
-            let settings = ["-o", "Dpkg::Options::=--force-confdef", "-o", "Dpkg::Options::=--force-confold"];
-            h.step(&[&["apt-get", "-y"], &settings[..], &["upgrade", "--with-new-pkgs"]].concat())?;
+            download(h, "/var/cache/apt/archives", &["apt-get", "-y", "--download-only", "upgrade", "--with-new-pkgs"], UPDATES)?;
+            h.step(&[&["apt-get", "-y"], &KEEP_SETTINGS[..], &["upgrade", "--with-new-pkgs"]].concat())?;
             if lists.is_err() {
-                return h.end(ended::FAILED, "Some package sources couldn't be read (see above), so updates may be missing.");
+                return h.end(ended::FAILED, SOME);
             }
             Ok(())
         }
         Pm::Pacman => {
-            download(h, "/var/cache/pacman/pkg", &["pacman", "-Syuw", "--noconfirm"])?;
+            download(h, "/var/cache/pacman/pkg", &["pacman", "-Syuw", "--noconfirm"], UPDATES)?;
             h.step(&["pacman", "-Su", "--noconfirm"])
         }
         Pm::Zypper => {
@@ -171,9 +187,17 @@ pub fn upgrade(h: &mut Helper, _: &[&str]) -> Step {
                 }
                 other => other?,
             }
-            download(h, "/var/cache/zypp/packages", &["zypper", "--non-interactive", verb, "--auto-agree-with-licenses", "--download-only"])?;
-            let code = h.run_code(&["zypper", "--non-interactive", verb, "--auto-agree-with-licenses"]);
-            if zypper_worked(code) { Ok(()) } else { Err(ended::FAILED) }
+            download(
+                h,
+                "/var/cache/zypp/packages",
+                &["zypper", "--non-interactive", verb, "--auto-agree-with-licenses", "--download-only"],
+                UPDATES,
+            )?;
+            match h.run_code(&["zypper", "--non-interactive", verb, "--auto-agree-with-licenses"]) {
+                SKIPPED => h.end(ended::FAILED, SOME),
+                code if zypper_worked(code) => Ok(()),
+                _ => Err(ended::FAILED),
+            }
         }
         Pm::None => h.unsupported(),
     }
@@ -296,10 +320,12 @@ mod tests {
         assert!(said.contains("That didn't work. Trying once more.") && said.contains("so nothing was installed") && !said.contains("-Su "));
         let (_b, mut h) = with(Pm::Pacman); // there is no pacman at all
         assert_eq!(h.act("upgrade"), Err(ended::NOT_LOADED));
-        let (b, mut h) = with(Pm::Zypper);
-        b.program("zypper", "echo \"RAN $*\"; case \"$*\" in *refresh*) exit 4 ;; esac");
-        assert_eq!(h.act("upgrade"), Err(ended::NOT_LOADED));
-        assert!(b.said().ends_with("Not every package source could be read, so nothing was installed. The lines above say which.\n"));
+        for code in [4, 106] {
+            let (b, mut h) = with(Pm::Zypper);
+            b.program("zypper", &format!("echo \"RAN $*\"; case \"$*\" in *refresh*) exit {code} ;; esac"));
+            assert_eq!(h.act("upgrade"), Err(ended::NOT_LOADED));
+            assert!(b.said().ends_with("Not every package source could be read, so nothing was installed. The lines above say which.\n"));
+        }
     }
 
     #[test]
@@ -307,6 +333,12 @@ mod tests {
         let (b, mut h) = with(Pm::Zypper);
         b.program("zypper", "case \"$*\" in *refresh*|*download-only*) exit 0 ;; esac; exit 102");
         assert_eq!(h.act("upgrade"), Ok(())); // done, please reboot
+        // a source stopped to answer meanwhile
+        b.program("zypper", "echo \"RAN $*\"; case \"$*\" in *' refresh') exit 0 ;; esac; exit 106");
+        assert_eq!(h.act("upgrade"), Err(ended::FAILED));
+        let said = b.said();
+        assert!(said.contains("RAN --non-interactive update --auto-agree-with-licenses\n") && said.ends_with(&format!("{SOME}\n")), "{said}");
+        assert_eq!(h.act("preview-upgrade"), Err(ended::PARTLY));
         let (b, mut h) = with(Pm::Apt);
         b.program("apt-get", "echo \"RAN $*\"; case \"$*\" in *' update') exit 100 ;; esac");
         assert_eq!(h.act("upgrade"), Err(ended::FAILED)); // the others are installed

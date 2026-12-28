@@ -8,6 +8,7 @@ use std::net::IpAddr;
 use std::path::Path;
 use std::sync::LazyLock;
 
+use crew_base::typed::without_passwords;
 use regex::Regex;
 
 use crate::odd;
@@ -156,9 +157,9 @@ fn authority(address: &str) -> Option<(usize, usize)> {
     Some((begin, address[begin..].find(['/', '?', '#']).map_or(address.len(), |n| begin + n)))
 }
 
-/// Without the name and password that some have in them.
-fn bare(address: &str) -> String {
-    let address = address.trim();
+/// Without the name, the password and the key that some have in them.
+pub fn bare(address: &str) -> String {
+    let address = &without_passwords(address.trim())[..];
     match authority(address).and_then(|(begin, end)| Some((begin, begin + address[begin..end].rfind('@')? + 1))) {
         Some((begin, end)) => format!("{}{}", &address[..begin], &address[end..]),
         None => address.into(),
@@ -181,7 +182,7 @@ fn says_no(value: &str) -> bool {
     ["0", "no", "false", "off", "without", "disable"].iter().any(|word| value.trim().eq_ignore_ascii_case(word))
 }
 
-fn says_yes(value: &str) -> bool {
+pub fn says_yes(value: &str) -> bool {
     ["1", "yes", "true", "on", "with", "enable"].iter().any(|word| value.trim().eq_ignore_ascii_case(word))
 }
 
@@ -212,7 +213,7 @@ pub fn dnf(text: &str) -> Vec<Source> {
 }
 
 /// The parts of a file such as those of zypper, each with its name. Lines with a space in front belong to the one before.
-fn sections(text: &str) -> Vec<(String, HashMap<String, String>)> {
+pub fn sections(text: &str) -> Vec<(String, HashMap<String, String>)> {
     let mut found: Vec<(String, HashMap<String, String>)> = vec![];
     let mut last = String::new();
     for line in text.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with(['#', ';'])) {
@@ -255,7 +256,7 @@ fn with_files(pc: &Pc, found: Vec<Source>) -> Vec<Source> {
 
 const DNF_FILES: &str = "/etc/yum.repos.d";
 /// Where distributions put their own ones, for dnf 5. Those belong to packages.
-const DNF_FIXED: [&str; 2] = ["/etc/distro.repos.d", "/usr/share/dnf5/repos.d"];
+pub const DNF_FIXED: [&str; 2] = ["/etc/distro.repos.d", "/usr/share/dnf5/repos.d"];
 
 /// dnf 4 without its extra commands, as on a small RHEL, can't be asked. It couldn't turn a source on or off either.
 fn dnf_files(pc: &Pc) -> Vec<Source> {
@@ -286,7 +287,7 @@ fn repo_files(pc: &Pc, folder: &str, tool: Tool) -> Vec<Source> {
 }
 
 /// "" when it can't be read.
-fn read_file(file: &Path) -> String {
+pub fn read_file(file: &Path) -> String {
     std::fs::read(file).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default()
 }
 
@@ -693,6 +694,7 @@ name = Two
             assert!(!ours(address), "{address}");
         }
         assert_eq!(bare(" https://me:p@ss@evil.example/a@b "), "https://evil.example/a@b");
+        assert_eq!(bare("https://example.org/a?x=1&token=word"), "https://example.org/a?x=1&token=…");
         let odd = Source::new(Tool::Dnf, "x", "a\u{202e}b\n\x1b[1m", "http://a/\x07");
         assert_eq!((&odd.name[..], &odd.address[..]), ("a b [1m", "http://a/"));
     }

@@ -145,7 +145,7 @@ fn collect(file: &str, code: &str) -> (Vec<Text>, Vec<String>) {
             }
             // the names of the pages, and of the groups of them
             Letters(text) if file.ends_with("pages/mod.rs") || file.ends_with("/menu.rs") => {
-                let loud = |c: char| c.is_ascii_uppercase() || matches!(c, ' ' | '-');
+                let loud = |c: char| c.is_ascii_uppercase() || matches!(c, ' ' | '-' | '&');
                 // one that is written in its own way is in the texts of `words` already
                 if text.len() > 2 && text.chars().all(loud) && words::page_name(text) == words::capital(text) {
                     add(&words::capital(text), None);

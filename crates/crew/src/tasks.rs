@@ -669,13 +669,12 @@ fn find_program(name: &OsStr, env: &BTreeMap<OsString, OsString>, folder: &Path)
 pub fn how_to_start(pc: &Pc, group: &Group) -> Result<Start, String> {
     for (by, app) in [("flatpak", &group.flatpak), ("snap", &group.snap)] {
         if let Some(app) = app {
-            // not the one for commands whose answers are read: that one is in English
-            let mut env = pc.child_env();
-            for name in ["LC_ALL", "LANGUAGE"] {
-                env.remove(OsStr::new(name));
-                env.extend(pc.env(name).map(|value| (name.into(), value.into())));
-            }
-            return Ok(Start { command: [by, "run", app].map(OsString::from).to_vec(), env, folder: "/".into(), unit: String::new() });
+            return Ok(Start {
+                command: [by, "run", app].map(OsString::from).to_vec(),
+                env: pc.env_of_user(),
+                folder: "/".into(),
+                unit: String::new(),
+            });
         }
     }
     let unknown = || tr!("It doesn't say how it was started, so it can't be started again from here.");

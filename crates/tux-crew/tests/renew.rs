@@ -181,7 +181,7 @@ fn the_same_button_checks_the_tools() {
     rig.frames(2);
     let listed = rig.output();
     assert!(
-        listed.contains("firewalld 2.4.1-1.fc45 (Firewall, dnf)") && listed.contains("Flatpak 1.18.2-1.fc45 -> 1.18.3-1.fc45 (Apps, dnf)"),
+        listed.contains("firewalld 2.4.1-1.fc45 (Firewall, dnf)") && listed.contains("Flatpak 1.18.2-1.fc45 -> 1.18.3-1.fc45 (Installed apps, dnf)"),
         "{listed}"
     );
     rig.picture("tools-listed");

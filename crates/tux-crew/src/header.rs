@@ -47,15 +47,11 @@ pub fn show(ui: &mut Ui, system: &System, section: &str, page: Option<&str>, sta
     let window = ui.ctx().content_rect().height();
     ui.horizontal_top(|ui| {
         let high = (window / 8.0).round().clamp(look.px(72.0), look.px(100.0));
-        if look.retro {
-            logo::show(ui, &look, section, high);
-            ui.add_space(look.px(4.0));
-        }
+        logo::show(ui, &look, section, high);
+        ui.add_space(look.px(4.0));
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            if look.retro {
-                ui.add_space(((high - look.line * 3.6) / 2.0).max(0.0));
-            }
+            ui.add_space(((high - look.line * 3.6) / 2.0).max(0.0));
             kit::flow(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = look.px(16.0);
                 ui.label(RichText::new(look.loud(names::NAME)).font(FontId::new(look.letters * 1.6, look.strong().family)).color(s.hi));

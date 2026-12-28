@@ -81,6 +81,17 @@ pub fn preview(h: &mut Helper, _: &[&str]) -> Step {
         return h.unsupported();
     }
     h.ask(&["fwupdmgr", "refresh"]); // says no when it did so recently
+    let found = there(h)?;
+    for u in &found {
+        let note = u.why.as_ref().map(|why| format!(". Note: {why}")).unwrap_or_default();
+        h.say(format!("{}: {} to {}{note}", u.name, u.old, u.new));
+    }
+    h.shown.put("firmware", List::Firmware(found));
+    Ok(())
+}
+
+/// What fwupd would install now.
+fn there(h: &Helper) -> Result<Vec<Update>, i32> {
     let said = h.ask(&["fwupdmgr", "get-updates", "--no-metadata-check", "--json"]);
     let disks = h.ask(&["lsblk", "-no", "FSTYPE"]);
     let named = ["/etc/crypttab", "/proc/cmdline"].iter().any(|file| h.pc.read(file).is_some_and(|text| text.contains("tpm2")));
@@ -91,13 +102,7 @@ pub fn preview(h: &mut Helper, _: &[&str]) -> Step {
         2 => Some(vec![]), // nothing to do
         _ => None,
     };
-    let Some(found) = found else { return h.end(ended::FAILED, "The firmware service didn't answer.") };
-    for u in &found {
-        let note = u.why.as_ref().map(|why| format!(". Note: {why}")).unwrap_or_default();
-        h.say(format!("{}: {} to {}{note}", u.name, u.old, u.new));
-    }
-    h.shown.put("firmware", List::Firmware(found));
-    Ok(())
+    found.map_or_else(|| h.end(ended::FAILED, "The firmware service didn't answer."), Ok)
 }
 
 impl Helper {
@@ -112,6 +117,10 @@ pub fn install(h: &mut Helper, alone: bool) -> Step {
     if h.on_battery() {
         let text = "Needs you: no firmware was installed, because the PC runs on battery. Plug in the charger first.";
         return h.end(ended::HELD, text);
+    }
+    // it takes the newest one that it knows, and it can have heard of another one since then
+    if !found.is_empty() && there(h)? != found {
+        return h.end(CHANGED, "Stopped: the list changed since you approved it. Nothing was installed. Try again to see the new list.");
     }
     let (mut end, mut did, mut held, mut waiting) = (Ok(()), false, false, false);
     for u in found.iter().filter(|u| u.id.len() == 40 && u.id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))) {
@@ -251,6 +260,12 @@ mod tests {
         assert_eq!((h.act("firmware"), b.said()), (Err(CHANGED), "Refused: this list was not shown first.\n".into()));
         assert_eq!((h.act("preview-firmware"), b.said()), (Ok(()), "SSD: 1.0 to 2.0\n".into()));
         assert_eq!((h.act("firmware"), h.act("firmware")), (Ok(()), Err(CHANGED)));
+        // fwupd has heard of a newer one since then
+        assert_eq!(h.act("preview-firmware"), Ok(()));
+        b.said();
+        b.pc.put("/json", json!({"Devices": [device("SSD", &[], json!({"Version": "3.0"}), json!({}))]}).to_string());
+        let (end, said) = (h.act("firmware"), b.said());
+        assert!(end == Err(CHANGED) && said.starts_with("Stopped: the list changed") && !said.contains("RAN"), "{said}");
         let mut strange = plain("SSD", &[]);
         strange["DeviceId"] = json!("x; reboot");
         assert!(!installs(true, &[strange], 0, "").1.contains("RAN"));

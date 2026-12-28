@@ -222,13 +222,13 @@ pub fn about(section: &str) -> String {
             "The check-up, help when something is wrong, repairs for sound, network and more, why programs crashed, and what the system wrote down."
         ),
         "JANITOR" => tr!(
-            "Traces of apps and browsers, what photos tell about you, large files, files that are there more than once, what containers and developer tools keep, and your apps."
+            "Traces of apps and browsers, what photos tell about you, large files, files that are there more than once, what containers and developer tools keep, and your apps: which are there, new ones, and where they come from."
         ),
         "GUARD" => tr!(
-            "How well the PC is protected, virus scan, programs that were blocked, browser extensions, firewall, who can get in, where software comes from, and what must never be touched."
+            "How well the PC is protected, virus scan, programs that were blocked, browser extensions, firewall, who can get in, and what must never be touched."
         ),
         "WATCHMAN" => tr!("What is running, what is inside your PC, how it does over time, and alerts."),
-        "MECHANIC" => tr!("What starts by itself or at set times, which app opens what, the games of Steam, power, and drives."),
+        "MECHANIC" => tr!("What starts by itself or at set times, which app opens what, games, power, and drives."),
         "OPERATOR" => tr!("The network and where it fails, Bluetooth, printers, and the clock."),
         "BUTLER" => tr!("Runs steps by itself or several with one click, makes backups, and keeps a history of all runs."),
         _ => String::new(),
@@ -239,11 +239,11 @@ pub fn about(section: &str) -> String {
 pub fn pages(useful: impl Fn(&'static str) -> bool) -> Vec<(&'static str, &'static str)> {
     let all = [
         ("DOCTOR", &["CHECK-UP", "FIX SOMETHING", "CRASHES AND LOGS"][..]),
-        ("JANITOR", &["PRIVACY", "FILES", "UNINSTALL"]),
-        ("GUARD", &["SECURITY", "FIREWALL", "ACCOUNTS", "SOFTWARE SOURCES", "NEVER TOUCH"]),
+        ("JANITOR", &["PRIVACY", "FILES", "APPS & SOURCES"]),
+        ("GUARD", &["SECURITY", "FIREWALL", "ACCOUNTS", "NEVER TOUCH"]),
         ("WATCHMAN", &["TASK MANAGER", "SYSTEM INFO", "ALERTS"]),
         ("MECHANIC", &["STARTUP", "GAMING", "POWER", "DRIVES"]),
-        ("OPERATOR", &["CONNECTIONS", "DATE AND TIME"]),
+        ("OPERATOR", &["CONNECTIONS", "DATE & TIME"]),
         ("BUTLER", &["SCHEDULE", "BACKUPS", "HISTORY"]),
         ("", &["SETTINGS"]),
     ];

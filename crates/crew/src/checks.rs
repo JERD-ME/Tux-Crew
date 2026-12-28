@@ -20,7 +20,7 @@ use crate::system::{Pm, System, has_systemd, kernel};
 use crate::tasks::unit_name;
 use crate::text::{Version, clean_line, human};
 use crate::words::some_of;
-use crate::{backups, crashes, drivers, hwinfo, live, names, overview, power, preview, support, tr, trim, trn};
+use crate::{backups, crashes, drivers, hwinfo, live, names, overview, power, preview, support, tools, tr, trim, trn};
 
 /// None: it makes no sense on this PC.
 pub type Check = fn(&Pc, &System) -> Option<Report>;
@@ -98,7 +98,7 @@ fn restart_reason(pc: &Pc, system: &System, running: &str) -> Option<String> {
         .iter()
         .filter(|d| d.join("modules.dep").exists())
         .filter_map(|d| Some(d.file_name()?.to_string_lossy().into_owned()))
-        .filter(|name| !name.ends_with("+debug"))
+        .filter(|name| name == running || !name.ends_with("+debug"))
         .collect();
     if pc.exists("/run/reboot-required") {
         return Some(tr!("Updates are waiting for a restart"));
@@ -345,11 +345,12 @@ pub fn check_logs(pc: &Pc) -> Option<Report> {
     if !pc.have("journalctl") {
         return None;
     }
-    let (mut lines, mut slow) = (vec![], false);
+    let (mut lines, mut silent) = (vec![], false);
     let mut ask = |cmd: &[&str]| {
         let (code, out) = pc.run(cmd);
-        slow |= code == TOO_SLOW;
-        (code != TOO_SLOW).then_some(out)
+        let nothing = code == TOO_SLOW || code != 0 && out.trim().is_empty();
+        silent |= nothing;
+        (!nothing).then_some(out)
     };
     let mut top = |title: String, which: &[&str]| {
         let more = ["-o", "json", "--output-fields=MESSAGE", "--all", "--no-pager"];
@@ -367,7 +368,7 @@ pub fn check_logs(pc: &Pc) -> Option<Report> {
     let kernel = top(tr!("Kernel errors:"), &["-k", "-p", "3"]);
     let mut crashes = Tally::default();
     let records = crashes::records(pc, 7, false);
-    slow |= records.slow;
+    silent |= records.slow;
     records.crashes.into_iter().for_each(|c| crashes.add(c.name));
     let recorded = crashes::are_recorded(pc) || !crashes.is_empty();
     if !recorded {
@@ -383,8 +384,8 @@ pub fn check_logs(pc: &Pc) -> Option<Report> {
     let (mark, summary) = if n >= 5 {
         let names = crashes.most(3).into_iter().map(|(name, c)| format!("{name} x{c}")).collect::<Vec<_>>().join(", ");
         (Mark::Warn, tr!("{n} program crashes this week: {names}. The page \"Crashes and logs\" explains them", n, names))
-    } else if slow {
-        (Mark::Info, tr!("Not checked: the system log didn't answer in time"))
+    } else if silent {
+        (Mark::Info, tr!("Not checked: the system log didn't answer"))
     } else if !sees_all(pc) {
         (Mark::Info, tr!("Your account can only see its own programs' errors, not the system's"))
     } else if !recorded {
@@ -425,8 +426,7 @@ pub fn check_packages(pc: &Pc, system: &System) -> Report {
             tr!("Can't look for updates without your password")
         }
         None => {
-            let never = system.pm == Pm::Zypper || system.pm == Pm::Apt && preview::looked(pc).is_none();
-            let text = if never { preview::never() } else { preview::offline() };
+            let text = tools::silence(pc, system.pm).0;
             lines.push(text.clone());
             text
         }
@@ -748,7 +748,9 @@ mod tests {
     #[test]
     fn a_log_that_does_not_answer_is_not_one_without_errors() {
         let r = check_logs(&with_log(&[("journalctl", TOO_SLOW, "")]).0).unwrap();
-        assert_eq!((r.status, &r.summary[..]), (Mark::Info, "Not checked: the system log didn't answer in time"));
+        assert_eq!((r.status, &r.summary[..]), (Mark::Info, "Not checked: the system log didn't answer"));
+        // it can also end with an error: "No journal boot entry found"
+        assert_eq!(check_logs(&with_log(&[("journalctl", 1, "")]).0).unwrap().summary, r.summary);
         assert!(r.details.contains("Kernel errors:\n  Not known") && !r.details.contains("None"), "{}", r.details);
         let r = check_logs(&pretend(&[("journalctl", 0, "")]).0).unwrap();
         assert_eq!((r.status, &r.summary[..]), (Mark::Info, "Your account can only see its own programs' errors, not the system's"));
@@ -856,6 +858,16 @@ mod tests {
         };
         assert_eq!(say(Pm::Apt, &[]), preview::never());
         assert_eq!(say(Pm::Zypper, &[]), preview::never());
+        let looked = |code, out: &'static str| {
+            let (pc, _folder) = pretend(&[("zypper", code, out)]);
+            pc.put("/var/cache/zypp/solv/main/solv", "x");
+            check_packages(&pc, &system(Pm::Zypper))
+        };
+        assert!(looked(7, "").summary.contains("Zypper didn't answer"));
+        // a source that couldn't be read doesn't hide the others
+        let some = looked(106, "S | Repository | Name | Current | Available | Arch\n--+--\nv | Main | bash | 5.2-1 | 5.2-2 | x86_64");
+        assert!(some.summary == "1 update waiting" && some.details.contains("bash 5.2-2") && some.details.contains(&preview::some_sources()));
+        assert_eq!(looked(106, "").summary, preview::some_sources());
         assert_eq!(say(Pm::Dnf, &[]), preview::offline());
         assert_eq!(say(Pm::Pacman, &[]), "Can't look for updates without your password");
         assert_eq!(say(Pm::Pacman, &[("checkupdates", 1, "")]), preview::offline());

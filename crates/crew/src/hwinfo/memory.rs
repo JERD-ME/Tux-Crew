@@ -2,9 +2,14 @@
 //! The pages about the memory: how much there is, what is in each slot, and what the modules were sold with.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
 
 use super::machine::{dmi_blocks, filler};
 use super::*;
+use crate::text::bytes_without_escapes;
 
 /// What is known about one slot, by the names that dmidecode uses.
 pub type Slot = HashMap<String, String>;
@@ -157,6 +162,37 @@ pub fn meminfo(pc: &Pc) -> HashMap<String, u64> {
     pc.read("/proc/meminfo").unwrap_or_default().lines().filter_map(line).collect()
 }
 
+/// A partition, a file or a part of the memory that is used as swap space now.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SwapPlace {
+    pub path: PathBuf,
+    pub file: bool,
+    pub size: u64,
+    pub used: u64,
+    pub priority: String,
+}
+
+impl SwapPlace {
+    /// The name of the device in the memory that holds it compressed.
+    pub fn zram(&self) -> Option<&str> {
+        self.path.to_str()?.strip_prefix("/dev/").filter(|name| name.starts_with("zram"))
+    }
+}
+
+/// From /proc/swaps, sizes in bytes.
+pub fn swap_places(pc: &Pc) -> Vec<SwapPlace> {
+    let table = fs::read(pc.path("/proc/swaps")).unwrap_or_default();
+    let place = |row: &[u8]| {
+        let mut words = row.split(u8::is_ascii_whitespace).filter(|w| !w.is_empty());
+        let path = PathBuf::from(OsString::from_vec(bytes_without_escapes(words.next()?)));
+        let file = words.next()? == b"file";
+        let mut rest = words.map(String::from_utf8_lossy);
+        let mut size = || rest.next().and_then(|n| n.parse::<u64>().ok()).unwrap_or(0).saturating_mul(1024);
+        Some(SwapPlace { path, file, size: size(), used: size(), priority: rest.next().unwrap_or_default().into_owned() })
+    };
+    table.split(|b| *b == b'\n').skip(1).filter_map(place).collect()
+}
+
 fn overview(pc: &Pc, facts: &Facts, slots: &[Slot]) -> Page {
     let mem = meminfo(pc);
     let get = |name: &str| mem.get(name).copied();
@@ -184,12 +220,14 @@ fn overview(pc: &Pc, facts: &Facts, slots: &[Slot]) -> Page {
     let whole = get("SwapTotal");
     s.add("Size", whole.map(human));
     s.add("Used", whole.map(|n| human(n.saturating_sub(get("SwapFree").unwrap_or(0)))));
-    for line in pc.word("/proc/swaps").lines().skip(1) {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if let [name, kind, size, _, priority, ..] = parts[..] {
-            let kind = if name.contains("zram") { "compressed memory (zram)" } else { kind };
-            s.add(name, format!("{kind}, {}, priority {priority}", human(size.parse::<u64>().unwrap_or(0).saturating_mul(1024))));
-        }
+    for place in swap_places(pc) {
+        let name = place.path.to_string_lossy();
+        let kind = match place.file {
+            _ if place.zram().is_some() => "compressed memory (zram)",
+            true => "file",
+            false => "partition",
+        };
+        s.add(&*name, format!("{kind}, {}, priority {}", human(place.size), place.priority));
     }
     s.add("Swappiness", pc.word("/proc/sys/vm/swappiness"));
     let s = page.section("Large pages");

@@ -32,7 +32,7 @@ pub struct Source {
 }
 
 /// The part of the window that shows it.
-const HERE: &[&str] = &["DATE AND TIME"];
+const HERE: &[&str] = &["DATE & TIME"];
 
 fn rows(out: &str) -> impl Fn(&str) -> String + '_ {
     move |key| out.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('=')).unwrap_or_default().trim().to_string()

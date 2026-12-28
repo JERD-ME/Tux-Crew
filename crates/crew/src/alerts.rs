@@ -298,7 +298,8 @@ fn btrfs_alerts(pc: &Pc) -> Vec<Alert> {
 
 fn raid_alerts(pc: &Pc) -> Vec<Alert> {
     static STATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[([U_]+)\]").expect("a good pattern"));
-    let (mut out, mut array) = (vec![], None);
+    // what an array can still lose depends on its kind: "active raid6 sda1[0] …", "active (auto-read-only) raid1 …"
+    let (mut out, mut array, mut kind) = (vec![], None, String::new());
     let table = pc.read("/proc/mdstat").unwrap_or_default();
     let mut lines = table.lines().peekable();
     while let Some(line) = lines.next() {
@@ -306,6 +307,7 @@ fn raid_alerts(pc: &Pc) -> Vec<Alert> {
             array = line.split_once(" :").map(|(name, _)| name.to_string()).filter(|name| name.starts_with("md") && !name.contains(' '));
             // "external": only the frame around the arrays of a mainboard's RAID, which never starts itself
             let rest = line.split_once(" : ").map_or("", |(_, rest)| rest);
+            kind = rest.split_whitespace().find(|word| word.starts_with("raid")).unwrap_or_default().into();
             if let Some(name) = array.clone().filter(|_| rest.starts_with("inactive") && lines.peek().is_none_or(|next| !next.contains("external:")))
             {
                 let text = tr!("The array {name} isn't running, so nothing on it can be reached. Usually too many of its disks are missing.", name);
@@ -315,12 +317,25 @@ fn raid_alerts(pc: &Pc) -> Vec<Alert> {
         }
         let Some(state) = STATE.captures(line).filter(|_| array.is_some()) else { continue };
         let (name, gone) = (array.take().unwrap_or_default(), state[1].matches('_').count());
-        let text = if gone < 2 {
-            tr!("The array {name} works without one of its disks. If another one fails, everything on it can be lost.", name)
-        } else {
-            tr!("The array {name} works without {n} of its disks. If another one fails, everything on it can be lost.", name, n = gone)
+        let there = state[1].len() - gone;
+        let last = !(kind == "raid6" && gone < 2 || kind == "raid1" && there > 1);
+        // "[=>....]  recovery = 12.6% (…)": a new disk is being filled, and that is also how a new RAID 5 begins
+        let filling = gone > 0 && lines.peek().is_some_and(|next| next.contains("recovery ="));
+        let text = match (filling, last) {
+            (true, true) => tr!("The array {name} is filling a disk. Until that is done, everything on it can be lost if another disk fails.", name),
+            (true, false) => tr!("The array {name} is filling a disk. That can take hours, and you can go on working.", name),
+            (false, true) if gone < 2 => {
+                tr!("The array {name} works without one of its disks. If another one fails, everything on it can be lost.", name)
+            }
+            (false, true) => {
+                tr!("The array {name} works without {n} of its disks. If another one fails, everything on it can be lost.", name, n = gone)
+            }
+            (false, false) => tr!("The array {name} works without one of its disks. Replace it soon.", name),
         };
-        out.push(Alert { key: format!("raid {name}"), level: gone as u64, title: tr!("RAID has lost a disk"), text, urgent: true, count: false });
+        let title = if filling { tr!("RAID is being rebuilt") } else { tr!("RAID has lost a disk") };
+        // a disk that fails while one is being filled is worth another word
+        let level = (gone as u64 * 2).saturating_sub(filling.into());
+        out.push(Alert { key: format!("raid {name}"), level, title, text, urgent: !filling, count: false });
     }
     out
 }
@@ -654,14 +669,11 @@ fn just_started() -> bool {
 fn start(pc: &Pc) {
     *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
     let Some(app) = menu_target(pc) else { return };
-    let mut env = pc.child_env();
-    // what it shows is in the language of the user, unlike what other programs say to this one
-    for name in ["LC_ALL", "LANGUAGE"] {
-        env.remove(std::ffi::OsStr::new(name));
-        env.extend(pc.env(name).map(|value| (name.into(), value.into())));
-    }
     // in a unit of its own: a window that systemd started takes everything with it when it closes
-    let _ = tasks::start(pc, &tasks::Start { command: vec![app.into(), OPTION.into()], env, folder: pc.home.clone(), unit: String::new() });
+    let _ = tasks::start(
+        pc,
+        &tasks::Start { command: vec![app.into(), OPTION.into()], env: pc.env_of_user(), folder: pc.home.clone(), unit: String::new() },
+    );
 }
 
 fn stop(pc: &Pc) {
@@ -1237,6 +1249,26 @@ mod tests {
         b.pc.put("/proc/mdstat", format!("Personalities : [raid1]\n{broken}\nmd1 : active raid1 sdd1[1] sdc1[0]\n      1000 blocks [2/2] [UU]\n"));
         let found = b.bad();
         assert!(found.len() == 1 && found[0].text.contains("md0"));
+    }
+
+    #[test]
+    fn what_a_raid_can_still_lose() {
+        let b = bench();
+        let said = |kind: &str, state: &str, next: &str| {
+            b.pc.put("/proc/mdstat", format!("Personalities : [x]\nmd0 : active {kind} sdb1[1] sda1[0]\n      1000 blocks {state}\n      {next}\n"));
+            let found = b.bad();
+            assert_eq!(found.len(), 1, "{kind} {state}");
+            (found[0].title.clone(), found[0].text.contains("can be lost"), found[0].urgent, found[0].level)
+        };
+        let lost = |all: bool, level: u64| ("RAID has lost a disk".to_string(), all, true, level);
+        let (filling, check) = ("[==>....]  recovery = 12.6% (1/9) finish=2min speed=1K/sec", "[==>....]  check = 12.6% (1/9)");
+        assert_eq!(said("raid1", "[2/1] [U_]", ""), lost(true, 2));
+        assert_eq!(said("(auto-read-only) raid1", "[3/2] [U_U]", ""), lost(false, 2));
+        assert_eq!(said("raid5", "[3/2] [U_U]", check), lost(true, 2));
+        assert_eq!((said("raid6", "[4/3] [UUU_]", ""), said("raid6", "[4/2] [UU__]", "")), (lost(false, 2), lost(true, 4)));
+        // a new one begins like this, and so does one with a new disk
+        assert_eq!(said("raid5", "[4/3] [UUU_]", filling), ("RAID is being rebuilt".into(), true, false, 1));
+        assert_eq!(said("raid6", "[4/3] [UUU_]", filling), ("RAID is being rebuilt".into(), false, false, 1));
     }
 
     #[test]

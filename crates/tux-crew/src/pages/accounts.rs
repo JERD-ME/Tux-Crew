@@ -90,7 +90,7 @@ fn person(p: &Person, look: &Look, me: u32) -> Row {
     facts.extend(match state {
         Some(Password::Missing) => Some(tr!("signs in without a password")),
         Some(Password::Locked) => Some(tr!("locked")),
-        Some(Password::Closed) => Some(tr!("no sign-in with a password")),
+        Some(Password::Closed | Password::Bare) => Some(tr!("no sign-in with a password")),
         Some(Password::Set) | None => None,
     });
     let mut can = vec![];
@@ -107,7 +107,7 @@ fn person(p: &Person, look: &Look, me: u32) -> Row {
     }
     let bad = state == Some(&Password::Missing) || (p.uid == 0 && p.name != "root");
     let mut more = vec![tr!("Groups: {names}", names = list(&p.groups)), tr!("Home folder: {path}", path = p.home)];
-    if state == Some(&Password::Closed) && p.uid != 0 {
+    if matches!(state, Some(Password::Closed | Password::Bare)) && p.uid != 0 {
         more.push(tr!("It has no password, or that is switched off. An SSH key can still open it. Lock the account to stop that as well."));
     }
     Thing::new(format!("person {}", p.name), [p.name.clone(), facts.join(", "), p.full.clone()])

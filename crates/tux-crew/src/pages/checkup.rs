@@ -167,7 +167,7 @@ fn preview_updates(bridge: &mut Bridge) {
     let asking = tr!("Asking what the updates would change");
     let how = How::doing(if zypper && !bridge.admin.running() { tr!("Waiting for your password") } else { asking.clone() });
     let work = move |work: &Work| -> Result<Preview, Halt> {
-        let mut shown = vec![];
+        let (mut shown, mut lacks) = (vec![], false);
         if zypper {
             work.admin.start(&work.pc)?;
             run::look_who(work)?;
@@ -178,9 +178,13 @@ fn preview_updates(bridge: &mut Bridge) {
                 let first = out[..out.len().min(6)].join("\n");
                 return Err(Halt::Words(if first.is_empty() { tr!("What the updates would change couldn't be found out.") } else { first }));
             }
-            shown = out;
+            (shown, lacks) = (out, code == ended::PARTLY);
         }
-        Ok(preview::look(&work.pc, &work.system, &shown.join("\n")))
+        let mut found = preview::look(&work.pc, &work.system, &shown.join("\n"));
+        if lacks && !found.notes.contains(&preview::some_sources()) {
+            found.notes.push(preview::some_sources());
+        }
+        Ok(found)
     };
     bridge.start(how, work, |app, result| match result {
         Ok(Ok(found)) => show_updates(&mut app.bridge, &found),

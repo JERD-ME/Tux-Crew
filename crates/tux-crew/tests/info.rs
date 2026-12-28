@@ -84,6 +84,7 @@ fn choose_file(rig: &mut Rig, name: &str) {
     rig.key(Key::Enter);
     rig.frames(5);
     rig.write("Name", name);
+    rig.until_usable("Save");
     rig.press("Save");
 }
 

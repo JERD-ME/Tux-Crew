@@ -11,6 +11,7 @@ use std::ptr::NonNull;
 use std::sync::{LazyLock, Mutex};
 
 use crew_base::base64;
+use crew_base::confine::SILENT;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
@@ -73,8 +74,15 @@ pub struct Rule {
     names: Vec<String>,
     /// It counts on every PC, so also on this one.
     here: bool,
-    /// It wants the password of root, so whoever knows only the own one has nothing of it.
-    asks_root: bool,
+    /// Who has to type the password of root for it, so that somebody who knows only the own one has nothing of it. The last one that fits counts,
+    /// and "" is everybody.
+    of_root: Vec<(String, bool)>,
+}
+
+impl Rule {
+    fn asks_root(&self, p: &Person) -> bool {
+        !self.free && self.of_root.iter().rev().find(|(who, _)| who.is_empty() || is_named(p, who)).is_some_and(|(_, root)| *root)
+    }
 }
 
 /// A key that opens an account.
@@ -113,8 +121,10 @@ pub enum Password {
     Set,
     /// Nobody signs in with this account.
     Locked,
-    /// There is none, or it is switched off. An SSH key still opens the account.
+    /// It is switched off. An SSH key still opens the account.
     Closed,
+    /// There is none that fits. An SSH key still opens the account.
+    Bare,
     /// Anybody can sign in with this account.
     Missing,
 }
@@ -182,14 +192,20 @@ pub fn groups(passwd: &str, group: &str) -> Vec<Group> {
     found
 }
 
-/// Do the rules of sudo or doas give all rights to this person, by the name, the number or a group?
+/// Does a name in the rules mean this person, by the name, the number or a group?
+fn is_named(p: &Person, who: &str) -> bool {
+    let group = |name: &str| p.groups.iter().any(|g| g == name);
+    who == "ALL" || who == p.name || who == format!("#{}", p.uid) || who.strip_prefix('%').is_some_and(group)
+}
+
+/// Somebody who is only in this group.
+fn member_of(group: &str) -> Person {
+    Person { uid: u32::MAX, groups: BTreeSet::from([group.to_string()]), ..Person::default() }
+}
+
+/// Do the rules of sudo or doas give all rights to this person?
 pub fn may_do_everything(p: &Person, rules: &[Rule]) -> bool {
-    let is = |who: &str| {
-        who == "ALL"
-            || who == p.name
-            || who == format!("#{}", p.uid)
-            || who.strip_prefix('%').is_some_and(|group| p.groups.iter().any(|g| g == group))
-    };
+    let is = |who: &str| is_named(p, who);
     // the last one that fits counts: "ALL, !ann" is all but one
     let is_meant = |r: &Rule| {
         let fits = r.names.iter().rev().find_map(|who| match who.strip_prefix('!') {
@@ -198,22 +214,26 @@ pub fn may_do_everything(p: &Person, rules: &[Rule]) -> bool {
         });
         fits.unwrap_or(false)
     };
-    rules.iter().any(|r| r.what == "ALL" && r.here && !r.asks_root && is_meant(r))
+    rules.iter().any(|r| r.what == "ALL" && r.here && !r.asks_root(p) && is_meant(r))
 }
 
 /// The group whose members may administer the PC.
 pub fn admin_group(group: &str, rules: Option<&[Rule]>) -> Option<String> {
     let there: HashSet<&str> = rows(group, 4).map(|(_, fields)| fields[0]).collect();
-    let whole = rules.unwrap_or_default().iter().filter(|r| r.what == "ALL" && r.here);
-    let named = whole.flat_map(|r| &r.names).filter_map(|who| who.strip_prefix('%'));
-    named.chain(["sudo", "wheel", "admin"]).find(|name| there.contains(name) && is_plain(name)).map(String::from)
+    let rules = rules.unwrap_or_default();
+    // with the password of root, everybody can do it, and the group alone is worth nothing
+    let fits = |r: &Rule, name: &str| !r.asks_root(&member_of(name));
+    let whole = rules.iter().filter(|r| r.what == "ALL" && r.here);
+    let named = whole.flat_map(|r| r.names.iter().filter_map(move |who| who.strip_prefix('%').filter(|name| fits(r, name))));
+    let usual = ["sudo", "wheel", "admin"].into_iter().filter(|name| rules.iter().all(|r| fits(r, name)));
+    named.chain(usual).find(|name| there.contains(name) && is_plain(name)).map(String::from)
 }
 
 // ---------- sudo and doas ---------------------------------------------------------
 
 /// The first word and the rest. The name of a group can have blanks in it, in quotes or behind a backslash.
 fn who_and_what(line: &str) -> Option<(&str, &str)> {
-    let m = pattern!(r#"^\s*((?:"[^"]*"|\\.|[^\s\\,"]|,\s*)+)\s+(.*)"#).captures(line)?;
+    let m = pattern!(r#"^\s*((?:"[^"]*"|\\.|[^\s\\,"]|\s*,\s*)+)\s+(.*)"#).captures(line)?;
     Some((m.get(1)?.as_str(), m.get(2)?.as_str()))
 }
 
@@ -258,6 +278,8 @@ fn allowed(text: &str) -> (String, bool) {
 fn doas_rule(file: &str, line: &str) -> Option<Rule> {
     let m = pattern!(r"^\s*permit((?:\s+(?:nopass|persist|keepenv|nolog|setenv\s*\{[^}]*\}))*)\s+(\S+)\s*(.*)").captures(line)?;
     let what = m[3].split(" #").next().unwrap_or_default().trim();
+    // that is so anyway
+    let what = what.strip_prefix("as root").filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace)).map_or(what, str::trim);
     Some(Rule {
         who: printable(&m[2].strip_prefix(':').map_or_else(|| m[2].to_string(), |group| format!("%{group}")), LONGEST),
         what: printable(if what.is_empty() { "ALL" } else { what }, LONGEST),
@@ -266,7 +288,7 @@ fn doas_rule(file: &str, line: &str) -> Option<Rule> {
         line: printable(line, LONGEST),
         names: vec![m[2].strip_prefix(':').map_or_else(|| m[2].to_string(), |group| format!("%{group}"))],
         here: true,
-        asks_root: false,
+        of_root: vec![],
     })
 }
 
@@ -276,7 +298,7 @@ pub fn sudo_rules(files: &[(String, String)]) -> Vec<Rule> {
     // who never needs a password. "": nobody does
     let mut free_for: HashSet<String> = HashSet::new();
     let mut names: HashMap<String, Vec<String>> = HashMap::new();
-    let mut asks_root = false;
+    let mut of_root: Vec<(String, bool)> = vec![];
     for (file, text) in files {
         if file.ends_with("doas.conf") {
             found.extend(text.lines().filter_map(|line| doas_rule(file, line)));
@@ -284,8 +306,13 @@ pub fn sudo_rules(files: &[(String, String)]) -> Vec<Rule> {
         }
         for line in pattern!(r"\\\n\s*").replace_all(text, " ").lines().map(|line| without_remark(line.trim())) {
             if let Some(m) = pattern!(r"^Defaults(?:([:@!>])(\S+))?\s+(.*)").captures(line) {
-                if let Some(m) = m.get(2).is_none().then(|| pattern!(r"(?:^|[\s,])(!?)\s*(?:targetpw|rootpw)\b").captures(&m[3])).flatten() {
-                    asks_root = m[1].is_empty();
+                if let Some(of) = pattern!(r"(?:^|[\s,])(!?)\s*(?:targetpw|rootpw)\b").captures(&m[3]) {
+                    let root = of[1].is_empty();
+                    match (m.get(1).map(|kind| kind.as_str()), m.get(2)) {
+                        (None, _) => of_root.push((String::new(), root)),
+                        (Some(":"), Some(whom)) => of_root.extend(whom.as_str().split(',').map(|who| (who.trim_matches('"').to_string(), root))),
+                        _ => {} // for one PC, one command, or as somebody else
+                    }
                 }
                 if pattern!(r"(?:^|[\s,])!\s*authenticate\b").is_match(&m[3]) {
                     let whom = m.get(2).map_or("", |whom| whom.as_str());
@@ -313,11 +340,19 @@ pub fn sudo_rules(files: &[(String, String)]) -> Vec<Rule> {
                     line: printable(line, LONGEST),
                     names,
                     here: place.trim() == "ALL",
-                    asks_root: false,
+                    of_root: vec![],
                 });
             }
         }
     }
+    let all_of = |mut who: Vec<String>| {
+        for _ in 0..5 {
+            who = who.iter().flat_map(|who| names.get(who).cloned().unwrap_or_else(|| vec![who.clone()])).take(LONGEST).collect();
+        }
+        who
+    };
+    let of_root: Vec<(String, bool)> =
+        of_root.into_iter().flat_map(|(who, root)| all_of(vec![who]).into_iter().map(move |who| (who, root))).collect();
     // doas knows nothing of what is set for sudo
     for r in found.iter_mut().filter(|r| !r.file.ends_with("doas.conf")) {
         let who: Vec<String> =
@@ -325,12 +360,9 @@ pub fn sudo_rules(files: &[(String, String)]) -> Vec<Rule> {
         r.who = printable(&who.join(", "), LONGEST);
         let short = std::mem::take(&mut r.names);
         // a name can stand for others, and those for others again
-        r.names = short.clone();
-        for _ in 0..5 {
-            r.names = r.names.iter().flat_map(|who| names.get(who).cloned().unwrap_or_else(|| vec![who.clone()])).take(LONGEST).collect();
-        }
+        r.names = all_of(short.clone());
         r.free |= free_for.contains("") || short.iter().chain(&r.names).any(|who| free_for.contains(who));
-        r.asks_root = asks_root && !r.free;
+        r.of_root = of_root.clone();
     }
     found
 }
@@ -456,8 +488,8 @@ pub struct Look {
 impl Look {
     /// Can its members take over the PC? Some groups always can, others by a rule of this PC.
     pub fn is_powerful(&self, group: &str) -> bool {
-        let nobody = Person { name: String::new(), uid: u32::MAX, ..Person::default() };
-        let member = Person { groups: BTreeSet::from([group.to_string()]), ..nobody.clone() };
+        let member = member_of(group);
+        let nobody = Person { groups: BTreeSet::new(), ..member.clone() };
         let rules = self.rules.as_deref().unwrap_or_default();
         powerful(group) || self.admins.as_deref() == Some(group) || may_do_everything(&member, rules) && !may_do_everything(&nobody, rules)
     }
@@ -552,6 +584,7 @@ fn see_all(pc: &Pc, lines: &[String], look: &mut Look) {
                         "set" => Password::Set,
                         "locked" => Password::Locked,
                         "closed" => Password::Closed,
+                        "bare" => Password::Bare,
                         "none" => Password::Missing,
                         _ => return None,
                     };
@@ -561,6 +594,7 @@ fn see_all(pc: &Pc, lines: &[String], look: &mut Look) {
             }
             "log" => {
                 let entries = logs::of_either(pc, &lines);
+                look.silent = entries.is_empty() && lines.contains(&SILENT);
                 let (good, bad) = sign_ins(&entries);
                 (look.good, look.bad, look.since) = (good, Some(bad), oldest(&entries));
             }
@@ -783,6 +817,11 @@ audio:x:63:
         for rule in ["%users ALL=(ALL) /bin/x, !ALL", "%users ALL=(lp) ALL", "%users other=(ALL) ALL", "%users ALL=/bin/x ALL"] {
             assert_eq!(named("users:x:100:\nwheel:x:10:\n", rule).as_deref(), Some("wheel"), "{rule}");
         }
+        // openSUSE: the group is there, but only the password of root counts, unless it is named
+        let suse = "Defaults targetpw\nALL ALL=(ALL) ALL\nroot ALL=(ALL) ALL\n";
+        assert_eq!(named("wheel:x:10:\n", suse), None);
+        assert_eq!(named("wheel:x:10:\n", &format!("{suse}%wheel ALL=(ALL) ALL\n")), None);
+        assert_eq!(named("wheel:x:10:\n", &format!("{suse}Defaults:%wheel !targetpw\n%wheel ALL=(root) ALL\n")).as_deref(), Some("wheel"));
         let doas = sudo_rules(&[("/etc/doas.conf".into(), "permit persist :staff\n".into())]);
         assert_eq!(admin_group("staff:x:50:\nwheel:x:10:\n", Some(&doas)).as_deref(), Some("staff"));
     }
@@ -832,6 +871,8 @@ audio:x:63:
             ("%other ALL=(ALL) ALL", false),
             // a list, a name for several, one with blanks in front, and somebody left out
             ("bob, ann ALL=(ALL) ALL", true),
+            ("bob , ann ALL=(ALL) ALL", true),
+            ("ann ,bob server=(ALL) ALL", false),
             ("User_Alias ALL_OF_US = TWO, cid\nUser_Alias TWO = ann, bob\nALL_OF_US ALL=(ALL) ALL", true),
             ("\"%domain admins\", %staff ALL=(ALL) ALL", true),
             ("ALL, !ann ALL=(ALL) ALL", false),
@@ -839,6 +880,13 @@ audio:x:63:
             ("Defaults targetpw\nALL ALL=(ALL) ALL", false),
             ("Defaults targetpw\nDefaults !targetpw\nALL ALL=(ALL) ALL", true),
             ("Defaults targetpw\nann ALL=(ALL) NOPASSWD: ALL", true),
+            // but not these
+            ("Defaults targetpw\nDefaults:ann !targetpw\nALL ALL=(ALL) ALL", true),
+            ("Defaults targetpw\nDefaults:%staff !targetpw\n%staff ALL=(ALL) ALL", true),
+            ("Defaults targetpw\nUser_Alias US = bob, ann\nDefaults:US !targetpw\nALL ALL=(ALL) ALL", true),
+            ("Defaults targetpw\nDefaults:bob !targetpw\nALL ALL=(ALL) ALL", false),
+            ("Defaults:ann rootpw\nALL ALL=(ALL) ALL", false),
+            ("Defaults>bob targetpw\nALL ALL=(ALL) ALL", true),
         ] {
             assert_eq!(may_do_everything(&ann, &sudo_rules(&[("/etc/sudoers".into(), text.into())])), all, "{text}");
         }
@@ -867,8 +915,11 @@ audio:x:63:
     #[test]
     fn doas() {
         let text = "# x\npermit persist :wheel\npermit nopass ann as root cmd reboot\ndeny bob\n";
-        let wanted = [("%wheel".to_string(), false, "ALL".to_string()), ("ann".into(), true, "as root cmd reboot".into())];
+        let wanted = [("%wheel".to_string(), false, "ALL".to_string()), ("ann".into(), true, "cmd reboot".into())];
         assert_eq!(rules_in("/etc/doas.conf", text), wanted);
+        for (line, what) in [("permit persist ann as root", "ALL"), ("permit ann as root cmd id", "cmd id"), ("permit ann as rooter", "as rooter")] {
+            assert_eq!(rules_in("/etc/doas.conf", line)[0].2, what, "{line}");
+        }
         let all = sudo_rules(&[("/etc/sudoers".into(), "Defaults !authenticate".into()), ("/etc/doas.conf".into(), text.into())]);
         assert!(!all[0].free);
     }

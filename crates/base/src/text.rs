@@ -45,13 +45,19 @@ pub fn reason(e: &io::Error) -> String {
     }
 }
 
+unsafe extern "C" {
+    /// Looks which time zone is set. The C library only does that once by itself, and somebody can change it while the app is open.
+    fn tzset();
+}
+
 /// Seconds since 1970, in the time zone of the PC, such as `date(at, "%Y-%m-%d %H:%M")`.
 pub fn date(at: f64, form: &str) -> String {
-    let at = at.floor() as libc::time_t;
+    let at = at.floor() as i64;
     let Ok(form) = std::ffi::CString::new(form) else { return String::new() };
     let mut out = [0u8; 256];
-    // SAFETY: both structures belong to this function, and strftime writes at most as much as it is told
+    // SAFETY: both structures belong to this function, and strftime writes at most as much as it is told. tzset can be called at any time
     let n = unsafe {
+        tzset();
         let mut tm = std::mem::zeroed();
         if libc::localtime_r(&at, &mut tm).is_null() {
             return String::new();
@@ -63,9 +69,10 @@ pub fn date(at: f64, form: &str) -> String {
 
 /// Year, month, day, hour, minute, second and the day of the week (0 is Sunday), in the time zone of the PC.
 pub fn parts_of(at: f64) -> [i32; 7] {
-    let at = at.floor() as libc::time_t;
-    // SAFETY: the structure belongs to this function
+    let at = at.floor() as i64;
+    // SAFETY: the structure belongs to this function. tzset can be called at any time
     let tm = unsafe {
+        tzset();
         let mut tm: libc::tm = std::mem::zeroed();
         libc::localtime_r(&at, &mut tm);
         tm
@@ -247,6 +254,25 @@ pub fn sentence(words: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs in a process of its own: the time zone counts for all of it.
+    #[test]
+    fn another_time_zone_counts_at_once() {
+        const CHILD: &str = "TUX_CREW_TEST_OF_THE_TIME_ZONE";
+        if std::env::var_os(CHILD).is_none() {
+            let name = "text::tests::another_time_zone_counts_at_once";
+            let ended = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", name]).env(CHILD, "1").output().unwrap();
+            assert!(ended.status.success(), "{}", String::from_utf8_lossy(&ended.stdout));
+            return;
+        }
+        let set = |zone: &str| {
+            // SAFETY: no other thread of this process reads or changes its environment
+            unsafe { std::env::set_var("TZ", zone) };
+            (date(0.0, "%H:%M"), parts_of(0.0)[3])
+        };
+        assert_eq!(set("AAA-3"), ("03:00".into(), 3));
+        assert_eq!(set("BBB-9"), ("09:00".into(), 9));
+    }
 
     #[test]
     fn a_note_ends_like_a_sentence() {

@@ -65,6 +65,7 @@ impl DevFiles {
     /// What was there a while ago is no reason to delete anything.
     fn failed(&mut self, error: &str) {
         self.about = tr!("The list couldn't be read: {error}", error);
+        self.panel.renew();
         self.panel.list.fill(vec![], vec![], &BTreeSet::new());
     }
 
@@ -89,8 +90,8 @@ impl DevFiles {
         };
         if found.kept > 0 {
             let kept = trn!(
-                "{n} build folder isn't listed, because it holds a repository of its own or belongs to one.",
-                "{n} build folders aren't listed, because they hold a repository of their own or belong to one.",
+                "{n} build folder isn't listed, because there can be work of yours in it, such as a repository or files that no build makes.",
+                "{n} build folders aren't listed, because there can be work of yours in them, such as a repository or files that no build makes.",
                 found.kept
             );
             self.about += &format!(" {kept}");

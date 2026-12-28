@@ -428,9 +428,24 @@ pub fn switch(timer: &Timer, on: bool) -> Job {
             let new = if on { plain.to_string() } else { format!("{OFF}{plain}") };
             return change_cron(pc, emit, &with_line(timer.unit.clone(), Some(new)));
         }
-        let done = user_systemd(pc, emit, &[if on { "enable" } else { "disable" }, "--now", "--", &timer.unit]);
-        if done { ended::DONE } else { ended::FAILED }
+        if !user_systemd(pc, emit, &[if on { "enable" } else { "disable" }, "--now", "--", &timer.unit]) {
+            return ended::FAILED;
+        }
+        if on || !comes_back(pc, &timer.unit) {
+            return ended::DONE;
+        }
+        emit.line(&tr!(
+            "{name} is turned on for every account of this PC, so it can't be turned off for yours alone. It is off now, and comes back when you sign in the next time.",
+            name = timer.unit
+        ));
+        ended::FAILED
     })
+}
+
+/// systemd says yes to turning off a timer that is on for all accounts, and only ends it for now.
+fn comes_back(pc: &Pc, unit: &str) -> bool {
+    let (_, said) = pc.run_for(10.0, ["systemctl", "--user", "show", "-p", "UnitFileState", "-p", "WantedBy", "--", unit]);
+    said.lines().any(|line| line.starts_with("UnitFileState=enabled") || line.starts_with("WantedBy=") && line.contains(".target"))
 }
 
 fn unit_folder(pc: &Pc) -> PathBuf {
@@ -716,6 +731,22 @@ FragmentPath=/usr/lib/systemd/system/fstrim.timer
             asked.contains(&"systemctl --user enable --now -- own-tidy-up-100.timer".into())
                 && asked.contains(&"systemctl --user disable --now -- own-tidy-up-100.timer".into())
         );
+    }
+
+    #[test]
+    fn a_timer_that_is_on_for_all_accounts() {
+        let home = Home::new();
+        let timer = Timer { unit: "tidy.timer".into(), ..Timer::default() };
+        for (left, end) in [
+            ("UnitFileState=disabled\nWantedBy=", ended::DONE),
+            ("UnitFileState=enabled\nWantedBy=timers.target", ended::FAILED),
+            ("UnitFileState=disabled\nWantedBy=timers.target", ended::FAILED),
+        ] {
+            let pc = home.pc.clone().programs(&[("systemctl", 0, ""), ("systemctl --user show", 0, left)]);
+            let (code, said) = runs(&switch(&timer, false), &pc);
+            assert_eq!((code, said.contains("tidy.timer is turned on for every account")), (end, end == ended::FAILED), "{left}: {said}");
+            assert_eq!(runs(&switch(&timer, true), &pc).0, ended::DONE);
+        }
     }
 
     #[test]

@@ -80,6 +80,9 @@ const ROOT_CACHES: Place = Place {
         InPath("*/LocalHistory*"),
         InPath("*/pypoetry/virtualenvs*"),
         InPath("*/ms-playwright/mcp-*"),
+        InPath("*/ms-playwright/daemon*"),
+        InPath("*/ms-playwright-mcp*"),
+        InPath("*/chrome-devtools-mcp*"),
         InPath("*/deno/location_data*"),
         InPath("*/obexd*"),
         InPath("*/zsh/history*"),
@@ -102,20 +105,9 @@ impl Place {
 const CRASHES: &[&str] = &["/var/crash", "/var/lib/systemd/coredump"];
 /// Only caches that are rebuilt. Some folders in /var/cache are not really caches: debconf, for one, holds the answers you gave while installing
 /// packages.
-const VAR_CACHES: &[&str] = &[
-    PACKAGEKIT,
-    "/var/cache/man",
-    "/var/cache/fontconfig",
-    "/var/cache/app-info",
-    "/var/cache/swcatalog",
-    "/var/cache/cups",
-    "/var/cache/dnf",
-    "/var/cache/libdnf5",
-    "/var/cache/yum",
-    "/var/cache/zypp",
-];
-/// When updates are ready to be installed at the next restart, they are in here.
-const PACKAGEKIT: &str = "/var/cache/PackageKit";
+const VAR_CACHES: &[&str] = &["/var/cache/man", "/var/cache/fontconfig", "/var/cache/app-info", "/var/cache/swcatalog", "/var/cache/cups"];
+/// Updates that are ready for the next restart can be in one of these. There is no network then to load them once more.
+const PACKAGE_CACHES: &[&str] = &["/var/cache/PackageKit", "/var/cache/dnf", "/var/cache/libdnf5", "/var/cache/yum", "/var/cache/zypp"];
 const HISTORY: &[&str] = &[
     "/root/.bash_history",
     "/root/.zsh_history",
@@ -362,8 +354,8 @@ pub fn snap_cache(h: &mut Helper, _: &[&str]) -> Step {
 }
 
 fn var_caches(h: &Helper) -> Vec<&'static str> {
-    let waits = h.update_waits();
-    VAR_CACHES.iter().copied().filter(|c| !(waits && *c == PACKAGEKIT)).collect()
+    let packages = if h.update_waits() { &[] } else { PACKAGE_CACHES };
+    packages.iter().chain(VAR_CACHES).copied().collect()
 }
 pub fn preview_var_cache(h: &mut Helper, _: &[&str]) -> Step {
     preview_sizes(h, "var-cache", &var_caches(h))
@@ -913,13 +905,13 @@ mod tests {
     #[test]
     fn a_prepared_offline_update_stays() {
         let b = Bench::new();
-        put(&b, &["/var/cache/PackageKit/a", "/var/cache/man/a", "/var/cache/debconf/a"]);
+        put(&b, &["/var/cache/PackageKit/a", "/var/cache/man/a", "/var/cache/debconf/a", "/var/cache/zypp/a"]);
         let mut h = b.helper();
         assert_eq!(h.act("preview-var-cache"), Ok(()));
-        assert_eq!(b.said(), "/var/cache/PackageKit  8.0KB\n/var/cache/man  8.0KB\n");
+        assert_eq!(b.said(), "/var/cache/PackageKit  8.0KB\n/var/cache/zypp  8.0KB\n/var/cache/man  8.0KB\n");
         b.link("/system-update", "/nowhere");
         assert_eq!((h.act("var-cache"), b.said()), (Ok(()), "Emptied /var/cache/man\n".into()));
-        assert!(b.pc.exists("/var/cache/PackageKit/a"));
+        assert!(b.pc.exists("/var/cache/PackageKit/a") && b.pc.exists("/var/cache/zypp/a"));
     }
 
     #[test]

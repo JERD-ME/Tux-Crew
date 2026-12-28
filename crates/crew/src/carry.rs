@@ -188,7 +188,7 @@ mod tests {
         let (one, two) = (Home::new(), Home::new());
         let settings = Settings::of(&one.pc);
         settings.set("colour", "amber");
-        settings.set("cards-released", "x");
+        settings.set("another-one", "x");
         keep::save(&one.pc, &[keep::folder(&one.pc.home.join("Work \"a\"")), keep::folder(Path::new("/srv/data"))]).unwrap();
         profiles::save(&one.pc, &[profile("Weekly", "trash"), profile("Monthly", "caches")]).unwrap();
         alerts::set_limits(&one.pc, Limits { cpu: 91, gpu: 82, ssd: 73 }).unwrap();
@@ -197,7 +197,7 @@ mod tests {
 
         let there = Settings::of(&two.pc);
         there.set("colour", "blue");
-        there.set("cards-released", "y");
+        there.set("another-one", "y");
         there.set("sounds", "yes");
         keep::save(&two.pc, &[keep::folder(Path::new("/srv/data")), keep::folder(Path::new("/srv/mine"))]).unwrap();
         profiles::save(&two.pc, &[profile("weekly", "logs")]).unwrap();
@@ -206,7 +206,7 @@ mod tests {
         carried.choose(&there);
         assert_eq!(carried.apply(&two.pc), Vec::<String>::new());
         assert_eq!(there.get("sounds"), None, "it was never changed on the other one");
-        assert_eq!((there.or("colour", ""), there.or("cards-released", "")), ("amber".into(), "y".into()));
+        assert_eq!((there.or("colour", ""), there.or("another-one", "")), ("amber".into(), "y".into()));
         let paths: Vec<PathBuf> = keep::load(&two.pc).unwrap().into_iter().flat_map(|k| k.paths).collect();
         assert_eq!(paths, [PathBuf::from("/srv/data"), "/srv/mine".into(), two.pc.home.join("Work \"a\"")]);
         assert_eq!(profiles::load(&two.pc).unwrap(), [profile("Weekly", "trash"), profile("Monthly", "caches")]);

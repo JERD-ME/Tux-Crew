@@ -410,7 +410,7 @@ impl SettingsPage {
         kit::dim(
             ui,
             tr!(
-                "For another PC, or before you install the system again: the choices on this page, the never-touch list, the profiles and the temperatures of the alerts. The schedule isn't in it, because it needs your password, and neither are the history and the settings of the graphics card. The file names folders and programs you use, so only you can read it."
+                "For another PC, or before you install the system again: the choices on this page, the never-touch list, the profiles and the temperatures of the alerts. The schedule isn't in it, because it needs your password, and neither are the history and the choice to look for updates once a day. The file names folders and programs you use, so only you can read it."
             ),
         );
     }
@@ -605,7 +605,7 @@ impl Page for SettingsPage {
             kit::dim(
                 ui,
                 tr!(
-                    "It changes nothing, but your package manager and firmware service go online to look for updates. The app itself only goes online for new versions, see below."
+                    "It changes nothing, but your package manager can go online to look for updates. By itself, the app only goes online for new versions, and only if you turn that on below."
                 ),
             );
 

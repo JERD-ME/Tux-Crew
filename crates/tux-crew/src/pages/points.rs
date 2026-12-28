@@ -2,6 +2,7 @@
 //! Restore points, a view of the page "Fix something": the list, and a look into one to copy single files out of it.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -322,7 +323,7 @@ impl Page for Points {
                     "A restore point is a picture of the system files as they were at that moment. When an update or a repair breaks something, you can copy single files back out of it."
                 ),
             );
-            let box_words = tr!("Make one before updates, package removals and driver or boot repairs");
+            let box_words = tr!("Make one before packages are updated, installed or removed, and before driver or boot repairs");
             if ui.add_enabled_ui(free && alone, |ui| kit::tick(ui, &mut auto, &box_words)).inner.changed() {
                 pressed = Some(Press::Turn(auto));
             }
@@ -371,6 +372,8 @@ struct Files {
     point: Point,
     path: PathBuf,
     entries: Vec<Entry>,
+    /// The folders that were seen, with their modes.
+    modes: BTreeMap<PathBuf, u32>,
     chosen: Option<usize>,
     note: String,
     /// The list takes the keyboard in the next frame.
@@ -385,7 +388,17 @@ fn look_inside(bridge: &mut Bridge, point: Point) {
     list(bridge, &id, FIRST.into(), move |app, news| match news {
         News::Listed(..) => {
             let (say, hear) = channel();
-            let mut files = Files { point, path: FIRST.into(), entries: vec![], chosen: None, note: String::new(), focus: true, say, hear };
+            let mut files = Files {
+                point,
+                path: FIRST.into(),
+                entries: vec![],
+                modes: BTreeMap::new(),
+                chosen: None,
+                note: String::new(),
+                focus: true,
+                say,
+                hear,
+            };
             files.take(news);
             app.bridge.show_sheet(files);
         }
@@ -437,6 +450,7 @@ impl Files {
             News::Listed(path, entries) => {
                 let empty = tr!("This folder is empty in the restore point. A folder that is kept apart from the system is not included.");
                 self.note = if entries.is_empty() { empty } else { String::new() };
+                self.modes.extend(entries.iter().filter(|e| e.folder).map(|e| (path.join(&e.name), e.mode)));
                 (self.path, self.entries, self.chosen, self.focus) = (path, entries, None, true);
             }
         }
@@ -457,7 +471,9 @@ impl Files {
     fn save(&self, bridge: &mut Bridge) {
         let Some(entry) = self.file() else { return };
         let name: String = entry.name.to_string_lossy().chars().map(|c| if is_printable(c) { c } else { '_' }).collect();
-        let (id, file, mode, say) = (self.point.id.clone(), self.path.join(&entry.name), entry.mode, self.say.clone());
+        let (id, file, say) = (self.point.id.clone(), self.path.join(&entry.name), self.say.clone());
+        let above: Vec<u32> = self.path.ancestors().filter_map(|folder| self.modes.get(folder).copied()).collect();
+        let mode = if restore::seen_by_all(entry.mode, &above) { entry.mode } else { entry.mode & !0o004 };
         let start = bridge.pc.home.join(name);
         bridge.pick(&tr!("Save a copy"), Wanted::Save, &start, move |app, target| {
             copy(&mut app.bridge, &id, &file, mode, target, say);

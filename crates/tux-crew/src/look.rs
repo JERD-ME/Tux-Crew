@@ -108,8 +108,11 @@ pub struct Shades {
     pub edge: Color32,
     /// A bar that fills up, and the edge of what has the keyboard.
     pub bar: Color32,
-    /// The usage graphs: processor, memory, graphics card, drives, network, and all others.
-    pub graphs: [Color32; 6],
+    /// The usage graphs: processor, memory, graphics card, drives, network, swap, and all others.
+    pub graphs: [Color32; 7],
+    /// The area below the line of the swap graph. On a light ground, a line that can be seen is too dark to look yellow.
+    pub yellow: Color32,
+    pub crew: Inks,
     pub button: Color32,
     pub ok: Color32,
     pub warn: Color32,
@@ -134,6 +137,23 @@ fn paint(c: Colour) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
 }
 
+/// What the penguins are drawn with: what is bright on them, the body, the lines, the feet and what is yellow besides, the beak, their hats and tools,
+/// and the edge of the body.
+pub type Inks = [Color32; 7];
+
+/// The same penguins on a screen that has only one colour.
+pub fn one_colour(bright: Color32, dim: Color32, lines: Color32) -> Inks {
+    [bright, dim, lines, bright, dim, dim, lines]
+}
+
+/// A penguin is black and white with a yellow beak and yellow feet, on each desktop. On a dark one, a light edge keeps the black body apart from it.
+fn of_a_penguin(window: Colour) -> Inks {
+    const BODY: Colour = [0x12; 3];
+    let edge =
+        if readable(BODY, &[window], 3.0) { [0x5a; 3] } else { first([255; 3], [0x80; 3], (0..=100).step_by(5), &[window], 3.5).unwrap_or([255; 3]) };
+    [[255; 3], BODY, [0; 3], [0xf7, 0xb8, 0x35], [0xf2, 0xa8, 0x1d], [0x90, 0x8f, 0x8c], edge].map(paint)
+}
+
 /// So much of the first colour in the second.
 fn mixed(one: Colour, two: Colour, share: f64) -> Colour {
     std::array::from_fn(|n| (f64::from(one[n]) * share + f64::from(two[n]) * (1.0 - share)).round() as u8)
@@ -155,13 +175,14 @@ fn first(one: Colour, two: Colour, shares: impl Iterator<Item = u32>, grounds: &
 
 const BLUE: Colour = [0x35, 0x84, 0xe4];
 
-/// Blue, orange, red, green and purple for the usage graphs: on a light ground, and on a dark one.
-const GRAPHS: [(Colour, Colour); 5] = [
+/// Blue, orange, red, green, purple and yellow for the usage graphs: on a light ground, and on a dark one.
+const GRAPHS: [(Colour, Colour); 6] = [
     ([0x1c, 0x71, 0xd8], [0x62, 0xa0, 0xea]),
     ([0xe0, 0x70, 0x00], [0xff, 0xa0, 0x40]),
     ([0xc9, 0x1d, 0x2b], [0xf4, 0x5b, 0x55]),
     ([0x1f, 0x8f, 0x5a], [0x4f, 0xd6, 0x83]),
     ([0x8a, 0x3f, 0xb0], [0xc8, 0x82, 0xe6]),
+    ([0xb0, 0x88, 0x00], [0xf2, 0xe0, 0x3c]),
 ];
 
 /// Everything that is drawn, made of the few colours that a desktop has.
@@ -187,7 +208,8 @@ fn of_desktop(found: &Desk) -> Shades {
     // the graphs stand on the ground of a field
     let on_base = |colour: Colour| paint(first(colour, text, (1..=10).rev().map(|n| n * 10), &[base], 3.0).unwrap_or(text));
     let bar = on_base(accent);
-    let [cpu, memory, gpu, disk, network] = GRAPHS.map(|(light, on_dark)| on_base(if light_of(base) < light_of(text) { on_dark } else { light }));
+    let deep = light_of(base) < light_of(text);
+    let [cpu, memory, gpu, disk, network, swap] = GRAPHS.map(|(light, on_dark)| on_base(if deep { on_dark } else { light }));
     Shades {
         bg: paint(window),
         raised: paint(base),
@@ -197,7 +219,9 @@ fn of_desktop(found: &Desk) -> Shades {
         line: paint(mixed(words, window, 0.32)),
         edge: paint(first(words, window, (44..100).step_by(4), &grounds, 3.0).unwrap_or(words)),
         bar,
-        graphs: [cpu, memory, gpu, disk, network, bar],
+        graphs: [cpu, memory, gpu, disk, network, swap, bar],
+        yellow: if deep { swap } else { paint([0xff, 0xc8, 0x00]) },
+        crew: of_a_penguin(window),
         mark: paint(accent),
         ink: paint(ink),
         button: paint(mixed([255; 3], window, if dark { 0.07 } else { 0.6 })),
@@ -213,7 +237,27 @@ fn of_screen(name: &str) -> Shades {
     let (_, _, c) = SCREENS.iter().find(|s| s.0 == name).unwrap_or(&SCREENS[4]);
     let [bg, raised, line, dim, fg, hi] = c.map(paint);
     let (mark, ink, edge, bar, button, ok) = (fg, bg, fg, fg, raised, fg);
-    Shades { bg, raised, line, dim, fg, hi, mark, ink, edge, bar, graphs: [fg; 6], button, ok, warn: fg, on_warn: bg, fail: hi, on_fail: bg }
+    Shades {
+        bg,
+        raised,
+        line,
+        dim,
+        fg,
+        hi,
+        mark,
+        ink,
+        edge,
+        bar,
+        graphs: [fg; 7],
+        yellow: fg,
+        crew: one_colour(fg, dim, bg),
+        button,
+        ok,
+        warn: fg,
+        on_warn: bg,
+        fail: hi,
+        on_fail: bg,
+    }
 }
 
 pub fn retro(settings: &Settings) -> bool {
@@ -272,9 +316,15 @@ impl Look {
             Some(Kind::Gpu) => 2,
             Some(Kind::Disk) => 3,
             Some(Kind::Network) => 4,
-            Some(Kind::Fans | Kind::Battery) | None => 5,
+            Some(Kind::Swap) => 5,
+            Some(Kind::Fans | Kind::Battery) | None => 6,
         };
         self.shades.graphs[at]
+    }
+
+    /// What the area of a graph with this line is made of.
+    pub fn area(&self, line: Color32) -> Color32 {
+        if line == self.graph(Some(Kind::Swap)) { self.shades.yellow } else { line }
     }
 
     /// A length that was chosen for the normal text size, at the size in use.
@@ -480,7 +530,7 @@ mod tests {
     use super::*;
     use crew::desk::Colours;
 
-    const NAMED: [Kind; 5] = [Kind::Cpu, Kind::Memory, Kind::Gpu, Kind::Disk, Kind::Network];
+    const NAMED: [Kind; 6] = [Kind::Cpu, Kind::Memory, Kind::Gpu, Kind::Disk, Kind::Network, Kind::Swap];
 
     /// 0 is red, 120 green, 240 blue. From -60 to 300.
     fn hue(c: Color32) -> f32 {
@@ -504,6 +554,30 @@ mod tests {
     }
 
     #[test]
+    fn the_penguins_have_their_own_colours_without_the_retro_look() {
+        let folder = tempfile::tempdir().unwrap();
+        let settings = Settings::of(&crew::pc::Pc::pretend(folder.path()));
+        let of = |found: &Desk| Look::of(&settings, found, "KDE").shades;
+        let s = of(&Desk::default());
+        assert_eq!(s.crew, [s.fg, s.dim, s.bg, s.fg, s.dim, s.dim, s.bg], "one screen colour");
+        settings.turn(RETRO, false);
+        let colour = |c: Color32| [c.r(), c.g(), c.b()];
+        for shade in (0..=255).step_by(5) {
+            for window in [[shade; 3], [shade / 2, shade / 2, shade], [shade, shade, shade / 2]] {
+                let words = better(window);
+                let desk =
+                    Desk { colours: Some(Colours { window, words, base: window, text: words, accent: Some([0xc0, 0x20, 0x90]) }), ..Desk::default() };
+                let [belly, body, lines, feet, beak, _, edge] = of(&desk).crew;
+                assert!(belly == Color32::WHITE && lines == Color32::BLACK && colour(body).iter().all(|c| *c < 0x20));
+                assert!([feet, beak].iter().all(|c| (35.0..45.0).contains(&hue(*c))), "yellow with a little orange: {feet:?} {beak:?}");
+                let apart = |c: Color32| contrast(colour(c), window) >= 3.0;
+                assert!(apart(body) || apart(edge), "{body:?} and {edge:?} on {window:?}");
+                assert!(contrast(colour(edge), colour(body)) >= 2.0, "an arm can be seen before the body: {edge:?}");
+            }
+        }
+    }
+
+    #[test]
     fn each_part_has_its_colour_without_the_retro_look() {
         let folder = tempfile::tempdir().unwrap();
         let settings = Settings::of(&crew::pc::Pc::pretend(folder.path()));
@@ -514,8 +588,8 @@ mod tests {
         let odd = Colours { window: [0xfd, 0xf6, 0xe3], words: [0x58, 0x6e, 0x75], base: [0xee, 0xe8, 0xd5], text: [0x07, 0x36, 0x42], accent: None };
         for found in [Desk::default(), Desk { dark: true, ..Desk::default() }, Desk { colours: Some(odd), ..Desk::default() }] {
             let all = of(&found);
-            // blue, orange, red, green, purple
-            for (colour, (from, to)) in all.iter().zip([(200.0, 235.0), (20.0, 45.0), (-15.0, 12.0), (130.0, 165.0), (270.0, 300.0)]) {
+            // blue, orange, red, green, purple, yellow
+            for (colour, (from, to)) in all.iter().zip([(200.0, 235.0), (20.0, 45.0), (-15.0, 12.0), (130.0, 165.0), (270.0, 300.0), (46.0, 60.0)]) {
                 assert!((from..to).contains(&hue(*colour)), "{colour:?} has {}, not {from} to {to}", hue(*colour));
             }
             let ground = Look::of(&settings, &found, "KDE").shades.raised;

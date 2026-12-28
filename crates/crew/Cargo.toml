@@ -13,6 +13,8 @@ testing = []
 [dependencies]
 crew-base.workspace = true
 flate2.workspace = true
+lzma-rust2.workspace = true
+ruzstd.workspace = true
 libc.workspace = true
 libsqlite3-sys.workspace = true
 nix.workspace = true
@@ -25,6 +27,7 @@ tempfile.workspace = true
 ureq.workspace = true
 
 [dev-dependencies]
+lzma-rust2 = { workspace = true, features = ["encoder"] }
 rustix = { version = "1.1", features = ["thread"] }
 
 [lints]

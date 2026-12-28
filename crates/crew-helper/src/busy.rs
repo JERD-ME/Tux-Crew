@@ -184,7 +184,8 @@ impl Helper {
             return None;
         }
         let args = format!("{args} ");
-        let downloads = ["--downloadonly", "--download-only", " -Syuw", " refresh "].iter().any(|w| args.contains(w))
+        let downloads = ["--downloadonly", "--download-only", " -Syuw ", " -Sw "].iter().any(|w| args.contains(w))
+            || args.ends_with(" refresh ") // of all sources. With a name behind it, one is set up
             || args.split_once("apt-get ").is_some_and(|(_, rest)| rest.contains(" update "));
         Some(Other {
             pid,
@@ -351,6 +352,16 @@ mod tests {
         ours("/run/tux-crew.aB3dE6gH1j/helper (deleted)", &["x"]);
         b.process(80, 70, "dnf5", "/usr/bin/dnf5", &["dnf", "-y", "-C", "upgrade"]);
         assert_eq!(who_is(&h).map(|w| (w.2, w.3)), Some((true, false)));
+        for (args, downloads) in [
+            (&["pacman", "-Sw", "--needed", "--noconfirm", "--", "gimp"][..], true),
+            (&["pacman", "-Syuw", "--noconfirm"], true),
+            (&["pacman", "-S", "--needed", "--noconfirm", "--", "gimp"], false),
+            (&["zypper", "--non-interactive", "refresh"], true),
+            (&["zypper", "--non-interactive", "refresh", "packman"], false),
+        ] {
+            b.process(80, 70, args[0], &format!("/usr/bin/{}", args[0]), args);
+            assert_eq!(who_is(&h).map(|w| (w.2, w.3)), Some((true, downloads)), "{args:?}");
+        }
         // our own work isn't in the way
         let me = std::process::id() as i32;
         b.process(me, 1, "helper", "/run/tux-crew.aB3dE6gH1j/helper (deleted)", &["x"]);

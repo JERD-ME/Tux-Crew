@@ -4,6 +4,7 @@
 
 use crew_base::ended;
 
+use crate::goback;
 use crate::helper::{Helper, Step, WRONG};
 use crate::look;
 use crate::pattern::is_name;
@@ -42,6 +43,8 @@ fn group_with_all(line: &str) -> Option<&str> {
 fn is_plain(name: &str) -> bool {
     is_name(name, "_", "-", 32) && !name.starts_with(|c: char| c.is_ascii_digit()) && !name.bytes().any(|b| b.is_ascii_uppercase())
 }
+
+const NOBODY: &str = "Refused: then nobody could administer this PC.";
 
 /// Such as $y$j9T$salt$hash. Anything else could be a second row for chpasswd, or a password that everybody can read.
 fn is_hash(text: &str) -> bool {
@@ -83,11 +86,15 @@ impl Helper {
         if ["/nologin", "/false"].iter().any(|end| account.shell.ends_with(end)) {
             return false;
         }
+        self.password(name).is_none_or(|(word, ended)| !word.starts_with(['!', '*']) && !ended)
+    }
+
+    /// What stands for the password of this account, and whether the day is past until which it can be used.
+    fn password(&self, name: &str) -> Option<(String, bool)> {
         let shadow = self.pc.read("/etc/shadow").unwrap_or_default();
-        let Some(row) = shadow.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|row| row[0] == name) else { return true };
+        let row = shadow.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|row| row[0] == name)?;
         let word = |n: usize| row.get(n).copied().unwrap_or_default();
-        let ended = word(7).parse::<f64>().is_ok_and(|day| day * 86400.0 <= self.pc.now());
-        !word(1).starts_with(['!', '*']) && !ended
+        Some((word(1).into(), word(7).parse::<f64>().is_ok_and(|day| day * 86400.0 <= self.pc.now())))
     }
 
     /// Those with the usual names, and those that a rule of sudo or doas gives all rights to.
@@ -102,14 +109,22 @@ impl Helper {
 
     /// Refuses to go on when this account is the only one that can administer the PC.
     fn not_the_last_administrator(&self, name: &str) -> Step {
+        if self.leads_without(Some(name), None) { Ok(()) } else { self.end(ended::FAILED, NOBODY) }
+    }
+
+    /// Can somebody administer the PC when this account or this group is gone, or could nobody do it before, either?
+    fn leads_without(&self, account: Option<&str>, group: Option<&str>) -> bool {
         let groups: Vec<Group> = self.admin_groups().iter().filter_map(|group| self.group(group)).collect();
-        let mut all: Vec<String> = groups.iter().flat_map(|g| g.members.clone()).collect();
-        let by_main_group = |a: &Account| groups.iter().any(|g| g.gid == a.gid);
-        all.extend(self.accounts().unwrap_or_default().into_iter().filter(by_main_group).map(|a| a.name));
-        if all.iter().any(|one| one == name) && !all.iter().any(|one| one != name && self.is_open(one)) {
-            return self.end(ended::FAILED, "Refused: then nobody could administer this PC.");
-        }
-        Ok(())
+        let accounts = self.accounts().unwrap_or_default();
+        let leads = |without: Option<&str>| {
+            let groups: Vec<&Group> = groups.iter().filter(|g| Some(&*g.name) != without).collect();
+            let mut all: Vec<String> = groups.iter().flat_map(|g| g.members.clone()).collect();
+            all.extend(accounts.iter().filter(|a| groups.iter().any(|g| g.gid == a.gid)).map(|a| a.name.clone()));
+            all
+        };
+        let (now, then) = (leads(None), leads(group));
+        let lost = account.is_some_and(|name| now.iter().any(|one| one == name)) || group.is_some() && now.iter().any(|one| self.is_open(one));
+        !lost || then.iter().any(|one| Some(&**one) != account && self.is_open(one))
     }
 
     fn a_hash(&self, text: &str) -> Step {
@@ -124,16 +139,25 @@ impl Helper {
     }
 }
 
+/// Is this, from the list of passwords, one that no password fits, and not one that is only switched off?
+pub fn is_bare(word: &str) -> bool {
+    !word.is_empty() && matches!(word.trim_start_matches('!'), "" | "*")
+}
+
 /// account add <name> <password, hashed> <admin group or -> [full name] | password <name> <hashed> | lock|unlock|delete <name> |
 /// join|leave <name> <group>
 pub fn account(h: &mut Helper, words: &[&str]) -> Step {
+    goback::lasts(h, "accounts")?;
     match *words {
         ["add", name, hash, group, ref full @ ..] => add(h, name, hash, group, &full.join(" ")),
         ["password", name, hash] => {
             h.person(name)?;
             h.a_hash(hash)?;
             h.set_password(name, hash)?;
-            h.say("The new password counts from now on.");
+            h.say(match h.password(name) {
+                Some((_, true)) => format!("The new password is set, but the account is still locked. Unlock it to let {name} sign in."),
+                _ => "The new password counts from now on.".into(),
+            });
             Ok(())
         }
         ["lock", name] => {
@@ -144,15 +168,18 @@ pub fn account(h: &mut Helper, words: &[&str]) -> Step {
         }
         ["unlock", name] => {
             h.person(name)?;
+            let (word, ended) = h.password(name).unwrap_or_default();
+            // for no password there are "!", "!!" and "*", and usermod says that it has unlocked them
+            if is_bare(&word) {
+                if !ended {
+                    return h.end(ended::FAILED, format!("{name} has no password yet. Set one first."));
+                }
+                let text = format!("{name} isn't locked any more. It has no password, so it can only sign in with a key.");
+                return h.step_saying(&["usermod", "-e", "", "--", name], text);
+            }
             // first the password: without one, the account stays as it is
             if !h.run(&["usermod", "-U", "--", name]) {
-                let shadow = h.pc.read("/etc/shadow").unwrap_or_default();
-                let none = shadow
-                    .lines()
-                    .filter_map(|l| l.strip_prefix(name)?.strip_prefix(':')?.split(':').next())
-                    .any(|word| word.starts_with('!') && word.len() < 3);
-                let text = if none { format!("{name} has no password yet. Set one first.") } else { format!("{name} couldn't be unlocked.") };
-                return h.end(ended::FAILED, text);
+                return h.end(ended::FAILED, format!("{name} couldn't be unlocked."));
             }
             h.step(&["usermod", "-e", "", "--", name])?;
             h.say(format!("{name} can sign in again."));
@@ -212,6 +239,7 @@ fn add(h: &Helper, name: &str, hash: &str, group: &str, full: &str) -> Step {
 
 /// group add|delete <name>
 pub fn group(h: &mut Helper, words: &[&str]) -> Step {
+    goback::lasts(h, "groups")?;
     let [what, name] = *words else { return h.end(WRONG, "Refused: that isn't the name of a group.") };
     if !is_plain(name) {
         return h.end(WRONG, "Refused: that isn't the name of a group.");
@@ -220,6 +248,7 @@ pub fn group(h: &mut Helper, words: &[&str]) -> Step {
         "add" if h.group(name).is_some() => h.end(ended::FAILED, "Refused: there is already one of that name."),
         "add" => h.step_saying(&["groupadd", "--", name], "The group is there. It counts for its members after they sign in again."),
         "delete" if !PEOPLE.contains(&h.known_group(name)?.gid) => h.end(ended::FAILED, "Refused: this group belongs to the system."),
+        "delete" if !h.leads_without(None, Some(name)) => h.end(ended::FAILED, NOBODY),
         "delete" => h.step_saying(&["groupdel", "--", name], "The group is gone."), // it says no if it is the first one of an account
         _ => h.end(WRONG, "Unknown action."),
     }
@@ -325,9 +354,18 @@ mod tests {
         assert_eq!(does(&b, "account delete ann"), (Err(ended::FAILED), "ann is signed in right now, or its programs still run.\n".into()));
         // without a password it stays locked, and is told so
         b.program("usermod", "echo \"$1\"; [ \"$1\" = -e ]");
-        b.pc.put("/etc/shadow", "ann:!:1::::1:\n");
-        assert_eq!(does(&b, "account unlock ann"), (Err(ended::FAILED), "-U\nann has no password yet. Set one first.\n".into()));
-        b.pc.put("/etc/shadow", "ann:!$y$x:1::::1:\n");
+        for word in ["!", "!!", "*", "!*"] {
+            b.pc.put("/etc/shadow", format!("ann:{word}:1::::::\n"));
+            assert_eq!(does(&b, "account unlock ann"), (Err(ended::FAILED), "ann has no password yet. Set one first.\n".into()));
+            // with a key it could sign in until it was locked
+            b.pc.put("/etc/shadow", format!("ann:{word}:1:::::1:\n"));
+            let text = "-e\nann isn't locked any more. It has no password, so it can only sign in with a key.\n";
+            assert_eq!(does(&b, "account unlock ann"), (Ok(()), text.into()));
+        }
+        // a new password doesn't take the lock away
+        let text = "The new password is set, but the account is still locked. Unlock it to let ann sign in.\n";
+        assert!(does(&b, &format!("account password ann {HASH}")).1.ends_with(text));
+        b.pc.put("/etc/shadow", "ann:!$y$x:1:::::1:\n");
         assert_eq!(does(&b, "account unlock ann"), (Err(ended::FAILED), "-U\nann couldn't be unlocked.\n".into()));
     }
 
@@ -405,6 +443,18 @@ mod tests {
         let there = "RAN groupadd -- new\nThe group is there. It counts for its members after they sign in again.\n";
         assert_eq!(does(&b, "group add new"), (Ok(()), there.into()));
         assert_eq!(does(&b, "group delete friends"), (Ok(()), "RAN groupdel -- friends\nThe group is gone.\n".into()));
+        // the last way to become root isn't one of the system's groups here
+        b.pc.put("/etc/sudoers.d/friends", "%friends ALL=(ALL) ALL\n");
+        assert_eq!(does(&b, "group delete friends").0, Ok(())); // alex can still do it
+        let b = bench("");
+        b.program(
+            "getent",
+            "case \"$1\" in passwd) printf 'ann:x:1001:1001::/home/ann:/bin/sh\\n' ;; *) printf 'wheel:x:10:\\nfriends:x:1005:ann\\n' ;; esac",
+        );
+        assert_eq!(does(&b, "group delete friends").0, Ok(()));
+        b.pc.put("/etc/sudoers.d/friends", "%friends ALL=(ALL) ALL\n");
+        assert_eq!(does(&b, "group delete friends"), (Err(ended::FAILED), format!("{NOBODY}\n")));
+        let b = bench("alex");
         for (line, code) in [
             ("add audio", ended::FAILED),
             ("delete audio", ended::FAILED),

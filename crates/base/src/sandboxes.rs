@@ -1,6 +1,6 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! What the app and the admin helper have to agree on about Flatpak and Snap apps: what may stand in a command, and how an app goes back to an
-//! older version. The app does that itself for what is installed for one account, and the admin helper for the rest.
+//! What the app and the admin helper have to agree on about Flatpak and Snap apps: what may stand in a command, what installs an app, and how one
+//! goes back to an older version. The app does that itself for what is installed for one account, and the admin helper for the rest.
 
 /// Actions of the admin helper. Behind the first two stand what to do and which app.
 pub const FLATPAK: &str = "flatpak-app";
@@ -16,6 +16,11 @@ fn is_word(text: &str, more: &str, most: usize) -> bool {
 pub fn is_ref(text: &str) -> bool {
     let parts: Vec<&str> = text.split('/').collect();
     matches!(parts[..], [id, arch, branch] if is_word(id, "._-", 255) && id.contains('.') && is_word(arch, "_", 20) && is_word(branch, "._-+", 100))
+}
+
+/// The name of a source of Flatpak apps, such as "flathub".
+pub fn is_remote(text: &str) -> bool {
+    is_word(text, "._-", 100) && text.starts_with(|c: char| c.is_ascii_alphanumeric())
 }
 
 pub fn is_commit(text: &str) -> bool {
@@ -54,6 +59,59 @@ pub fn is_plug(text: &str) -> bool {
 
 /// When Snap looks for updates by itself. The word for it, and what Snap is told. Nothing: as it comes.
 pub const PRESETS: [(&str, &str); 4] = [("usual", ""), ("night", "0:00-6:00"), ("evening", "18:00-23:00"), ("sunday", "sun,8:00-22:00")];
+
+// ---------- installing ----------------------------------------------------------------
+
+/// The largest source of Flatpak apps. What its key has signed is checked from then on, and the key comes with this file.
+const FLATHUB: [&str; 2] = ["flathub", "https://dl.flathub.org/repo/flathub.flatpakrepo"];
+
+/// place: "--user" or "--system".
+pub fn add_flathub(place: &str) -> Vec<String> {
+    ["flatpak", "remote-add", place, "--if-not-exists"].into_iter().chain(FLATHUB).map(String::from).collect()
+}
+
+/// What a Flatpak is: an app, or something that belongs to one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    App,
+    /// Such as a tool that Steam can use inside its sandbox.
+    AddOn,
+}
+
+impl Sort {
+    /// All of its name. one: with its branch, as in `is_ref`.
+    fn whole(self, one: &str) -> String {
+        format!("{}/{one}", if self == Sort::App { "app" } else { "runtime" })
+    }
+}
+
+/// one: with its branch, as in `is_ref`.
+pub fn install_flatpak(place: &str, remote: &str, sort: Sort, one: &str) -> Vec<String> {
+    ["flatpak", "install", place, "-y", "--noninteractive", remote, &sort.whole(one)].map(String::from).into()
+}
+
+/// What the store says about it. commit: about that version of it.
+pub fn ask_store(place: &str, remote: &str, sort: Sort, one: &str, commit: Option<&str>) -> Vec<String> {
+    let commit = commit.map(|commit| format!("--commit={commit}"));
+    ["flatpak", "remote-info", place].map(String::from).into_iter().chain(commit).chain([remote.to_string(), sort.whole(one)]).collect()
+}
+
+/// said: the answer to that. The app that the store has instead of this one by now. Flatpak would install that one, and not even ask.
+pub fn replaced_by(said: &str) -> Option<String> {
+    let of = |line: &str| line.trim().split_once(':').filter(|(name, _)| *name == "End-of-life-rebase").map(|(_, value)| value.trim().to_string());
+    let app = said.lines().find_map(of)?;
+    let own = ["app/", "runtime/"].iter().find_map(|sort| app.strip_prefix(sort)?.split('/').next());
+    Some(own.unwrap_or(&app).to_string())
+}
+
+/// channel: "usual" for the one that the store has for everybody.
+pub fn install_snap(name: &str, channel: &str, classic: bool) -> Vec<String> {
+    let channel = (channel != USUAL).then(|| format!("--channel={channel}"));
+    let more = classic.then(|| "--classic".to_string()).into_iter().chain(channel);
+    ["snap", "install"].map(String::from).into_iter().chain(more).chain([name.to_string()]).collect()
+}
+
+pub const USUAL: &str = "usual";
 
 // ---------- holding updates of a Flatpak app ----------------------------------------
 
@@ -118,6 +176,18 @@ pub fn let_go(runs: &mut dyn Runs, place: &str, name: &str) -> Result<bool, Vec<
 
 /// Goes back to an older version. What is held isn't changed by flatpak at all, so that is lifted for as long as this takes.
 pub fn back(runs: &mut dyn Runs, place: &str, name: &str, commit: &str, hold_it: bool) -> bool {
+    let app = format!("app/{name}");
+    let ask = |runs: &mut dyn Runs, cmd: &[&str]| runs.asks(cmd).trim().to_string();
+    let origin = ask(runs, &["flatpak", "info", place, "--show-origin", &app]);
+    if !is_remote(&origin) {
+        runs.says("Nothing was changed: Flatpak doesn't say which store this app is from.");
+        return false;
+    }
+    let about = ask_store(place, &origin, Sort::App, name, Some(commit));
+    if let Some(other) = replaced_by(&ask(runs, &about.iter().map(String::as_str).collect::<Vec<_>>())) {
+        runs.says(&format!("Nothing was changed: with that version, Flatpak would remove this app and install {other} instead."));
+        return false;
+    }
     let before = held_by(runs, place, name);
     for (n, mask) in before.iter().enumerate() {
         if !runs.does(&["flatpak", "mask", place, "--remove", mask]) {
@@ -125,7 +195,11 @@ pub fn back(runs: &mut dyn Runs, place: &str, name: &str, commit: &str, hold_it:
             return false;
         }
     }
-    let done = runs.does(&["flatpak", "update", place, "-y", "--noninteractive", &format!("--commit={commit}"), &format!("app/{name}")]);
+    let mut done = runs.does(&["flatpak", "update", place, "-y", "--noninteractive", &format!("--commit={commit}"), &app]);
+    if done && ask(runs, &["flatpak", "info", place, "--show-commit", &app]) != commit {
+        runs.says("Flatpak has reported no mistake, but that version isn't installed now.");
+        done = false;
+    }
     let stay: Vec<&String> = before.iter().filter(|mask| !done || !is_own(mask)).collect();
     let lost: Vec<&&String> = stay.iter().filter(|mask| !runs.does(&["flatpak", "mask", place, mask])).collect();
     for mask in &lost {
@@ -154,6 +228,9 @@ mod tests {
         refuses: String,
         fails: bool,
         log: Vec<String>,
+        /// What the store says about the older version, and which one is installed afterwards.
+        about: String,
+        now: String,
     }
     impl Runs for Flatpak {
         fn does(&mut self, cmd: &[&str]) -> bool {
@@ -173,7 +250,13 @@ mod tests {
         fn says(&mut self, line: &str) {
             self.log.push(line.into());
         }
-        fn asks(&mut self, _: &[&str]) -> String {
+        fn asks(&mut self, cmd: &[&str]) -> String {
+            match cmd {
+                ["flatpak", "info", _, "--show-origin", _] => return "flathub\n".into(),
+                ["flatpak", "info", _, "--show-commit", _] => return format!("{}\n", self.now),
+                ["flatpak", "remote-info", ..] => return self.about.clone(),
+                _ => {}
+            }
             if self.masks.is_empty() { "No masked patterns\n".into() } else { self.masks.iter().map(|m| format!("  {m}\n")).collect() }
         }
     }
@@ -189,7 +272,20 @@ mod tests {
         assert!(is_revision("12") && is_revision("x3") && !is_revision("x") && !is_revision("-1") && !is_revision(""));
         assert!(is_channel("latest/stable") && is_channel("1.2/edge/fix-7"));
         assert!(["stable", "latest/new", "latest/stable/a/b", "--x/stable", "latest/stable;id"].iter().all(|t| !is_channel(t)));
+        assert!(is_remote("flathub") && is_remote("my-shop_2.0"));
+        assert!(["", "-x", ".x", "a b", "a/b", "../a"].iter().all(|t| !is_remote(t)));
         assert!(is_plug("audio-record") && !is_plug("-a") && !is_plug("a:b") && !is_plug(""));
+    }
+
+    #[test]
+    fn installing() {
+        assert_eq!(
+            install_flatpak("--user", "flathub", Sort::App, DRAW).join(" "),
+            format!("flatpak install --user -y --noninteractive flathub app/{DRAW}")
+        );
+        assert_eq!(install_snap("todo", USUAL, false), ["snap", "install", "todo"]);
+        assert_eq!(install_snap("todo", "latest/beta", true), ["snap", "install", "--classic", "--channel=latest/beta", "todo"]);
+        assert!(add_flathub("--system").join(" ").starts_with("flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/"));
     }
 
     #[test]
@@ -223,7 +319,7 @@ mod tests {
     fn going_back() {
         let commit = "ab".repeat(32);
         let run = |masks: &[&str], fails: bool, hold_it: bool| {
-            let mut f = Flatpak { masks: masks.iter().map(|m| m.to_string()).collect(), fails, ..Flatpak::default() };
+            let mut f = Flatpak { masks: masks.iter().map(|m| m.to_string()).collect(), fails, now: commit.clone(), ..Flatpak::default() };
             let done = back(&mut f, "--system", DRAW, &commit, hold_it);
             (done, f.masks.join(" "), f.log)
         };
@@ -237,10 +333,29 @@ mod tests {
         let (done, masks, _) = run(&["org.example.Draw", "org.other.App"], true, false);
         assert_eq!((done, &masks[..]), (false, "org.other.App org.example.Draw")); // as it was
         let all = ["org.example.Draw", "org.example.*"].map(String::from);
-        let mut f = Flatpak { masks: all.to_vec(), stuck: all[1].clone(), ..Flatpak::default() };
+        let mut f = Flatpak { masks: all.to_vec(), stuck: all[1].clone(), now: commit.clone(), ..Flatpak::default() };
         assert!(!back(&mut f, "--system", DRAW, &commit, false) && all.iter().all(|mask| f.masks.contains(mask)), "{:?}", f.masks);
-        let mut f = Flatpak { masks: all.to_vec(), refuses: all[1].clone(), ..Flatpak::default() };
+        let mut f = Flatpak { masks: all.to_vec(), refuses: all[1].clone(), now: commit.clone(), ..Flatpak::default() };
         assert!(!back(&mut f, "--system", DRAW, &commit, false) && f.log.last().unwrap().contains("couldn't be put back"), "{:?}", f.log);
+    }
+
+    /// "End-of-life-rebase" makes Flatpak install another app and remove this one.
+    #[test]
+    fn an_app_that_its_store_has_replaced() {
+        let about = "        ID: org.example.Draw\nEnd-of-life-rebase: app/org.example.New/x86_64/stable\n";
+        assert_eq!(replaced_by(about).as_deref(), Some("org.example.New"));
+        assert_eq!((replaced_by("  ID: x\nEnd-of-life: End-of-life-rebase\n"), replaced_by("")), (None, None));
+        let commit = "ab".repeat(32);
+        assert_eq!(
+            ask_store("--user", "shop", Sort::App, DRAW, Some(&commit)).join(" "),
+            format!("flatpak remote-info --user --commit={commit} shop app/{DRAW}")
+        );
+        let mut f = Flatpak { masks: vec!["org.example.Draw".into()], about: about.into(), now: commit.clone(), ..Flatpak::default() };
+        assert!(!back(&mut f, "--system", DRAW, &commit, false));
+        assert_eq!((f.masks.len(), f.log.len()), (1, 1), "nothing was tried: {:?}", f.log);
+        assert!(f.log[0].contains("install org.example.New instead"), "{:?}", f.log);
+        let mut f = Flatpak { now: "cd".repeat(32), ..Flatpak::default() };
+        assert!(!back(&mut f, "--system", DRAW, &commit, true) && f.masks.is_empty(), "another version is there: {:?}", f.log);
     }
 
     #[test]

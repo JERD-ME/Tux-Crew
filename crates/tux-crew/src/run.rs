@@ -17,7 +17,7 @@ use crew::pc::{Emit, Pc, Stopper};
 use crew::settings::Settings;
 use crew::sounds::Sound;
 use crew::step::{Ended, Fix, Mark, ended, verb};
-use crew::{changes, checks, restore, topgrade, tr};
+use crew::{changes, checks, restore, saves, sticks, topgrade, tr};
 
 use crate::app::App;
 use crate::bridge::{Bridge, How, Work};
@@ -182,7 +182,7 @@ fn prepare(work: &Work, fixes: &[Fix]) -> Result<Lists, Halt> {
     if fixes.iter().any(|f| f.root) {
         work.admin.start(&work.pc)?;
     }
-    if fixes.iter().any(|f| ALONE.contains(&f.id.as_str())) {
+    if fixes.iter().any(|f| ALONE.contains(&f.id.as_str()) || ["install", "add-source"].contains(&f.verb())) {
         look_who(work)?;
     }
     let mut lists = Lists::default();
@@ -221,7 +221,7 @@ fn ready(app: &mut App, place: Place, rows: Vec<(usize, Fix)>, lists: Lists) {
             ended::DONE if fix.has_preview && lists.shown.get(&fix.id).is_none_or(|l| l.is_empty()) => {
                 let words = match () {
                     () if fix.deletes => tr!("Nothing to delete"),
-                    () if fix.id == "firmware" => tr!("Nothing to install"),
+                    () if fix.id == "firmware" || fix.verb() == "install" => tr!("Nothing to install"),
                     () if fix.id == topgrade::ID => tr!("Nothing to update"),
                     () => tr!("Nothing to remove"),
                 };
@@ -269,15 +269,26 @@ pub fn what_happens(pc: &Pc, fixes: &[&Fix], lists: &BTreeMap<String, Vec<String
     let mut out = String::new();
     for (n, f) in fixes.iter().enumerate() {
         let _ = writeln!(out, "  {}. {}", n + 1, f.title);
+        // whoever says yes to a source says yes to its address and its key, and not only to a name
+        for line in f.note.lines().filter(|_| f.verb() == "add-source") {
+            let _ = writeln!(out, "     {line}");
+        }
     }
     let mut ask = Ask::new("").title(tr!("WHAT WILL HAPPEN")).part(tr!("These steps will run, in this order:")).part(out.trim_end_matches('\n'));
     for f in fixes.iter().filter(|f| !f.confirm.is_empty()) {
         ask = ask.warn(&f.confirm);
     }
+    let mut lost: Vec<&str> = fixes.iter().map(|f| &f.lost[..]).filter(|text| !text.is_empty()).collect();
+    lost.dedup();
+    ask = lost.into_iter().fold(ask, |ask, text| ask.warn(text));
     let listed = |f: &&&Fix| lists.get(&f.id).is_some_and(|l| !l.is_empty());
     let (firmware, others): (Vec<&Fix>, Vec<&Fix>) = fixes.iter().filter(listed).copied().partition(|f| f.id == "firmware" && !f.deletes);
     let (files, others): (Vec<&Fix>, Vec<&Fix>) = others.into_iter().partition(|f| f.deletes);
     let (commands, packages): (Vec<&Fix>, Vec<&Fix>) = others.into_iter().partition(|f| f.id == topgrade::ID);
+    let (new, packages): (Vec<&Fix>, Vec<&Fix>) = packages.into_iter().partition(|f| f.verb() == "install");
+    if !new.is_empty() {
+        ask = ask.part(tr!("These packages will be installed, with all that they need."));
+    }
     if !packages.is_empty() {
         ask = ask.part(tr!("These packages will be removed. If you recognize something you use, answer no and untick that step."));
     }
@@ -295,9 +306,13 @@ pub fn what_happens(pc: &Pc, fixes: &[&Fix], lists: &BTreeMap<String, Vec<String
         }
     }
     let only_files = files.len() == fixes.len();
-    for f in packages.iter().chain(&files).chain(&firmware).chain(&commands) {
+    for f in new.iter().chain(&packages).chain(&files).chain(&firmware).chain(&commands) {
         let list = &lists[&f.id];
-        let mut text = if f.deletes { format!("  {}:", f.title) } else { format!("  {} ({}):", f.title, list.len()) };
+        let mut text = if f.deletes {
+            format!("  {}:", f.title)
+        } else {
+            format!("  {} ({}):", f.title, list.iter().filter(|row| !row.starts_with("# ")).count())
+        };
         if f.group == PERMANENT && !f.note.is_empty() {
             let _ = write!(text, "\n    {}", tr!("You lose: {note}", note = f.note));
         }
@@ -448,9 +463,12 @@ fn begin(app: &mut App, fix: &Fix, row: Option<(Place, usize)>) {
     if let Some(job) = &mut app.bridge.job {
         (job.watch, job.changing, job.root_step) = (Some(watch), true, fix.root);
         job.fix.clone_from(&fix.id);
-        job.stop_words = match &*fix.id {
+        job.stop_words = match fix.verb() {
             "scrub" => Some(tr!("Stop the disk check")),
             topgrade::ID => Some(tr!("Stop Topgrade")),
+            sticks::WRITE => Some(tr!("Stop writing")),
+            // it is stopped in the middle, and not after it
+            _ if fix.stop.is_some() && !fix.root => Some(tr!("Stop")),
             _ => None,
         };
         job.follow(fix.stop.clone());
@@ -518,6 +536,7 @@ pub fn run_fixes(app: &mut App, place: Place, rows: Vec<(usize, Fix)>, lists: BT
     }
     let screen = app.bridge.open_screen();
     let steps = rows.len();
+    let verbs: Vec<String> = rows.iter().map(|(_, fix)| fix.verb().to_string()).collect();
     let work = move |work: &Work| {
         let pc = &work.pc;
         let mut log = Log::new(pc, kind.word());
@@ -547,6 +566,7 @@ pub fn run_fixes(app: &mut App, place: Place, rows: Vec<(usize, Fix)>, lists: BT
                 return;
             }
         };
+        app.pages.changed_by(verbs.iter().map(String::as_str));
         let after = place(app).after;
         after(app);
         let panel = place(app);
@@ -593,22 +613,30 @@ fn steps_of(
         if *heard.borrow() == "upgrade"
             && let Some(note) = explain.explain(line)
         {
-            notes.note(&note);
+            notes.note(&note, crew::term::Style::Plain);
         }
     });
     if work.typed() > 0 {
         emit.line("");
     }
+    let mut without_point = false;
     for (n, fix) in rows {
         let row = *n;
         work.heading("");
         if restore::CHANGING.contains(&fix.verb()) && !work.stopped() && restore::wanted(pc, &work.system, &settings, todo.iter()) {
             todo.clear(); // one is enough for the whole run
-            let step = restore_point(work, &mut emit);
+            let (step, go_on) = restore_point(work, &mut emit);
             locked(&so_far.summary).steps.push(step);
+            if !go_on {
+                without_point = true;
+                work.stop();
+            }
         }
         if work.stopped() {
-            emit.line(&tr!("== {title}: skipped, you pressed Stop", title = fix.title));
+            emit.line(&match without_point {
+                true => tr!("== {title}: skipped, because there is no restore point", title = fix.title),
+                false => tr!("== {title}: skipped, you pressed Stop", title = fix.title),
+            });
             locked(&so_far.summary).steps.push(Step::new(&fix.title, Mark::Skip, tr!("Skipped"), 0.0));
             work.act(move |app| place(app).state(row, Some(Mark::Skip), tr!("Skipped")));
             work.step();
@@ -635,7 +663,10 @@ fn steps_of(
         }
         emit.ended();
         let step = live::ended(fix, &end, begun.elapsed(), &emit);
-        let words = if step.kind == Mark::Fail { tr!("FAILED (code {code})", code = end.code) } else { step.words.clone() };
+        let words = match step.kind {
+            Mark::Fail if end.words.is_none() => tr!("FAILED (code {code})", code = end.code),
+            _ => step.words.clone(),
+        };
         locked(&so_far.summary).steps.push(step);
         emit.line(&format!("== {}: {words}\n", fix.title));
         work.act(move |app| {
@@ -705,8 +736,8 @@ fn run_one(work: &Work, fix: &Fix, emit: &mut StepOutput, row: Option<(Place, us
     fix.job.as_ref().map_or(ended::MISSING.into(), |job| job(pc, emit))
 }
 
-/// Right before the first step that changes the system. When it can't be made, the user decides what happens.
-fn restore_point(work: &Work, emit: &mut StepOutput) -> Step {
+/// Right before the first step that changes the system. When it can't be made, the user decides what happens. False: not without one.
+fn restore_point(work: &Work, emit: &mut StepOutput) -> (Step, bool) {
     let fix = restore::fix(&work.pc);
     let (begun, now) = (Instant::now(), fix.clone());
     work.act(move |app| {
@@ -724,6 +755,7 @@ fn restore_point(work: &Work, emit: &mut StepOutput) -> Step {
     said.iter().for_each(|line| emit.line(line));
     emit.ended();
     let mut step = live::ended(&fix, &code.into(), begun.elapsed(), emit);
+    let mut go_on = true;
     if code == ended::MISSING {
         // it can't be made here at all, such as with a swap file. No reason to ask every time
         if !said.is_empty() {
@@ -734,13 +766,11 @@ fn restore_point(work: &Work, emit: &mut StepOutput) -> Step {
         let ask = Ask::new(tr!("No restore point could be made. Go on without one?"))
             .part(why.join(" "))
             .part(tr!("The next steps change system files. Without a restore point, you can't copy the old ones back."));
-        if !work.ask(ask) {
-            work.stop();
-        }
+        go_on = work.ask(ask);
     }
     let words = if step.kind == Mark::Fail { "FAILED".into() } else { step.words.clone() };
     emit.line(&format!("== {}: {words}\n", fix.title));
-    step
+    (step, go_on)
 }
 
 // ---------- one repair, with its own button -----------------------------------
@@ -784,13 +814,34 @@ fn list_first(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Sen
 
 /// list: what would go, as far as that can be listed.
 fn ask_first(bridge: &mut Bridge, fix: &Fix, list: Vec<String>, after: impl FnOnce(&mut App) + Send + 'static) {
-    let about = fix.question(&bridge.pc);
+    if fix.ask.is_none() {
+        return ask_about(bridge, fix, fix.question(&bridge.pc), list, after);
+    }
+    // it runs other programs to find that out, and the window doesn't wait for them
+    let (one, fix) = (fix.clone(), fix.clone());
+    bridge.start(
+        How::doing(tr!("Preparing")),
+        move |work| one.question(&work.pc),
+        move |app, about| match about {
+            Ok(about) => ask_about(&mut app.bridge, &fix, about, list, after),
+            Err(why) => app.bridge.tell(why),
+        },
+    );
+}
+
+fn ask_about(bridge: &mut Bridge, fix: &Fix, about: String, list: Vec<String>, after: impl FnOnce(&mut App) + Send + 'static) {
     let about = if fix.grave { Part::Warn(about) } else { Part::Text(about) };
     let mut ask = Ask::new(format!("{}?", fix.title)).title(fix.title.to_uppercase()).part(about);
     if !list.is_empty() {
         // a name with a line end in it stays in its line
         let rows = list.iter().map(|row| format!("    {}", row.replace('\n', "\u{fffd}"))).collect::<Vec<_>>().join("\n");
-        ask = ask.part(format!("{}\n{rows}", if fix.deletes { tr!("These files go:") } else { tr!("This goes:") }));
+        let what = match () {
+            () if fix.deletes => tr!("These files go:"),
+            () if fix.verb() == "install" => tr!("These packages will be installed:"),
+            () if fix.verb() == saves::BACK => tr!("This happens to the files:"),
+            () => tr!("This goes:"),
+        };
+        ask = ask.part(format!("{what}\n{rows}"));
     }
     ask = ask.warn(&fix.lost);
     if fix.root && !bridge.admin.running() {
@@ -844,6 +895,10 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
             work.admin.start(pc).map_err(|e| e.to_string())?;
             *locked(&started) = pc.steady(); // the time at the password window doesn't count
         }
+        // while the password window was open. From here on the step itself would have to hear of it
+        if work.stopped() {
+            return Ok(ended::STOPPED.into());
+        }
         let now = fix.clone();
         // not earlier: while the password window is open, closing ends it all
         work.act(move |app| begin(app, &now, None));
@@ -870,7 +925,9 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
             listen(work, line);
         });
         if restore::wanted(pc, &work.system, &Settings::of(pc), [&fix.id]) {
-            restore_point(work, &mut emit);
+            if !restore_point(work, &mut emit).1 {
+                work.stop();
+            }
             if work.stopped() {
                 return Ok(ended::STOPPED.into());
             }
@@ -879,9 +936,14 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
         }
         let closed = note.clone();
         work.act(move |app| {
-            app.bridge.on_close(move |_, _| {
+            app.bridge.on_close(move |_, cancelled| {
                 let said = locked(&last).clone();
-                closed(&tr!("the window was closed, and it finishes in the background"), &said, &[], false);
+                let words = if cancelled {
+                    tr!("the window was closed, and the download was cancelled, so nothing was installed")
+                } else {
+                    tr!("the window was closed, and it finishes in the background")
+                };
+                closed(&words, &said, &[], false);
             });
         });
         emit.line(&format!("== {}", fix.title));
@@ -892,7 +954,9 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
             if let Some(job) = &fix.job {
                 ends.push(job(pc, &mut emit));
             }
-            if fix.root {
+            if fix.root && work.stopped() {
+                ends.push(ended::STOPPED.into());
+            } else if fix.root {
                 let code = work.admin.act(pc, &fix.id, &mut emit, &mut |what, value| news(work, None, what, value));
                 ends.push(code.map_err(|e| e.to_string())?.into());
             }
@@ -914,7 +978,7 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
         let good = end.code == ended::DONE;
         let (mark, how) = fix.outcome(&end);
         let words = match mark {
-            Mark::Fail => tr!("FAILED (code {code})", code = end.code),
+            Mark::Fail if end.words.is_none() => tr!("FAILED (code {code})", code = end.code),
             _ if good && end.words.is_none() => tr!("Done"),
             _ => how.clone(),
         };
@@ -934,6 +998,8 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
         if let Some(sound) = sound_after(&fix, seconds, &result) {
             app.bridge.chime(sound);
         }
+        app.bridge.worked = matches!(&result, Ok(Ok(end)) if end.code == ended::DONE);
+        app.pages.changed_by([fix.verb()]);
         let part = match result.and_then(|r| r) {
             Ok(end) if end.code == ended::STOPPED => {
                 Part::Text(if fix.stop.is_some() { tr!("Stopped.") } else { tr!("Stopped. Nothing was changed.") })
@@ -951,7 +1017,7 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
                 Part::Text(words.trim().into())
             }
             Ok(end) => match fix.outcome(&end) {
-                (Mark::Fail, _) => Part::Warn(tr!("This didn't work. What stands above says why.")),
+                (Mark::Fail, _) if end.words.is_none() => Part::Warn(tr!("This didn't work. What stands above says why.")),
                 (_, words) if words.ends_with('.') => Part::Warn(words),
                 (_, words) => Part::Warn(tr!("{words}. What stands above says why.", words)),
             },
@@ -961,6 +1027,7 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
     });
     if let Some(job) = &mut bridge.job {
         job.stopper = stopper;
+        job.stop_words = Some(tr!("Stop"));
     }
 }
 

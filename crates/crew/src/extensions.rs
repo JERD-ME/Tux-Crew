@@ -249,7 +249,7 @@ fn of_chromium(browser: &str, title: &str, profile: &Path, found: &mut Vec<Exten
 
 /// The names that the user gave the profiles, by their folder.
 fn titles(root: &Path) -> Value {
-    read(&root.join("Local State")).map(|mut state| state["profile"]["info_cache"].take()).unwrap_or_default()
+    read(&root.join("Local State")).and_then(|mut state| state.get_mut("profile")?.get_mut("info_cache").map(Value::take)).unwrap_or_default()
 }
 
 // ---------- browsers that are built on Firefox -----------------------------------------------

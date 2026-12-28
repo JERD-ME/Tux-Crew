@@ -201,8 +201,8 @@ fn bars(mesh: &mut Mesh, room: Rect, past: &Values, full: f64, shade: Color32) {
     }
 }
 
-/// The same as a line with its area, for the look of the desktop.
-fn curves(room: Rect, past: &Values, full: f64, shade: Color32) -> Vec<Shape> {
+/// The same as a line with its area, for the look of the desktop. shade: of the line, and ground: of the area.
+fn curves(room: Rect, past: &Values, full: f64, shade: Color32, ground: Color32) -> Vec<Shape> {
     let mut shapes = vec![];
     if full <= 0.0 {
         return shapes;
@@ -225,7 +225,7 @@ fn curves(room: Rect, past: &Values, full: f64, shade: Color32) -> Vec<Shape> {
             for pair in line.windows(2) {
                 let from = area.vertices.len() as u32;
                 for at in [pair[0], pair[1], pos2(pair[1].x, room.bottom()), pos2(pair[0].x, room.bottom())] {
-                    area.colored_vertex(at, behind(false, shade));
+                    area.colored_vertex(at, behind(false, ground));
                 }
                 area.add_triangle(from, from + 1, from + 2);
                 area.add_triangle(from, from + 2, from + 3);
@@ -243,7 +243,7 @@ fn curves(room: Rect, past: &Values, full: f64, shade: Color32) -> Vec<Shape> {
             line.push((last.0 - step, last.1, last.2));
         }
         let mut area = Mesh::default();
-        let faint = shade.gamma_multiply(0.43);
+        let faint = ground.gamma_multiply(0.43);
         for pair in line.windows(2) {
             let ((x1, top1, low1), (x2, top2, low2)) = (pair[0], pair[1]);
             let from = area.vertices.len() as u32;
@@ -289,7 +289,7 @@ impl Drawn {
                 if look.retro {
                     bars(&mut mesh, room, &past, full, shade);
                 } else {
-                    shapes.extend(curves(room, &past, full, shade));
+                    shapes.extend(curves(room, &past, full, shade, look.area(shade)));
                 }
             }
             if !mesh.is_empty() {
@@ -311,7 +311,11 @@ fn letters(ui: &Ui, words: &str, font: FontId, shade: Color32, wide: f32, line: 
 }
 
 fn full_of(load: &Load, past: &Values) -> f64 {
-    if load.full > 0.0 { load.full } else { past.reads.iter().filter_map(|read| read.amount).fold(1.0, f64::max) }
+    if load.full > 0.0 {
+        return load.full;
+    }
+    // what is behind stays below the top, so that it can be seen how high it is
+    past.reads.iter().filter_map(|read| Some(read.amount?.max(read.behind * 1.1))).fold(1.0, f64::max)
 }
 
 /// What a screen reader says.
@@ -319,7 +323,7 @@ fn said(load: &Load) -> String {
     let (one, two) = load.legend.as_ref().map_or(("", ""), |(a, b)| (a.as_str(), b.as_str()));
     let first = format!("{}: {}", load.name, load.words);
     let behind = load.behind.as_ref().map_or("", |b| b.words.as_str());
-    [first.as_str(), &load.more, behind, one, two].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ")
+    [first.trim_end(), &load.more, &load.instead, behind, one, two].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(" ")
 }
 
 /// What the mouse finds out: all of its words when some had to go, and what is behind the graph.
@@ -329,11 +333,11 @@ fn hint(load: &Load, fits: bool) -> String {
     [words.as_str(), about].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n")
 }
 
-fn swatch(ui: &Ui, place: Rect, pattern: Pattern, shade: Color32) {
+fn swatch(ui: &Ui, place: Rect, pattern: Pattern, shade: Color32, edge: Color32) {
     let mut mesh = Mesh::default();
     fill(&mut mesh, place, pattern, shade);
     ui.painter().add(mesh);
-    ui.painter().rect_stroke(place, 0.0, Stroke::new(1.0, shade), StrokeKind::Inside);
+    ui.painter().rect_stroke(place, 0.0, Stroke::new(1.0, edge), StrokeKind::Inside);
 }
 
 /// The frame of a graph: in its colour where each part has one, and stronger with the mouse or the keyboard on it.
@@ -353,17 +357,17 @@ fn legend_width(ui: &Ui, look: &Look, words: [&str; 2], gap: f32) -> f32 {
 }
 
 /// What the two parts of a graph are. False if not all of it fits.
-fn legend(ui: &Ui, look: &Look, room: Rect, words: [&str; 2], shades: [(Pattern, Color32); 2]) -> bool {
+fn legend(ui: &Ui, look: &Look, room: Rect, words: [&str; 2], shades: [(Pattern, Color32, Color32); 2]) -> bool {
     let side = look.px(9.0);
     let gap = if legend_width(ui, look, words, look.px(12.0)) <= room.width() { look.px(12.0) } else { look.px(5.0) };
     let mut x = room.left();
     let mut whole = true;
-    for ((pattern, shade), words) in shades.into_iter().zip(words) {
+    for ((pattern, shade, edge), words) in shades.into_iter().zip(words) {
         let left = room.right() - x - side - 5.0;
         if left < side * 3.0 {
             return false;
         }
-        swatch(ui, Rect::from_min_size(pos2(x, room.center().y - side / 2.0).round(), vec2(side, side)), pattern, shade);
+        swatch(ui, Rect::from_min_size(pos2(x, room.center().y - side / 2.0).round(), vec2(side, side)), pattern, shade, edge);
         let text = letters(ui, words, look.font(), look.shades.dim, left, false);
         whole &= !text.elided;
         x += side + 5.0;
@@ -402,17 +406,20 @@ fn drawing(ui: &Ui, drawn: &mut Drawn, id: &str, place: Rect, load: &Load, way: 
     match &load.legend {
         _ if narrow => (whole, lines) = (whole && load.more.is_empty() && load.legend.is_none(), 2.0),
         Some((one, two)) => {
-            let shades = [(Pattern::Solid, shade), (Pattern::Half, shade)];
+            let shades = [(Pattern::Solid, shade, shade), (Pattern::Half, shade, shade)];
             (whole, lines) = (legend(ui, &look, second, [one, two], shades) && whole, 2.0);
         }
         None if behind_fits => {
-            let shades = [(Pattern::Solid, shade), (Pattern::Solid, behind(look.retro, shade))];
+            let area = look.area(shade);
+            let faint = behind(look.retro, area);
+            let edge = if area == shade { faint } else { shade.gamma_multiply(0.5) };
+            let shades = [(Pattern::Solid, area, shade), (Pattern::Solid, faint, edge)];
             let words = [load.more.as_str(), load.behind.as_ref().map_or("", |b| &b.words)];
             (whole, lines) = (legend(ui, &look, second, words, shades) && whole, 2.0);
         }
         None if !load.more.is_empty() => {
             let more = letters(ui, &load.more, look.font(), s.dim, wide, false);
-            (whole, lines) = (whole && !more.elided, 2.0);
+            (whole, lines) = (whole && !more.elided && load.behind.is_none(), 2.0);
             p.galley(second.min, more, s.dim);
         }
         None => {}
@@ -432,6 +439,14 @@ fn drawing(ui: &Ui, drawn: &mut Drawn, id: &str, place: Rect, load: &Load, way: 
     }
     p.rect(frame, 0.0, s.raised, edge(&look, shade, near), StrokeKind::Inside);
     let room = frame.shrink(2.0);
+    if !load.instead.is_empty() {
+        let mut job = LayoutJob::simple(load.instead.clone(), look.font(), s.dim, room.width() - look.px(12.0));
+        job.halign = egui::Align::Center;
+        let words = p.layout_job(job);
+        let high = words.size().y;
+        p.with_clip_rect(room.intersect(p.clip_rect())).galley(pos2(room.center().x, room.center().y - high / 2.0).round(), words, s.dim);
+        return whole && high <= room.height();
+    }
     drawn.show(ui, &look, id, room, shade, || {
         let past = past();
         let full = full_of(load, &past);
@@ -845,7 +860,7 @@ fn shares(ui: &Ui, look: &Look, part: &Part, legend: &[Vec<(usize, Arc<Galley>)>
         let (mut x, middle) = (place.left(), place.top() + look.line * (1.9 + y as f32));
         for (n, words) in line {
             let place = Rect::from_min_size(Pos2::new(x, middle - side / 2.0).round(), vec2(side, side));
-            swatch(ui, place, SHARES.get(*n).copied().unwrap_or(Pattern::Empty), shade);
+            swatch(ui, place, SHARES.get(*n).copied().unwrap_or(Pattern::Empty), shade, shade);
             ui.painter().galley(pos2(x + side + 5.0, middle - words.size().y / 2.0).round(), words.clone(), look.shades.dim);
             x += words.size().x + look.px(26.0);
         }
@@ -956,7 +971,7 @@ mod tests {
         );
         // a gap makes two lines
         let room = Rect::from_min_size(Pos2::ZERO, vec2(590.0, 100.0));
-        let shapes = curves(room, &some(vec![read(100.0, 0.0), Read::default(), read(60.0, 0.0)]), 100.0, Color32::WHITE);
+        let shapes = curves(room, &some(vec![read(100.0, 0.0), Read::default(), read(60.0, 0.0)]), 100.0, Color32::WHITE, Color32::WHITE);
         assert_eq!(shapes.iter().filter(|s| matches!(s, Shape::Path(_))).count(), 2);
     }
 
@@ -987,7 +1002,7 @@ mod tests {
             let mut mesh = Mesh::default();
             bars(&mut mesh, room, &past, 100.0, shade);
             assert_eq!((highest(&mesh, shade), highest(&mesh, behind(true, shade))), (40.0, high));
-            let shapes = curves(room, &past, 100.0, shade);
+            let shapes = curves(room, &past, 100.0, shade, shade);
             let Some(Shape::Mesh(first)) = shapes.first() else { panic!("{shapes:?}") }; // the one behind is drawn first
             assert!((highest(first, behind(false, shade)) - high).abs() <= 1.0 && shapes.len() == 4);
         }

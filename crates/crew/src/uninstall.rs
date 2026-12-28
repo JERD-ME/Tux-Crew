@@ -136,12 +136,14 @@ fn info(pc: &Pc, pm: Pm, names: &[&str]) -> HashMap<String, (String, u64)> {
     let ask = |cmd: &[&str]| pc.run(cmd.iter().chain(names)).1;
     let rows: Vec<(String, String, u64)> = match pm {
         Pm::Dnf | Pm::Zypper => {
-            let out = ask(&["rpm", "-q", "--qf", "%{NAME}\t%{VERSION}\t%{SIZE}\n"]);
-            table(&out).filter_map(|[name, version, size]| Some((name.into(), version.into(), size.parse().ok()?))).collect()
+            // the usual tag for the size is missing where it is 4 GB or more. A package without a size is there all the same
+            let out = ask(&["rpm", "-q", "--qf", "%{NAME}\t%{VERSION}\t%{LONGSIZE}\n"]);
+            table(&out).map(|[name, version, size]| (name.into(), version.into(), size.parse().unwrap_or(0))).collect()
         }
         Pm::Apt => {
             let out = ask(&["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${Installed-Size}\t${db:Status-Abbrev}\n"]);
-            let there = table(&out).filter(|[_, _, _, state]| state.chars().nth(1) == Some('i'));
+            // "n": not installed, "c": only its settings are left. Anything else can still have its program, such as after a script that failed
+            let there = table(&out).filter(|[_, _, _, state]| state.chars().nth(1).is_some_and(|state| state != 'n' && state != 'c'));
             let kilobytes = |size: &str| if size.is_empty() { Some(0) } else { size.parse::<u64>().ok() };
             there.filter_map(|[name, version, size, _]| Some((name.into(), version.into(), kilobytes(size)?.saturating_mul(1024)))).collect()
         }
@@ -214,7 +216,7 @@ fn flatpaks(pc: &Pc) -> Vec<Item> {
     let (mut found, masks) = (vec![], Masks::read(pc));
     let cmd = ["flatpak", "list", "--app", "--columns=installation,ref,name,version,size"];
     let refs = |out: &str| out.is_empty() || out.lines().any(|line| line.split('\t').nth(1).is_some_and(|branch| branch.matches('/').count() == 2));
-    let out = odd::ask(pc, &["UNINSTALL"], 60.0, &cmd, |out| refs(out).then(|| out.to_string())).unwrap_or_default();
+    let out = odd::ask(pc, &["INSTALLED APPS"], 60.0, &cmd, |out| refs(out).then(|| out.to_string())).unwrap_or_default();
     for line in out.lines() {
         let mut row = line.split('\t');
         let [place, branch, name, version, big] = std::array::from_fn(|_| row.next().unwrap_or_default());
@@ -248,7 +250,7 @@ pub fn snaps(pc: &Pc, text: Option<String>) -> Vec<Item> {
             let words: Vec<&str> = out.lines().next().unwrap_or_default().split_whitespace().collect();
             out.is_empty() || words.starts_with(&["Name", "Version", "Rev"]) && words.last() == Some(&"Notes")
         };
-        odd::ask(pc, &["UNINSTALL"], 60.0, &["snap", "list"], |out| head(out).then(|| out.to_string())).unwrap_or_default()
+        odd::ask(pc, &["INSTALLED APPS"], 60.0, &["snap", "list"], |out| head(out).then(|| out.to_string())).unwrap_or_default()
     });
     // backwards, so that the first one wins
     let entries: HashMap<String, String> = apps::installed(pc).into_iter().rev().filter(|a| a.kind == Kind::Snap).map(|a| (a.key, a.name)).collect();
@@ -793,7 +795,10 @@ mod tests {
     fn versions_of_other_package_managers() {
         let home = Home::new();
         let rpm = home.pc.clone().programs(&[("rpm -q", 1, "paint\t2.0\t100\npackage x is not installed\npaint\t2.0\t50\nbad\t1\t(none)")]);
-        assert_eq!(info(&rpm, Pm::Dnf, &["paint", "x", "bad"]), HashMap::from([("paint".into(), ("2.0".into(), 150))]));
+        assert_eq!(
+            info(&rpm, Pm::Dnf, &["paint", "x", "bad"]),
+            HashMap::from([("paint".into(), ("2.0".into(), 150)), ("bad".into(), ("1".into(), 0))])
+        );
         let text = "Name            : paint\nVersion         : 1:2.0-1\nInstalled Size  : 4.00 KiB\n\nName            : x\nVersion         : 3";
         let pacman = home.pc.clone().programs(&[("pacman -Qi", 0, text)]);
         let wanted = HashMap::from([("paint".into(), ("2.0-1".into(), 4096)), ("x".into(), ("3".into(), 0))]);

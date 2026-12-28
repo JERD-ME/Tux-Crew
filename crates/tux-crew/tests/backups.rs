@@ -121,7 +121,7 @@ fn to_a_cloud_and_changed() {
     rig.press("Change…");
     rig.write("Name", " ");
     rig.press("Save");
-    assert!(rig.sees("Give it a name."));
+    rig.until_sees("Give it a name.");
     rig.write("Name", "Far away");
     rig.take("Files that you change or delete", "Delete and replace them, an exact copy");
     rig.press("Save");

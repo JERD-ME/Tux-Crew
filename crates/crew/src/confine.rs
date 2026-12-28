@@ -188,19 +188,29 @@ fn of_selinux(text: &str) -> Option<Block> {
     let mut wants: Vec<Want> = inside.split_whitespace().map(|word| want(word, class)).collect();
     wants.sort();
     wants.dedup();
-    let port = [get("dest"), get("src")].into_iter().find(|p| !p.is_empty());
+    // a port, or a name on D-Bus. Those such as ":1.30" are another one each time
+    let port = [get("dest"), get("interface"), get("src")].into_iter().find(|p| !p.is_empty() && !p.starts_with(':'));
     let on = [get("path"), get("name")].into_iter().find(|n| !n.is_empty()).map(|n| general(&n)).or(port);
     let label = get("tcontext");
-    let program = Some(get("comm")).filter(|c| !c.is_empty()).unwrap_or_else(|| get("exe").rsplit('/').next().unwrap_or_default().into());
+    let rules = get("scontext");
+    let rules = kind_of(&rules);
+    // D-Bus and systemd look up the rules for others, and then "exe" is the one that looked
+    let for_others = text.contains("USER_AVC");
+    let file = if for_others { String::new() } else { get("exe") };
+    let program = match (get("comm"), for_others) {
+        (name, _) if !name.is_empty() => name,
+        (_, true) => rules.strip_suffix("_t").unwrap_or(rules).into(),
+        _ => file.rsplit('/').next().unwrap_or_default().into(),
+    };
     Some(Block {
         program,
-        rules: kind_of(&get("scontext")).into(),
+        rules: rules.into(),
         wants,
         on: on.unwrap_or_default(),
         label: kind_of(&label).into(),
         logged: get("permissive") == "1",
         count: 1,
-        file: get("exe"),
+        file,
         switch: inside.split_whitespace().map(|word| switch_of(word, class)).find(|name| !name.is_empty()).unwrap_or_default(),
         ..Block::default()
     })
@@ -482,10 +492,10 @@ pub fn about_switch(name: &str) -> (String, String) {
             tr!("If somebody breaks into the web server, they can go on from there to others in your network."),
         ),
         "virt_use_nfs" => {
-            (tr!("Virtual machines may use files on a network share (NFS)"), tr!("What breaks out of a virtual machine can get at them."))
+            (tr!("Virtual machines and containers may use files on a network share (NFS)"), tr!("What breaks out of one of them can get at them."))
         }
         "virt_use_samba" => {
-            (tr!("Virtual machines may use files on a Windows share (SMB)"), tr!("What breaks out of a virtual machine can get at them."))
+            (tr!("Virtual machines and containers may use files on a Windows share (SMB)"), tr!("What breaks out of one of them can get at them."))
         }
         "virt_use_usb" => (tr!("Virtual machines may use USB devices"), tr!("What breaks out of a virtual machine can get at them.")),
         "container_use_devices" => {
@@ -503,19 +513,22 @@ fn switch_for(block: &Block) -> Option<&'static str> {
     let (rules, label) = (&block.rules[..], &block.label[..]);
     let free = rules.starts_with("unconfined") || rules.starts_with("user_") || rules.starts_with("staff_") || rules.starts_with("sysadm_");
     let home = label.starts_with("user_home") || label == "home_root_t";
+    let guest = rules.starts_with("svirt") || rules == "container_t";
+    // the switches for home folders are for those who have one, and for those who let them in
+    let of_people = free || ["sshd_t", "xdm_t", "local_login_t"].contains(&rules);
     let name = match () {
         () if !block.switch.is_empty() => Some(block.switch).filter(|name| free || ["deny_ptrace", "domain_can_mmap_files"].contains(name))?,
         () if rules == "smbd_t" && home => "samba_enable_home_dirs",
         () if rules == "httpd_t" && home => "httpd_enable_homedirs",
         () if rules == "httpd_t" && block.wants.contains(&Want::Connect) => "httpd_can_network_connect",
-        () if rules.starts_with("svirt") && label == "nfs_t" => "virt_use_nfs",
-        () if rules.starts_with("svirt") && label == "cifs_t" => "virt_use_samba",
+        () if guest && label == "nfs_t" => "virt_use_nfs",
+        () if guest && label == "cifs_t" => "virt_use_samba",
         () if rules.starts_with("svirt") && label == "usb_device_t" => "virt_use_usb",
         () if rules == "container_t" && label == "cgroup_t" => "container_manage_cgroup",
         () if rules == "container_t" && label.ends_with("device_t") => "container_use_devices",
-        () if label == "nfs_t" => "use_nfs_home_dirs",
-        () if label == "cifs_t" => "use_samba_home_dirs",
-        () if label == "fusefs_t" => "use_fusefs_home_dirs",
+        () if of_people && label == "nfs_t" => "use_nfs_home_dirs",
+        () if of_people && label == "cifs_t" => "use_samba_home_dirs",
+        () if of_people && label == "fusefs_t" => "use_fusefs_home_dirs",
         () => return None,
     };
     Some(name)
@@ -594,6 +607,8 @@ pub struct Rest {
     pub loose: Vec<String>,
     /// Switches that somebody has changed, and where they are now.
     pub switches: Vec<(String, bool)>,
+    /// SELinux didn't say what somebody has changed, so the two lists above can lack something.
+    pub unread: bool,
 }
 
 /// None: the log didn't answer.
@@ -620,6 +635,7 @@ pub fn from_admin(lines: &[String], now: f64) -> (Option<Vec<Block>>, Rest) {
         profiles: get("profiles").into_iter().filter_map(profile).collect(),
         loose: get("loose").iter().map(|line| line.trim()).filter(|t| t.ends_with("_t") && !t.contains(' ')).map(String::from).collect(),
         switches: get("switches").into_iter().filter_map(switch).collect(),
+        unread: lines.iter().any(|line| line == "@@ unread"),
     };
     let log = get("log");
     let silent = log.contains(&SILENT);
@@ -667,7 +683,7 @@ pub fn blocked(pc: &Pc) -> Option<Report> {
         return Some(Report::unknown(title, words).go(PART));
     }
     let Some(all) = blocks(pc) else {
-        return Some(Report::unknown(title, tr!("Not checked: the system log didn't answer in time")).go(PART));
+        return Some(Report::unknown(title, tr!("Not checked: the system log didn't answer")).go(PART));
     };
     let all: Vec<Block> = all.into_iter().filter(|b| !b.logged).collect();
     if all.is_empty() && kept_apart(pc) {
@@ -903,6 +919,35 @@ nothing";
         assert_eq!(count(&["@@ log", &old]), Some(0));
         // the log didn't answer, and that isn't the same as nothing
         assert_eq!((count(&["@@ log", SILENT]), count(&["@@ log", SILENT, &later])), (None, Some(1)));
+    }
+
+    #[test]
+    fn what_selinux_blocks_on_dbus() {
+        let line = "1703854700.1 audit[713]: USER_AVC pid=713 uid=81 auid=4294967295 ses=4294967295 subj=system_u:system_r:system_dbusd_t:s0 \
+            msg='avc:  denied  { send_msg } for msgtype=method_return dest=:1.100 spid=705 tpid=2938 scontext=system_u:system_r:firewalld_t:s0 \
+            tcontext=system_u:system_r:openvpn_t:s0 tclass=dbus permissive=0 exe=\"/usr/bin/dbus-daemon\" sauid=81 hostname=? addr=? terminal=?'";
+        let again = line.replace(":1.100", ":1.207").replace("1703854700.1", "1703854900.1");
+        let other = line.replace("dest=:1.100", "interface=org.example.Vpn member=Up dest=org.example.Vpn").replace("firewalld_t", "unconfined_t");
+        let found = read(&[line.to_string(), again, other]);
+        let [one, two] = &found[..] else { panic!("{found:?}") };
+        assert_eq!((&one.program[..], &one.rules[..], &one.on[..], &one.file[..], one.count), ("firewalld", "firewalld_t", "", "", 2));
+        assert_eq!((&two.program[..], &two.on[..]), ("unconfined", "org.example.Vpn"));
+    }
+
+    #[test]
+    fn network_shares_have_other_switches_for_containers() {
+        let switch = |rules: &str, label: &str| switch_for(&Block { rules: rules.into(), label: label.into(), ..Block::default() });
+        for (rules, nfs, smb) in [
+            ("container_t", Some("virt_use_nfs"), Some("virt_use_samba")),
+            ("svirt_t", Some("virt_use_nfs"), Some("virt_use_samba")),
+            ("unconfined_t", Some("use_nfs_home_dirs"), Some("use_samba_home_dirs")),
+            ("sshd_t", Some("use_nfs_home_dirs"), Some("use_samba_home_dirs")),
+            ("httpd_t", None, None),
+            ("smbd_t", None, None),
+        ] {
+            assert_eq!((switch(rules, "nfs_t"), switch(rules, "cifs_t")), (nfs, smb), "{rules}");
+        }
+        assert_eq!((switch("container_t", "fusefs_t"), switch("user_t", "fusefs_t")), (None, Some("use_fusefs_home_dirs")));
     }
 
     #[test]

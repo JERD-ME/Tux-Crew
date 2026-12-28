@@ -167,8 +167,11 @@ impl Permissions {
                 (done, same.iter().map(|a| permissions::again(&work.pc, a)).collect::<Result<Vec<App>, String>>())
             },
             move |app, result| {
-                let page = page(app);
+                let page = &mut app.pages.permissions;
                 page.begun.ended();
+                if page.cards.is_empty() {
+                    page.read(&mut app.bridge); // another page has asked for an app meanwhile
+                }
                 page.again = page.now.take().filter(|p| p.chosen);
                 let (done, now) = match result {
                     Ok(both) => both,

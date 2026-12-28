@@ -29,6 +29,8 @@ pub struct Ask {
     pub sure: Option<(Vec<Part>, String)>,
     /// It can't wait until another question is answered.
     pub at_once: bool,
+    /// The running job asks. It stands in the log then, together with what the steps print.
+    pub of_job: bool,
 }
 impl Ask {
     pub fn new(question: impl Into<String>) -> Ask {

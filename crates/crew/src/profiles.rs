@@ -19,7 +19,7 @@ use crate::pc::Pc;
 use crate::report::{Facts, Report};
 use crate::step::{Fix, Mark};
 use crate::system::System;
-use crate::{copies, files, names, privacy, text, tr};
+use crate::{copies, files, names, privacy, saves, text, tr};
 
 pub const MOST: usize = 20;
 /// Letters in a name.
@@ -187,7 +187,7 @@ pub fn every_step(pc: &Pc, system: &System, ticked: &BTreeSet<String>) -> Result
             fix.note = text::sentence(&note);
         }
     }
-    fixes.splice(0..0, copies::step(pc)); // before anything is removed
+    fixes.splice(0..0, copies::step(pc).into_iter().chain(saves::step(pc))); // before anything is removed
     let (mut traces, now) = (vec![], Programs::now(pc));
     for choice in privacy::options(pc)?.iter().filter(|c| c.blocked.is_empty()) {
         // a browser or app counts when it has files here. Of the others also what is clean now, because it fills up again
@@ -270,7 +270,7 @@ mod tests {
         assert_eq!(fs::metadata(file(&home.pc)).unwrap().permissions().mode() & 0o77, 0);
     }
 
-    /// Such as "Update pyenv": it must not count as missing at every run. One that was only made for it has no use any more.
+    /// The app doesn't know such a step. It must not count as missing at every run, and a profile that has nothing else is of no use.
     #[test]
     fn a_step_that_left_the_app_leaves_the_profiles() {
         let home = Home::new();

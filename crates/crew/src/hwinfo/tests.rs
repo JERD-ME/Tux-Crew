@@ -140,6 +140,20 @@ fn names_that_people_gave_stay_out_of_the_export() {
     }
 }
 
+/// As on RHEL 8. It refuses the whole question if there is one name in it that it doesn't know.
+#[test]
+fn an_lsblk_that_knows_less() {
+    let made = made();
+    let disks = r#"{"blockdevices": [{"name": "nvme0n1", "type": "disk", "size": 2, "children": [
+        {"name": "nvme0n1p1", "type": "part", "size": 1, "fstype": "xfs", "mountpoint": "/"}]}]}"#;
+    let pc = answering(&made, |cmd| {
+        let knows = || !["FSVER", "FSUSED", "FSSIZE", "MOUNTPOINTS"].iter().any(|name| cmd.last().is_some_and(|names| names.contains(name)));
+        (cmd[0] == "lsblk").then(|| if knows() { (0, disks.into()) } else { (1, "lsblk: unknown column".into()) })
+    });
+    let text = report(&pc, &read(&pc, None), true, &[]);
+    assert!(text.contains("Holds the system") && text.contains("Partitions") && text.contains("xfs"), "{text}");
+}
+
 /// Linux gives it the name of the device, and macOS calls keyboards after their owner.
 #[test]
 fn the_battery_of_a_bluetooth_device() {

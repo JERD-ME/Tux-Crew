@@ -19,6 +19,7 @@ use crate::files;
 use crate::keep::{self, stays};
 use crate::loose::{self, THEIRS};
 use crate::pc::{Emit, Pc, in_folder};
+use crate::saves;
 use crate::step::{Fix, ended, job};
 use crate::text::{human, reason};
 use crate::{tr, trn};
@@ -103,10 +104,10 @@ pub fn why_not(pc: &Pc, start: &Path) -> Option<String> {
         .then(|| tr!("This folder belongs to a program, which needs each of its files where it is. Nothing to look for here."))
 }
 
-/// The folders that the user's own backups go into. The copies in there are wanted.
+/// The folders that the user's own backups and the copies of game saves go into. The copies in there are wanted.
 fn backups(pc: &Pc) -> HashSet<PathBuf> {
     let folder = |b: copies::Backup| if let Place::Folder(folder) = b.to { Some(folder) } else { None };
-    copies::load(pc).unwrap_or_default().into_iter().filter_map(folder).collect()
+    copies::load(pc).unwrap_or_default().into_iter().filter_map(folder).chain(saves::place(pc)).collect()
 }
 
 fn shares(pc: &Pc, start: &Path) -> bool {
@@ -120,7 +121,8 @@ fn by_size(pc: &Pc, start: &Path, tell: &mut dyn FnMut(Now), stop: &dyn Fn() -> 
     let (mut all, mut count): (HashMap<u64, Vec<Copy>>, u64) = (HashMap::new(), 0);
     let Ok(disk) = start.metadata().map(|m| m.dev()) else { return Some((all, 0)) };
     let me = nix::unistd::geteuid().as_raw();
-    let (backups, mounted) = (backups(pc), cleanup::mounts(pc));
+    let (backups, mut mounted) = (backups(pc), cleanup::mounts(pc));
+    mounted.extend(files::mount_points(pc)); // those elsewhere, too
     // nothing may be moved if the list can't be read, and then the step says so
     let never = keep::guard(pc).unwrap_or_default();
     let mut todo = vec![start.to_path_buf()];
@@ -395,6 +397,12 @@ mod tests {
             clean: false,
         };
         copies::put(&home.pc, backup).unwrap();
+        assert!(find(&home).all.is_empty());
+        // and the copies of game saves
+        home.put("Saves/one", big(1));
+        assert_eq!(names(&home, &find(&home)).len(), 1);
+        saves::set_place(&home.pc, &home.path("Saves")).unwrap();
+        fs::rename(home.path("Saves/one"), saves::place(&home.pc).unwrap().join("one")).unwrap();
         assert!(find(&home).all.is_empty());
     }
 

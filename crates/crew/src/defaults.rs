@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use crate::apps;
-use crate::loose::missing;
+use crate::loose::{missing, missing_to_try};
 use crate::menuentry::tell_plasma;
 use crate::pc::Pc;
 use crate::startup::{self, write};
@@ -207,7 +207,7 @@ fn openers(pc: &Pc) -> BTreeMap<String, Opener> {
                 let get = |name: &str| v.get(name).map(|w| w.trim()).unwrap_or_default();
                 let yes = |name: &str| get(name).eq_ignore_ascii_case("true");
                 let fine = v.get("Type").is_none_or(|t| t == "Application") && !get("Exec").is_empty() && !yes("Hidden");
-                if !fine || !get("TryExec").is_empty() && missing(pc, get("TryExec")).is_some() || missing(pc, get("Exec")).is_some() {
+                if !fine || missing_to_try(pc, get("TryExec")).is_some() || missing(pc, get("Exec")).is_some() {
                     return None;
                 }
                 let name = if get("Name").is_empty() { id.clone() } else { printable(get("Name"), LONG) };
@@ -401,6 +401,14 @@ pub fn choose(pc: &Pc, key: &str, id: Option<&str>) -> io::Result<()> {
     };
     let mine: Vec<&str> = types.iter().filter(|t| app.is_none_or(|app| app.types.contains(**t))).copied().collect();
     let files = own(pc);
+    let plasma = plasma(pc).filter(|_| key == "web");
+    // a list that can't be read must not be replaced by one that has only this in it
+    for file in files.iter().chain(plasma.iter().map(|(file, _)| file)) {
+        if file.symlink_metadata().is_ok() && text_of(file).is_none() {
+            fs::File::open(file)?;
+            return Err(io::Error::other(format!("{}: not a list, or too large", file.display())));
+        }
+    }
     for (n, file) in files.iter().enumerate() {
         let last = n + 1 == files.len();
         let old = text_of(file);
@@ -423,7 +431,7 @@ pub fn choose(pc: &Pc, key: &str, id: Option<&str>) -> io::Result<()> {
             save(file, old.as_deref(), &new)?;
         }
     }
-    if let Some((file, _)) = plasma(pc).filter(|_| key == "web") {
+    if let Some((file, _)) = plasma {
         let old = text_of(&file).unwrap_or_default();
         save(&file, Some(&old), &changed(&old, "[General]", &[], |name, ids| if name == BROWSER { vec![] } else { ids }))?;
     }

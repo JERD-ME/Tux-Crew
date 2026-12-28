@@ -13,14 +13,14 @@ use crate::run;
 
 #[derive(Default)]
 pub struct Repairs {
-    /// None: not known yet.
-    fixes: Option<Vec<Fix>>,
+    /// None: not known yet. Err: why they couldn't be found out.
+    fixes: Option<Result<Vec<Fix>, String>>,
 }
 
 impl Repairs {
     /// What fits changes: a service can have failed since the last look. systemd can take its time, above all on a PC that needs this page.
     fn look(&mut self, bridge: &mut Bridge) {
-        bridge.aside(|work| fixes::recovery_fixes(&work.pc, &work.system), |app, found| app.pages.repairs.fixes = Some(found.unwrap_or_default()));
+        bridge.aside(|work| fixes::recovery_fixes(&work.pc, &work.system), |app, found| app.pages.repairs.fixes = Some(found));
     }
 }
 
@@ -35,11 +35,18 @@ impl Page for Repairs {
         let mut wanted = None;
         kit::scroll(ui, "repairs", |ui| {
             kit::dim(ui, tr!("Use these when something is broken. Press one to read what it does. You are asked before it starts."));
-            let fixes = self.fixes.as_deref().unwrap_or_default();
-            if self.fixes.is_none() {
-                kit::text(ui, tr!("Looking…"));
-            } else if fixes.is_empty() {
-                kit::text(ui, tr!("None of these repairs apply to this system."));
+            let fixes = match &self.fixes {
+                Some(Ok(fixes)) => &fixes[..],
+                _ => &[],
+            };
+            let words = match &self.fixes {
+                None => tr!("Looking…"),
+                Some(Err(error)) => tr!("The list couldn't be read: {error}", error),
+                Some(Ok(fixes)) if fixes.is_empty() => tr!("None of these repairs apply to this system."),
+                Some(Ok(_)) => String::new(),
+            };
+            if !words.is_empty() {
+                kit::text(ui, words);
             }
             ui.add_space(look.px(6.0));
             // as wide as the longest one, so that the notes stand in a column where there is room for that

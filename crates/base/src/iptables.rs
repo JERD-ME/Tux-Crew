@@ -324,11 +324,18 @@ pub fn before_the_end(table: &Table, chain: &Chain, who: Option<(&str, &str)>) -
     chain.rules.iter().position(|r| may_end(table, &r.text, who, 0)).unwrap_or(chain.rules.len())
 }
 
+fn without_remark(mut words: Vec<String>) -> Vec<String> {
+    while let Some(at) = words.windows(3).position(|w| w[0] == "-m" && w[1] == "comment" && w[2] == "--comment") {
+        words.drain(at..(at + 4).min(words.len()));
+    }
+    words
+}
+
 /// Is all kept out that no rule lets in? By the policy, or by a rule at the end that is about everything.
 pub fn shuts(table: &Table) -> bool {
     fn ends(table: &Table, chain: &Chain, deep: usize) -> bool {
         chain.rules.iter().any(|r| {
-            let words = words(&r.text);
+            let words = without_remark(words(&r.text));
             let to = target(&words).unwrap_or_default();
             let all = is_for_all(&words) && !words.iter().any(|w| ["-m", "!", "-f"].contains(&w.as_str()));
             all && (["DROP", "REJECT"].contains(&to) || deep < 8 && table.chain(to).is_some_and(|to| ends(table, to, deep + 1)))
@@ -402,7 +409,14 @@ pub fn basics(table: &Table, chain: &Chain, six: bool) -> Vec<&'static str> {
     let card = if chain.name == "OUTPUT" { "-o" } else { "-i" };
     let all = |words: &[String]| is_for_all(words) && states(words).is_none();
     let to_itself = |words: &[String]| value(words, &[card]) == Some("lo") && !words.iter().any(|w| ["!", "-p", "-s", "-d"].contains(&w.as_str()));
-    let finds = |words: &[String]| value(words, &["-p"]) == Some("ipv6-icmp");
+    // with these, computers and the router find each other. A rule can also let in nothing but ping
+    let kinds = [["135", "neighbour-solicitation", "neighbor-solicitation"], ["136", "neighbour-advertisement", "neighbor-advertisement"]];
+    let router = [["134", "router-advertisement", "router-advertisement"]];
+    let finds = |words: &[String], kind: &[&str]| {
+        let named = value(words, &["--icmpv6-type"]).is_none_or(|word| kind.contains(&word));
+        value(words, &["-p"]) == Some("ipv6-icmp") && named && !words.iter().any(|w| ["!", "-s", "-d"].contains(&w.as_str()))
+    };
+    let mut kinds = kinds.iter().chain(if card == "-i" { &router[..] } else { &[] });
     let mut found = vec![];
     if !lets_answers_in(table, chain) {
         found.push("-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT");
@@ -410,7 +424,7 @@ pub fn basics(table: &Table, chain: &Chain, six: bool) -> Vec<&'static str> {
     if !is_let_in(table, chain, |words| all(words) || to_itself(words)) {
         found.push(if card == "-o" { "-o lo -j ACCEPT" } else { "-i lo -j ACCEPT" });
     }
-    if six && !is_let_in(table, chain, |words| all(words) || finds(words)) {
+    if six && !kinds.all(|kind| is_let_in(table, chain, |words| all(words) || finds(words, kind))) {
         found.push("-p ipv6-icmp -j ACCEPT");
     }
     found
@@ -727,6 +741,8 @@ COMMIT
     fn what_keeps_all_out() {
         assert!(shuts(&read(RULES)[1]) && !shuts(&table(&["-p tcp -j DROP", "-i eth0 -j DROP", "-m conntrack --ctstate INVALID -j DROP"])));
         assert!(shuts(&table(&["-p tcp -j ACCEPT", "-j REJECT --reject-with icmp-port-unreachable"])) && !shuts(&table(&["-j ACCEPT"])));
+        assert!(shuts(&table(&["-m comment --comment \"drop the rest\" -j DROP"])));
+        assert!(!shuts(&table(&["-p tcp -m comment --comment \"drop -j\" -j DROP", "-m comment --comment x -m limit --limit 5/min -j DROP"])));
         assert!(shuts(&read("*filter\n:INPUT ACCEPT [0:0]\n:X - [0:0]\n-A X -j DROP\n-A INPUT -j X\nCOMMIT\n")[0]));
     }
 
@@ -737,7 +753,15 @@ COMMIT
         assert_eq!(missing(&[], true), [ANSWERS, "-i lo -j ACCEPT", "-p ipv6-icmp -j ACCEPT"]);
         assert_eq!(missing(&[ANSWERS], false), ["-i lo -j ACCEPT"]);
         assert_eq!(missing(&["! -i lo -j ACCEPT", "-i lo -p tcp -j ACCEPT", ANSWERS], false), ["-i lo -j ACCEPT"]);
-        assert!(missing(&[ANSWERS, "-i lo -j ACCEPT", "-p ipv6-icmp -m icmp6 --icmpv6-type 135 -j ACCEPT"], true).is_empty());
+        // a ping alone, or one of the messages, isn't enough for IPv6
+        let kind = |n: &str| format!("-p ipv6-icmp -m icmp6 --icmpv6-type {n} -j ACCEPT");
+        let with = |kinds: &[&str]| {
+            let more: Vec<String> = kinds.iter().map(|n| kind(n)).collect();
+            missing(&[&[ANSWERS, "-i lo -j ACCEPT"], &more.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat(), true).is_empty()
+        };
+        assert!(with(&["134", "135", "neighbour-advertisement"]) && !with(&["128"]) && !with(&["135"]) && !with(&["135", "136"]));
+        assert!(missing(&[ANSWERS, "-i lo -j ACCEPT", "-p ipv6-icmp -j ACCEPT"], true).is_empty());
+        assert!(!missing(&[ANSWERS, "-i lo -j ACCEPT", "-s fe80::/10 -p ipv6-icmp -j ACCEPT"], true).is_empty());
         assert!(missing(&["-j ACCEPT"], true).is_empty());
         let filter = Table::new("filter");
         assert_eq!(basics(&filter, filter.chain("OUTPUT").unwrap(), false), [ANSWERS, "-o lo -j ACCEPT"]);

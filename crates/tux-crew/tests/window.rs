@@ -215,6 +215,22 @@ fn the_search_finds_what_is_on_a_view_of_a_page() {
     assert!(rig.sees("Privacy"), "the page is named beside it");
 }
 
+/// With big letters, the smallest page and the smallest output need more than there is.
+#[test]
+fn a_low_window_has_room_for_the_output() {
+    let mut rig = rig_with(|pc| pc, 480.0, 420.0);
+    for retro in [true, false] {
+        rig.app().bridge.settings.turn(tux_crew::look::RETRO, retro);
+        for size in ["20", "32"] {
+            rig.app().bridge.settings.set(tux_crew::look::size_name(retro), size);
+            for share in [0.1, 0.4, 0.9] {
+                rig.app().bridge.low = tux_crew::bridge::Low { shown: true, share };
+                rig.frames(3);
+            }
+        }
+    }
+}
+
 // ---------- the search ----------
 
 #[test]
@@ -356,6 +372,7 @@ fn the_look_changes_at_once_and_stays() {
     assert_eq!(Settings::of(&rig.pc).get(tux_crew::look::COLOUR).as_deref(), Some("blue"));
     rig.press("Retro look, like an old computer");
     assert!(!rig.sees("Old-screen effects") && rig.sees("Check-up"));
+    assert!(rig.sees("Three penguins: a doctor, a janitor and a guard"), "the crew stays");
     assert!(!tux_crew::look::retro(&rig.app().bridge.settings));
     rig.press("Retro look, like an old computer");
     assert!(rig.sees("Old-screen effects"));

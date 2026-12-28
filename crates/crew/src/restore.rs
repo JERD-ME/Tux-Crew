@@ -5,19 +5,19 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::ffi::{OsStr, OsString};
-use std::fs;
 use std::io::{self, ErrorKind, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::disks::SKIP_FS;
 use crate::files::{mount_table, read_only};
+use crate::hwinfo::{SwapPlace, swap_places};
 use crate::pc::Pc;
 use crate::settings::Settings;
 use crate::step::{Fix, verb};
 use crate::system::{Pm, System};
-use crate::text::{self, bytes_without_escapes, date};
+use crate::text::{self, date};
 use crate::{backups, base64, tr};
 
 /// Where they are. New ones go into the first one, and those in the second one count too. The admin helper has the same places, names and numbers.
@@ -26,7 +26,7 @@ pub const PLACES: [&str; 2] = ["/.tux-crew/.snapshots", "/.linux-janitor/.snapsh
 pub const MOST: usize = 5;
 pub const ID: &str = "restore-point";
 /// What one is made before.
-pub const CHANGING: [&str; 6] = ["kernels", "unneeded", "upgrade", "uninstall", "nvidia", "boot-image"];
+pub const CHANGING: [&str; 8] = ["kernels", "unneeded", "upgrade", "earlier", "install", "uninstall", "nvidia", "boot-image"];
 /// The switch in the settings.
 pub const SETTING: &str = "restore-points";
 
@@ -186,13 +186,8 @@ pub fn holds(pc: &Pc) -> Option<String> {
 /// A swap file in use inside the system's btrfs part. With one, btrfs makes no snapshot of it.
 pub fn swap_file(pc: &Pc) -> Option<PathBuf> {
     let here = pc.path("/").metadata().ok()?.dev();
-    let table = fs::read(pc.path("/proc/swaps")).unwrap_or_default();
-    table.split(|b| *b == b'\n').skip(1).find_map(|row| {
-        let mut words = row.split(u8::is_ascii_whitespace).filter(|w| !w.is_empty());
-        let (path, kind) = (words.next()?, words.next()?);
-        let path = PathBuf::from(OsString::from_vec(bytes_without_escapes(path)));
-        (kind == b"file" && pc.path(&path).metadata().is_ok_and(|m| m.dev() == here)).then_some(path)
-    })
+    let inside = |place: &SwapPlace| place.file && pc.path(&place.path).metadata().is_ok_and(|m| m.dev() == here);
+    swap_places(pc).into_iter().find(inside).map(|place| place.path)
 }
 
 pub fn fix(pc: &Pc) -> Fix {
@@ -293,6 +288,11 @@ pub fn listed(lines: &[String]) -> Result<Vec<Entry>, Nonsense> {
     Ok(entries)
 }
 
+/// Could everybody on the PC read the original? above: the modes of the folders that it is in.
+pub fn seen_by_all(mode: u32, above: &[u32]) -> bool {
+    mode & 0o004 != 0 && above.iter().all(|folder| folder & 0o001 != 0)
+}
+
 /// Writes the copy with the user's own rights. A file that others couldn't read stays closed to them. lines: what restore-file said.
 pub fn save(lines: &[String], target: &Path, mode: u32) -> io::Result<()> {
     let data = base64::decode(&lines.concat()).ok_or(ErrorKind::InvalidData)?;
@@ -307,6 +307,8 @@ pub fn save(lines: &[String], target: &Path, mode: u32) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::symlink;
+
+    use std::fs;
 
     use super::*;
     use crate::cleanup::made_up::Home;
@@ -370,7 +372,9 @@ mod tests {
         let (points, schedule) = (include_str!("../../crew-helper/src/points.rs"), include_str!("../../crew-helper/src/schedule.rs"));
         assert!(points.contains(&format!("\npub const PLACES: [&str; 2] = {PLACES:?};\n")));
         assert!(points.contains(&format!("\nconst MOST: usize = {MOST};\n")));
-        let own: Vec<&str> = CHANGING.into_iter().filter(|step| !["nvidia", "boot-image", "uninstall"].contains(step)).collect();
+        // the others can't be scheduled
+        let by_hand = ["earlier", "nvidia", "boot-image", "install", "uninstall"];
+        let own: Vec<&str> = CHANGING.into_iter().filter(|step| !by_hand.contains(step)).collect();
         assert!(schedule.contains(&format!("\nconst CHANGING: [&str; 3] = {own:?};\n")));
     }
 
@@ -389,6 +393,11 @@ mod tests {
         let mut pc = pc.clone();
         pc.home = "/proc".into();
         pc
+    }
+
+    #[test]
+    fn a_file_in_a_closed_folder_is_closed_too() {
+        assert_eq!([seen_by_all(0o644, &[0o755, 0o751]), seen_by_all(0o644, &[0o755, 0o550]), seen_by_all(0o640, &[0o755])], [true, false, false]);
     }
 
     #[test]

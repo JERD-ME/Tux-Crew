@@ -44,7 +44,7 @@ fn fixes() -> Vec<Fix> {
         ),
         Fix::admin("flatpak-unused", "Remove unused Flatpak runtimes", "You see the exact list first"),
         Fix::admin("update", "Install system updates", "23 packages, 412 MB to download"),
-        Fix::admin("trim", "Trim the SSD", ""),
+        Fix::own("trash", "Empty the Trash", "Files and folders in it are deleted for good", crew::step::job(|_, _| crew::step::ended::DONE)),
     ];
     for fix in &mut all {
         fix.group = "main".into();

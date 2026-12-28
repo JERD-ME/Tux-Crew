@@ -17,6 +17,7 @@ use tux_crew::bridge::{Begun, How, LOOK_UPS};
 use tux_crew::output::Kind;
 use tux_crew::prompt::Ask;
 use tux_crew::rows::Group;
+use tux_crew::run;
 
 fn ask(rig: &mut Rig) {
     rig.app().bridge.ask(Ask::new("Go on?").title("ABOUT").part("Something happens."), |app, yes| app.bridge.append(format!("heard {yes}")));
@@ -77,6 +78,52 @@ fn what_was_typed_before_the_question_is_no_answer() {
     rig.key(Key::Enter);
     rig.frames(2);
     assert!(rig.output().ends_with("heard false"), "{}", rig.output()); // the y didn't stay in the line either
+}
+
+/// Programs that hang must not hold up the window.
+#[test]
+fn what_a_question_has_to_look_up_first() {
+    let programs: &[(&str, i32, &str)] = &[
+        ("loginctl list-sessions", 0, "3 1000 alex seat0 tty2\n7 1000 alex - pts/1"),
+        ("loginctl show-session", 0, "Name=alex\nRemote=no\nRemoteHost=\n\nName=alex\nRemote=yes\nRemoteHost=192.0.2.7"),
+    ];
+    let mut rig = rig_with(|pc| pc.programs(programs), 1120.0, 800.0);
+    run::run_one_fix(&mut rig.app().bridge, &crew::repairs::ssh(), |_| {});
+    assert!(rig.app().bridge.job.is_some() && !rig.app().bridge.prompt.is_open());
+    rig.asks("Turn off SSH?");
+    let text = rig.output();
+    assert!(text.contains("$ loginctl list-sessions --no-legend\n"), "{text}");
+    assert!(text.contains("Signed in from another computer right now: alex from 192.0.2.7."), "{text}");
+    rig.answer("n");
+    assert!(rig.helper.asked().is_empty());
+}
+
+/// Only what the run itself asks and says is in its log.
+#[test]
+fn the_log_of_a_run_has_nothing_of_other_pages() {
+    let mut rig = rig();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let mut fix = own("slow", 0, "");
+    fix.job = Some(job(move |_, emit| {
+        emit.line("begun");
+        let _ = wait.lock().unwrap().recv();
+        0
+    }));
+    fill(&mut rig, vec![fix]);
+    rig.press("Apply…");
+    rig.asks("Apply these changes?");
+    rig.answer("y");
+    rig.until("it runs", |app| app.bridge.out.text().contains("begun"));
+    rig.app().bridge.ask(Ask::new("Close the game?").part("It is Hats."), |app, _| app.bridge.tell("Closed."));
+    rig.asks("Close the game?");
+    rig.answer("y");
+    rig.until("it is told", |app| app.bridge.out.text().contains("Closed."));
+    go.send(()).unwrap();
+    rig.idle();
+    assert!(rig.output().contains("It is Hats.") && rig.output().contains("Close the game? [y/N] y"), "{}", rig.output());
+    let log = std::fs::read_to_string(&history::runs(&rig.pc)[0].log).unwrap();
+    assert!(log.contains("begun") && !log.contains("Hats") && !log.contains("Close"), "{log}");
 }
 
 #[test]

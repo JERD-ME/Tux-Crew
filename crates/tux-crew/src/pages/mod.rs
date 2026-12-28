@@ -31,6 +31,9 @@ pub mod logs;
 pub mod loose;
 pub mod netcheck;
 pub mod network;
+pub mod newapps;
+pub mod newpc;
+pub mod oldgames;
 pub mod permissions;
 pub mod photos;
 pub mod points;
@@ -40,12 +43,14 @@ pub mod privacy;
 pub mod profiles;
 pub mod repairs;
 mod rollback;
+pub mod saves;
 pub mod schedule;
 pub mod security;
 pub mod services;
 pub mod settings;
 pub mod sources;
 pub mod startup;
+pub mod sticks;
 pub mod tasks;
 pub mod timers;
 pub mod undoing;
@@ -54,6 +59,7 @@ pub mod virus;
 
 use std::collections::HashMap;
 
+use crew::live::PACKAGE_STEPS;
 use crew::pc::Pc;
 use crew::step::Mark;
 use crew::system::Pm;
@@ -86,12 +92,22 @@ const JOINED: &[(&str, &[&str])] = &[
     ("FIX SOMETHING", &["WHAT IS WRONG", "REPAIRS", "HELP REPORT", "RESTORE POINTS", "UNDO AN UPDATE"]),
     ("PRIVACY", &["CLEAN UP", "CLIPBOARD", "PHOTOS"]),
     ("FILES", &["BIG FILES", "DUPLICATES", "LOOSE ENDS", "CONTAINERS", "DEVELOPER FILES"]),
+    ("APPS & SOURCES", &["INSTALLED APPS", "GET NEW APPS", "SOFTWARE SOURCES", "MOVE TO A NEW PC"]),
     ("SECURITY", &["SECURITY CHECK", "VIRUS SCAN", "BLOCKED PROGRAMS", "CAMERA AND MIC", "APP PERMISSIONS", "BROWSER EXTENSIONS"]),
     ("ACCOUNTS", &["ACCOUNTS", "LEAKED PASSWORDS"]),
     ("STARTUP", &["STARTUP", "TIMERS", "DEFAULT APPS"]),
     ("CONNECTIONS", &["NETWORK", "NETWORK CHECK", "BLUETOOTH", "PRINTERS"]),
     ("SCHEDULE", &["SCHEDULE", "PROFILES"]),
+    ("DRIVES", &["DRIVES", "WRITE A USB STICK"]),
+    ("GAMING", &["GAMES", "GAME SAVES", "LEFTOVER GAME DATA"]),
 ];
+
+/// All parts of all pages, also those that are of no use on this PC.
+#[cfg(test)]
+pub fn every_part() -> Vec<&'static str> {
+    let parts = |page| JOINED.iter().find(|(name, _)| *name == page).map_or_else(|| vec![page], |(_, parts)| parts.to_vec());
+    crate::menu::pages(|_| true).into_iter().flat_map(|(_, page)| parts(page)).collect()
+}
 
 /// The parts that the pages of the menu consist of. Each is a page of its own to the code, whether it stands alone or beside others.
 pub struct Pages {
@@ -111,6 +127,8 @@ pub struct Pages {
     pub containers: containers::Containers,
     pub devfiles: devfiles::DevFiles,
     pub uninstall: uninstall::Uninstall,
+    pub newapps: newapps::NewApps,
+    pub newpc: newpc::NewPc,
     pub security: security::Security,
     pub virus: virus::Virus,
     pub confine: confine::Confine,
@@ -126,8 +144,11 @@ pub struct Pages {
     pub startup: startup::Startup,
     pub timers: timers::Timers,
     pub gaming: gaming::Gaming,
+    pub saves: saves::Saves,
+    pub oldgames: oldgames::OldGames,
     pub power: power::Power,
     pub drives: drives::Drives,
+    pub sticks: sticks::Sticks,
     pub network: network::Network,
     pub netcheck: netcheck::NetCheck,
     pub bluetooth: bluetooth::Blue,
@@ -169,6 +190,8 @@ impl Pages {
             containers: containers::Containers::new(),
             devfiles: devfiles::DevFiles::new(),
             uninstall: uninstall::Uninstall::new(bridge),
+            newapps: newapps::NewApps::new(bridge),
+            newpc: newpc::NewPc::default(),
             security: security::Security::new(),
             virus: virus::Virus::new(bridge),
             confine: confine::Confine::new(bridge),
@@ -186,6 +209,7 @@ impl Pages {
             gaming: gaming::Gaming::default(),
             power: power::Power::new(bridge),
             drives: drives::Drives::new(bridge),
+            sticks: sticks::Sticks::new(bridge),
             network: network::Network::new(bridge),
             netcheck: netcheck::NetCheck::new(),
             bluetooth: bluetooth::Blue::new(bridge),
@@ -198,6 +222,8 @@ impl Pages {
             schedule: schedule::SchedulePage::new(bridge),
             profiles: profiles::Profiles::new(bridge),
             backups: backups::Backups::new(bridge),
+            saves: saves::Saves::new(bridge),
+            oldgames: oldgames::OldGames::default(),
             history: history::History::new(bridge),
             settings: settings::SettingsPage::new(bridge),
             left_out: vec![],
@@ -252,7 +278,9 @@ impl Pages {
             "CONTAINERS" => &mut self.containers,
             "DEVELOPER FILES" => &mut self.devfiles,
             "UNDO AN UPDATE" => &mut self.undoing,
-            "UNINSTALL" => &mut self.uninstall,
+            "INSTALLED APPS" => &mut self.uninstall,
+            "GET NEW APPS" => &mut self.newapps,
+            "MOVE TO A NEW PC" => &mut self.newpc,
             "SECURITY CHECK" => &mut self.security,
             "VIRUS SCAN" => &mut self.virus,
             "BLOCKED PROGRAMS" => &mut self.confine,
@@ -270,14 +298,17 @@ impl Pages {
             "LEAKED PASSWORDS" => &mut self.leaks,
             "DEFAULT APPS" => &mut self.defaults,
             "TIMERS" => &mut self.timers,
-            "GAMING" => &mut self.gaming,
+            "GAMES" => &mut self.gaming,
+            "GAME SAVES" => &mut self.saves,
+            "LEFTOVER GAME DATA" => &mut self.oldgames,
             "POWER" => &mut self.power,
             "DRIVES" => &mut self.drives,
+            "WRITE A USB STICK" => &mut self.sticks,
             "NETWORK" => &mut self.network,
             "NETWORK CHECK" => &mut self.netcheck,
             "BLUETOOTH" => &mut self.bluetooth,
             "PRINTERS" => &mut self.printers,
-            "DATE AND TIME" => &mut self.clock,
+            "DATE & TIME" => &mut self.clock,
             "SCHEDULE" => &mut self.schedule,
             "PROFILES" => &mut self.profiles,
             "BACKUPS" => &mut self.backups,
@@ -319,8 +350,17 @@ impl Pages {
         self.part(self.in_view(page)).ran(bridge);
     }
 
+    /// These steps have run. What lists apps or sources reads them again when it comes into view.
+    pub fn changed_by<'a>(&mut self, verbs: impl IntoIterator<Item = &'a str>) {
+        if verbs.into_iter().any(|verb| PACKAGE_STEPS.contains(&verb) || verb.contains("source") || verb.contains("codecs")) {
+            self.uninstall.forget();
+            self.newapps.forget();
+            self.sources.forget();
+        }
+    }
+
     pub fn finish(&mut self, bridge: &mut Bridge) {
-        for name in ["TASK MANAGER", "SYSTEM INFO", "APP PERMISSIONS", "STARTUP"] {
+        for name in ["TASK MANAGER", "APP PERMISSIONS", "STARTUP"] {
             self.part(name).finish(bridge);
         }
     }
@@ -359,9 +399,12 @@ fn left_out(pc: &Pc, pm: Pm, pages: &Pages) -> Vec<&'static str> {
         ("DEVELOPER FILES", crew::devfiles::any(pc)),
         ("BLUETOOTH", !pc.list("/sys/class/bluetooth").is_empty()),
         ("PRINTERS", crew::printers::any(pc)),
-        ("GAMING", crew::steam::library::any(pc)),
+        ("GAMES", crew::gametools::any(pc)),
+        ("GAME SAVES", crew::steam::library::any(pc)),
+        ("LEFTOVER GAME DATA", crew::steam::left::any(pc)),
         ("RESTORE POINTS", pages.points.is_some()),
         ("UNDO AN UPDATE", crew::undoing::any(pc, pm)),
+        ("GET NEW APPS", crew::newapps::any(pc)),
         ("APP PERMISSIONS", pc.have("flatpak") || pc.have("snap")),
         ("BLOCKED PROGRAMS", crew::confine::state(pc).is_some()),
     ];

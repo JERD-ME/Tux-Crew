@@ -446,6 +446,10 @@ pub fn changes(kind: Kind, lines: &[String]) -> (String, bool) {
             "!" if rest == "file" => {
                 text.push(tr!("So that all that is at work is kept, this also changes in what is loaded at the start of the PC:"));
             }
+            "!" if rest == "includes" => {
+                careful = true;
+                text.push(tr!("The rules of the files that it brings in are written into it as well. Those files aren't read any more."));
+            }
             "!" if rest == "needs" => text.push(tr!(
                 "Some of these rules come with it by themselves: they are for the answers to this PC's own questions, for programs on this PC that talk to each other, and for what IPv6 needs. Without them hardly anything would work."
             )),

@@ -28,7 +28,12 @@ const RELABEL: &str = "/.autorelabel";
 pub fn look(h: &mut Helper, _: &[&str]) -> Step {
     h.say("@@ log");
     if h.have("journalctl") {
-        h.show(&known::journal()); // it ends with 1 when there is nothing
+        let said = h.ask(&known::journal());
+        h.out.bytes(&harmless(&said.out));
+        // it ends with 1 when there is nothing
+        if said.code != 0 && !(said.code == 1 && said.out.is_empty() && said.errors.trim_ascii().is_empty()) {
+            h.say(known::SILENT);
+        }
     }
     for file in ["/var/log/audit/audit.log", "/var/log/kern.log", "/var/log/messages"] {
         let Some(text) = last_lines(&h.pc, file, 50_000) else { continue };
@@ -51,9 +56,17 @@ pub fn look(h: &mut Helper, _: &[&str]) -> Step {
         h.say(harmless(format!("{mode}\t{file}\t{ours}\t{name}").as_bytes()));
     }
     if h.pc.exists(ENFORCE) && h.have("semanage") {
-        for (part, what) in [("@@ loose", "permissive"), ("@@ switches", "boolean")] {
-            h.say(part);
-            h.ask(&["semanage", what, "-l", "-C", "-n"]).lines().iter().for_each(|line| h.say(harmless(line.as_bytes())));
+        h.say("@@ loose");
+        // the list has those in it, too, that the distribution only lets log. This tells what was added here: "permissive -a cupsd_t"
+        let kinds = h.ask(&["semanage", "permissive", "-E"]);
+        for line in kinds.lines() {
+            line.strip_prefix("permissive -a ").into_iter().for_each(|kind| h.say(harmless(kind.trim().as_bytes())));
+        }
+        h.say("@@ switches");
+        let switches = h.ask(&["semanage", "boolean", "-l", "-C", "-n"]);
+        switches.lines().iter().for_each(|line| h.say(harmless(line.as_bytes())));
+        if !kinds.worked() || !switches.worked() {
+            h.say("@@ unread");
         }
     }
     Ok(())
@@ -144,6 +157,14 @@ fn keep_on(h: &Helper) -> Step {
     let new: String = text.split_inclusive('\n').map(|line| if is_line(line) { "SELINUX=enforcing\n" } else { line }).collect();
     h.spare(&[Path::new(CONFIG)])?;
     done(h, own.put(name, 0o644, new))?;
+    // the start menu has the last word
+    let line = h.pc.read("/proc/cmdline").unwrap_or_default();
+    if let Some(word) = line.split_whitespace().find(|word| ["enforcing=0", "selinux=0"].contains(word)) {
+        let text = format!(
+            "{CONFIG} says so now, but the start options of this PC have \"{word}\" in them, which counts more. Take that out of the start menu."
+        );
+        return h.end(ended::FAILED, text);
+    }
     h.say("SELinux also blocks after the next start.");
     Ok(())
 }
@@ -324,7 +345,31 @@ mod tests {
         selinux(&b);
         assert_eq!(h.act("look-confine"), Ok(()));
         let said = b.said();
-        assert!(said.contains("@@ loose\nRAN semanage permissive -l -C -n\n@@ switches\nRAN semanage boolean -l -C -n\n"), "{said}");
+        assert!(said.contains("@@ loose\n@@ switches\nRAN semanage boolean -l -C -n\n"), "{said}");
+        b.program(
+            "semanage",
+            "case \"$*\" in 'permissive -E') echo 'permissive -a cupsd_t' ;; permissive*) echo 'unrecognized arguments' >&2; exit 2 ;; esac",
+        );
+        assert_eq!(h.act("look-confine"), Ok(()));
+        let said = b.said();
+        assert!(said.ends_with("@@ loose\ncupsd_t\n@@ switches\n"), "{said}");
+    }
+
+    #[test]
+    fn a_log_that_does_not_answer() {
+        let b = Bench::new();
+        for (program, silent) in [
+            ("exit 1", false),
+            ("echo 'x denied'", false),
+            ("echo 'unrecognized option' >&2; exit 1", true),
+            ("echo 'x denied'; /bin/sleep 20", true),
+        ] {
+            b.program("journalctl", program);
+            let mut h = b.helper();
+            h.limit = 0.5;
+            assert_eq!(h.act("look-confine"), Ok(()));
+            assert_eq!(b.said().contains(known::SILENT), silent, "{program}");
+        }
     }
 
     #[test]
@@ -340,6 +385,10 @@ mod tests {
         b.pc.put(ENFORCE, "1");
         assert_eq!(h.act("confine keep-on"), Ok(()));
         assert_eq!(b.pc.read(CONFIG).unwrap(), "# SELINUX= can be one of three\nSELINUX=enforcing\nSELINUXTYPE=targeted\n");
+        b.pc.put("/proc/cmdline", "root=UUID=1 ro enforcing=0 quiet\n");
+        b.said();
+        assert_eq!(h.act("confine keep-on"), Err(ended::FAILED));
+        assert!(b.said().contains("have \"enforcing=0\" in them"));
         assert_eq!(h.act("confine label-all"), Ok(()));
         assert!(b.pc.exists(RELABEL));
         for words in ["off", "0", "on x", "", "disable"] {

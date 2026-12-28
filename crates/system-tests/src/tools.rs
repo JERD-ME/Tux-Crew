@@ -220,14 +220,18 @@ fn there_and_back(b: &mut Bench, tool: &str) {
             through: false,
             clean: false,
         };
-        b.expect(&(what.clone() + "nothing is wrong with it"), one.problem(&[]).is_none() && copies::put(&pc, one.clone()).is_ok(), one.problem(&[]));
+        b.expect(
+            &(what.clone() + "nothing is wrong with it"),
+            one.problem(&[], None).is_none() && copies::put(&pc, one.clone()).is_ok(),
+            one.problem(&[], None),
+        );
         let mut test = |words: &str, good: bool, more: &dyn std::fmt::Debug| b.expect(&(what.clone() + words), good, more);
         let plan = |b: &Backup| copies::plan(&pc, b, &Stopper::default()).unwrap_or_default();
         let first = plan(&one);
         test("the plan has every file", (first.new, first.changed, first.gone) == (7, 0, 0) && !copy.exists(), &first);
         let go = |b: &Backup| {
             let mut out: Vec<String> = vec![];
-            (copies::run(&pc, b, &plan(b), &mut out, &Stopper::default()), out)
+            (copies::run(&pc, b, &plan(b), None, &mut out, &Stopper::default()), out)
         };
         let good = |end: &(Ended, Vec<String>)| end.0.code == ended::DONE;
         let done = go(&one);

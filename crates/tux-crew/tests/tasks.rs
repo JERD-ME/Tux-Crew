@@ -426,12 +426,16 @@ fn a_graph_for_each_part() {
     let mut b = open();
     b.rig.picture_later("tasks", 125);
     b.until("the graphs have their own words again", |b| b.graph("Memory: 39%").is_some());
-    for name in ["CPU: ", "Memory: 39%", "GPU: ", "Disk: ", "Network: "] {
+    for name in ["CPU: ", "Memory: 39%", "GPU: ", "Disk: ", "Network: ", "Swap: 4%"] {
         assert!(b.graph(name).is_some(), "{name} among {:?}", b.rig.buttons());
     }
     b.open_part("Memory: ");
     assert_eq!(b.part().as_deref(), Some("Memory: 31.2 GB"));
-    assert!(b.rig.sees("Swap in use") && b.rig.sees("293.0 MB of 8.0 GB") && !b.rig.can_use("Each thread"));
+    assert!(b.rig.sees("Cached files") && !b.rig.can_use("Each thread"));
+    b.rig.press("All graphs");
+    b.open_part("Swap: ");
+    assert_eq!(b.part().as_deref(), Some("Swap: 8.0 GB"));
+    assert!(b.rig.sees("293.0 MB of 8.0 GB, in the memory, but compressed") && b.rig.sees("Allocated"));
     b.rig.press("All graphs");
     b.open_part("CPU: ");
     assert!(b.part().unwrap().starts_with("CPU: AMD Ryzen 9 5900XT"));
@@ -447,13 +451,13 @@ fn a_graph_for_each_part() {
     assert!(b.part().unwrap().starts_with("CPU: "));
 }
 
-/// Blue, orange, red, green and purple, but only without the retro look.
+/// Blue, orange, red, green, purple and yellow, but only without the retro look.
 #[test]
 fn the_graphs_have_their_colours() {
     use crew::loads::Kind;
     let mut b = open();
     b.until("more readings", |b| b.graph("Network: ").is_some());
-    let named = [Kind::Cpu, Kind::Memory, Kind::Gpu, Kind::Disk, Kind::Network];
+    let named = [Kind::Cpu, Kind::Memory, Kind::Gpu, Kind::Disk, Kind::Network, Kind::Swap];
     let plain = b.rig.stage(false, "20", 1120.0, 800.0);
     let look = tux_crew::look::of_context(&plain.ctx);
     let colours = named.map(|kind| look.graph(Some(kind)));
@@ -463,7 +467,23 @@ fn the_graphs_have_their_colours() {
     let plain = b.rig.stage(false, "20", 1120.0, 800.0);
     assert!(plain.dots_of(colours[1]) > 200 && colours.iter().all(|c| *c == colours[1] || plain.dots_of(*c) == 0), "only orange there");
     let retro = b.rig.stage(true, "20", 1120.0, 800.0);
-    assert_eq!(colours.map(|c| retro.dots_of(c)), [0; 5]);
+    assert_eq!(colours.map(|c| retro.dots_of(c)), [0; 6]);
+}
+
+/// How much there is counts, too, and a PC without swap space says so instead of showing an empty graph.
+#[test]
+fn swap_space_comes_and_goes() {
+    let mut b = open();
+    let at = |b: &Bench, name: &str| b.graph(name).and_then(|name| b.rig.buttons().iter().position(|n| *n == name));
+    b.until("more readings", |b| b.graph("Swap: ").is_some());
+    assert_eq!(at(&b, "Swap: "), at(&b, "Network: ").map(|n| n + 1), "right of the network");
+    assert!(b.graph("Swap: ").unwrap().contains("used 293.0 MB allocated 8.0 GB"));
+    let info = |whole: &str| format!("MemTotal: 32700000 kB\nMemAvailable: 20000000 kB\nSwapTotal: {whole} kB\nSwapFree: {whole} kB\n");
+    b.rig.pc.put("/proc/meminfo", info("16777216"));
+    b.until("there is more now", |b| b.graph("Swap: ").is_some_and(|g| g.contains("allocated 16.0 GB")));
+    b.rig.pc.put("/proc/meminfo", info("0"));
+    b.until("there is none now", |b| b.graph("Swap: ").is_some_and(|g| g == "Swap: This PC has no swap space."));
+    b.rig.picture("tasks-no-swap");
 }
 
 #[test]

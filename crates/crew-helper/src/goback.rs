@@ -5,14 +5,19 @@
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder};
 use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, chown};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crew_base::goback::{self, Layout, MARK, Mark, Not, State, kept_name, this_boot, usual_name};
-use crew_base::pc::Pc;
 use crew_base::{ended, files, text};
 
+use nix::errno::Errno;
+use nix::fcntl::{OFlag, openat};
+use nix::sys::stat::{Mode, fchmod, mkdirat};
+use nix::unistd::{Gid, Uid, UnlinkatFlags, fchown, unlinkat};
+
 use crate::helper::{CHANGED, Helper, List, Step, WRONG};
+use crate::own::reach;
 use crate::points::{self, PLACES, Point, is_subvolume, point, points, when};
 use crate::schedule;
 use crate::startmenu::{Kept, Menu};
@@ -51,13 +56,60 @@ pub fn settled(h: &Helper, removes: bool) -> Step {
     h.end(ended::HELD, format!("{}Nothing was changed. {why}", if h.unwatched { "Needs you: " } else { "" }))
 }
 
-/// Before every step that changes something: the power may have gone while a rollback was being prepared.
+/// Before a change that the system that comes with the next start wouldn't have. what: of what it has its own already.
+pub fn lasts(h: &Helper, what: &str) -> Step {
+    match goback::state(&h.pc) {
+        State::Waiting(_) => h.end(
+            ended::HELD,
+            format!(
+                "Nothing was changed. The next start of the PC takes another system, which has its {what} already. Restart the PC first, or call the change off under Restore points."
+            ),
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// A schedule that was changed before the restart into another system holds there, too. Or one that was just turned off would run after it.
+pub fn schedule_comes_along(h: &Helper) -> Step {
+    let State::Waiting(mark) = goback::state(&h.pc) else { return Ok(()) };
+    let done = || {
+        let _lock = h.lock()?;
+        let Two { part, device, .. } = two(h).ok()?;
+        let disk = Disk::try_open(h, &device, &mark.kept)?;
+        let coming = disk.at(&part);
+        (is_subvolume(&coming) && !coming.is_symlink()).then(|| schedule::carry(h, &coming).ok()).flatten()
+    };
+    if done().is_none() {
+        let text = "This only holds until the restart: the system that comes then still has its schedule from before. Look at the page Schedule once more after the restart.";
+        return h.end(ended::FAILED, text);
+    }
+    sync(h);
+    Ok(())
+}
+
+/// Before every step that changes something: the power may have gone while two systems were to change their places.
 pub fn tidy(h: &Helper) {
-    if goback::state(&h.pc) == State::Plain
-        && let Ok(layout) = goback::layout(&h.pc)
-        && let Ok(menu) = Menu::open(h, &layout.part)
-    {
-        menu.tidy(&h.pc.path("/"), &layout.part);
+    match goback::state(&h.pc) {
+        State::Plain => {
+            if let Ok(layout) = goback::layout(&h.pc)
+                && let Ok(menu) = Menu::open(h, &layout.part)
+            {
+                menu.tidy(&h.pc.path("/"), &layout.part);
+            }
+        }
+        State::After(mark) => {
+            let Ok(Two { part, device, .. }) = two(h) else { return };
+            let now = h.pc.path("/");
+            let Some(menu) = Menu::open(h, &part).ok().filter(|menu| menu.is_for_another(&now, None)) else { return };
+            let Some(disk) = Disk::try_open(h, &device, &part) else { return };
+            let (title, folder) = (title(mark.at as f64), disk.at(&mark.kept));
+            if !menu.is_for_another(&now, Some(&folder)) {
+                return;
+            }
+            let kept = Kept { folder: &folder, name: &mark.kept, title: &title, entry: &mark.entry };
+            let _ = menu.arrange(&now, &menu.default(), &part, Some(&kept));
+        }
+        State::Waiting(_) | State::Inside(_) => {}
     }
 }
 
@@ -72,6 +124,13 @@ struct Disk<'a> {
 impl<'a> Disk<'a> {
     /// name: of the part that runs now.
     fn open(h: &'a Helper, device: &Path, name: &str) -> Result<Disk<'a>, i32> {
+        match Disk::try_open(h, device, name) {
+            Some(disk) => Ok(disk),
+            None => h.end(ended::FAILED, "The disk with the system couldn't be opened as a whole. Nothing was changed."),
+        }
+    }
+
+    fn try_open(h: &'a Helper, device: &Path, name: &str) -> Option<Disk<'a>> {
         let top = h.pc.path(DISK);
         if files::mount_points(&h.pc).iter().any(|p| p.as_os_str() == DISK) {
             h.ask(&["umount", &top.to_string_lossy()]); // from a run that was cut off
@@ -79,28 +138,30 @@ impl<'a> Disk<'a> {
         let _ = fs::remove_dir(&top);
         let made = DirBuilder::new().mode(0o700).create(&top).is_ok();
         let disk = Disk { h, top };
-        let words = ["mount", "-t", "btrfs", "-o", "subvolid=5,nosuid,nodev,noexec"];
-        let mounted = made && h.ask(&[&words[..], &[&device.to_string_lossy(), &disk.top.to_string_lossy()]].concat()).worked();
+        let words = ["mount", "-t", "btrfs", "-o", "subvolid=5,nosuid,nodev,noexec,nosymfollow"];
+        let place = [&device.to_string_lossy()[..], &disk.top.to_string_lossy()].map(String::from);
+        let mount = |words: &[&str]| h.ask(&[words, &[&place[0], &place[1]]].concat()).worked();
+        // a kernel before 5.10 doesn't know the last word
+        let mounted = made && (mount(&words) || mount(&[&words[..4], &["subvolid=5,nosuid,nodev,noexec"]].concat()));
         let same = |a: &Path, b: &Path| a.metadata().ok().zip(b.metadata().ok()).is_some_and(|(a, b)| (a.dev(), a.ino()) == (b.dev(), b.ino()));
-        if mounted && same(&disk.at(name), &h.pc.path("/")) {
-            Ok(disk)
-        } else {
-            h.end(ended::FAILED, "The disk with the system couldn't be opened as a whole. Nothing was changed.")
-        }
+        (mounted && same(&disk.at(name), &h.pc.path("/"))).then_some(disk)
     }
 
     fn at(&self, name: &str) -> PathBuf {
         self.top.join(name)
     }
 
-    /// The btrfs parts inside this one, the innermost first. None: btrfs doesn't say it.
+    /// The btrfs parts inside this one, the innermost first. None: btrfs doesn't say it, or says something that isn't so. Every user can make such
+    /// parts, with line breaks in their names and below links, so none is believed before it was reached step by step.
     fn inside(&self, name: &str) -> Option<Vec<PathBuf>> {
         let said = self.h.ask(&["btrfs", "subvolume", "list", &self.top.to_string_lossy()]);
         let lines = said.lines();
         let paths = lines.iter().filter_map(|line| line.split_once(" path ")).map(|(_, path)| PathBuf::from(path));
         let mut all: Vec<PathBuf> = paths.filter_map(|p| p.strip_prefix(name).ok().map(Path::to_path_buf)).filter(|p| p.parent().is_some()).collect();
         all.sort_by_key(|p| std::cmp::Reverse(p.components().count()));
-        said.worked().then_some(all)
+        let top = self.at(name);
+        let there = |p: &PathBuf| reach(&top, p, true).is_ok() && is_subvolume(&top.join(p));
+        (said.worked() && all.iter().all(there)).then_some(all)
     }
 
     /// Deletes one of the systems with everything in it. Never the one that runs, and never one with a usual name.
@@ -283,18 +344,25 @@ pub fn preview_goback(h: &mut Helper, words: &[&str]) -> Step {
 // ---------- doing it ----------------------------------------------------------------
 
 /// A folder instead of what a snapshot has in the place of a btrfs part that was inside the system: a folder that nothing can be put into.
-fn real_folder(new: &Path, like: &Path) -> io::Result<()> {
-    if new.is_symlink() || !new.parent().is_some_and(Path::is_dir) {
-        return Ok(());
-    }
-    let _ = fs::remove_dir(new);
-    if new.exists() {
-        return Ok(()); // it was an ordinary folder at that time, with something in it
-    }
+/// Never through a link: such a part can lie in a folder of any user, and be given to them.
+fn real_folder(top: &Path, way: &Path, like: &Path) -> io::Result<()> {
+    let (Some(parent), Some(name)) = (way.parent(), way.file_name()) else { return Ok(()) };
+    let parent = match reach(top, parent, true) {
+        Ok(parent) => parent,
+        // at that time there was no such folder, or a link or a file in its place
+        Err(e) if [Errno::ENOENT, Errno::ENOTDIR, Errno::ELOOP].iter().any(|not| e.raw_os_error() == Some(*not as i32)) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let _ = unlinkat(&parent, name, UnlinkatFlags::RemoveDir);
     let about = like.symlink_metadata()?;
-    fs::create_dir(new)?;
-    chown(new, Some(about.uid()), Some(about.gid()))?;
-    fs::set_permissions(new, fs::Permissions::from_mode(about.mode() & 0o7777))
+    match mkdirat(&parent, name, Mode::S_IRWXU) {
+        Ok(()) => {}
+        Err(nix::Error::EEXIST) => return Ok(()), // it was an ordinary folder at that time, with something in it, or a link
+        Err(e) => return Err(e.into()),
+    }
+    let new = openat(&parent, name, OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC, Mode::empty())?;
+    fchown(&new, Some(Uid::from_raw(about.uid())), Some(Gid::from_raw(about.gid())))?;
+    Ok(fchmod(&new, Mode::from_bits_truncate(about.mode() & 0o7777))?)
 }
 
 /// The restore points come along. As they can't be moved, the new system gets one more snapshot of each, which takes no space.
@@ -325,12 +393,38 @@ fn carry_points(h: &Helper, new: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// The restore points that were made in one of the two systems since they changed their places. The other one gets them, too.
+fn carry_new_points(h: &Helper, from: &Path, to: &Path, since: i64) -> io::Result<()> {
+    let since = text::date(since as f64, "%Y%m%d-%H%M%S");
+    for place in PLACES {
+        let (theirs, folder) = (from.join(&place[1..]), to.join(&place[1..]));
+        if [&theirs, &folder].iter().any(|f| f.is_symlink() || f.parent().is_none_or(Path::is_symlink)) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let names = fs::read_dir(&theirs).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok());
+        for name in names.filter(|n| points::is_id(n) && n[..since.len()] > since[..]) {
+            let (snapshot, own) = (theirs.join(&name).join("snapshot"), folder.join(&name));
+            if own.join("snapshot").symlink_metadata().is_ok() || snapshot.is_symlink() || !is_subvolume(&snapshot) {
+                continue;
+            }
+            fs::create_dir_all(&folder)?;
+            if own.symlink_metadata().is_err() {
+                DirBuilder::new().mode(0o700).create(&own)?;
+            }
+            if !h.btrfs(&["subvolume", "snapshot", "-r", &snapshot.to_string_lossy(), &own.join("snapshot").to_string_lossy()]) {
+                return Err(io::ErrorKind::Other.into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Makes a system out of the copy: with today's disks and schedules, all restore points, and no update that waits for a start.
 fn furnish(h: &Helper, new: &Path, others: &[PathBuf]) -> io::Result<()> {
     carry_points(h, new)?;
     schedule::carry(h, new)?;
     for path in others {
-        real_folder(&new.join(path), &h.pc.path("/").join(path))?;
+        real_folder(new, path, &h.pc.path("/").join(path))?;
     }
     for link in PENDING {
         let link = new.join(&link[1..]);
@@ -380,8 +474,8 @@ fn sync(h: &Helper) {
 }
 
 /// The line of the kept system in the menu at the start.
-fn title(pc: &Pc) -> String {
-    format!("System kept by Tux Crew since {}", text::date(pc.now(), "%Y-%m-%d %H:%M"))
+fn title(since: f64) -> String {
+    format!("System kept by Tux Crew since {}", text::date(since, "%Y-%m-%d %H:%M"))
 }
 
 /// Deletes a system that is of no use. If that doesn't work, it holds on to its space, and no page would show it.
@@ -435,7 +529,7 @@ pub fn goback(h: &mut Helper, words: &[&str]) -> Step {
         return h.end(ended::FAILED, "The system of that day couldn't be prepared. Nothing was changed.");
     }
     sync(h);
-    let title = title(&h.pc);
+    let title = title(h.pc.now());
     let other = Kept { folder: &now, name: &kept, title: &title, entry: &entry };
     let done = menu.switch((&new, &entry), &part, Some(&other), &now, || {
         sync(h);
@@ -529,10 +623,13 @@ pub fn goback_return(h: &mut Helper, _: &[&str]) -> Step {
     let (comes, stays) = if aside { (&this, &other) } else { (&other, &this) };
     let new = Mark { at: h.pc.now() as i64, boot: this_boot(&h.pc), fresh: false, back: !mark.back, entry: last.clone(), ..mark.clone() };
     // what was scheduled there can have been turned off here since
-    if !aside && schedule::carry(h, comes).is_err() || put_mark(comes, &new).is_err() {
+    if !aside && schedule::carry(h, comes).is_err()
+        || !unused && carry_new_points(h, stays, comes, mark.at).is_err()
+        || put_mark(comes, &new).is_err()
+    {
         return h.end(ended::FAILED, "The other system can't be written to. Nothing was changed.");
     }
-    let title = title(&h.pc);
+    let title = title(h.pc.now());
     let kept = Kept { folder: stays, name: &mark.kept, title: &title, entry: &last };
     let done = menu.switch((comes, &mark.entry), &part, (!unused).then_some(&kept), stays, || {
         sync(h);
@@ -555,13 +652,41 @@ pub fn goback_return(h: &mut Helper, _: &[&str]) -> Step {
     Ok(())
 }
 
+/// Folders on the never-touch list have their own content in the other system: that of another day.
+fn spare_there(h: &Helper, disk: &Disk, kept: &str) -> Step {
+    let top = disk.at(kept);
+    let there = |folder: &Path| {
+        let mut path = top.clone();
+        for part in folder.strip_prefix("/").unwrap_or(folder) {
+            path.push(part);
+            // the list also has where a link leads to
+            if !path.symlink_metadata().is_ok_and(|about| !about.is_symlink()) {
+                return false;
+            }
+        }
+        !path.is_dir() || fs::read_dir(&path).is_ok_and(|mut all| all.next().is_some())
+    };
+    match h.known_list()?.folders().find(|folder| there(folder)) {
+        Some(folder) => h.end(
+            ended::KEPT,
+            format!(
+                "Nothing is deleted: {} is on your never-touch list, and the other system has its own version of it. Take it off the list first if that one can go.",
+                folder.display()
+            ),
+        ),
+        None => Ok(()),
+    }
+}
+
 /// preview-goback-keep: which kernels go with the other system.
 pub fn preview_goback_keep(h: &mut Helper, _: &[&str]) -> Step {
     h.alone()?;
-    let Two { mark, part, aside, .. } = two(h)?;
+    h.known_list()?;
+    let Two { mark, part, device, aside, .. } = two(h)?;
     if aside {
         return h.end(ended::FAILED, "This is the system from before itself, so it can't be deleted from here.");
     }
+    spare_there(h, &Disk::open(h, &device, &part)?, &mark.kept)?;
     let orphans = match Menu::open(h, &part) {
         Ok(menu) => menu.orphans(),
         Err(why) => return h.end(ended::MISSING, why),
@@ -587,6 +712,10 @@ pub fn goback_keep(h: &mut Helper, _: &[&str]) -> Step {
         return h.end(CHANGED, "Something has changed since you were asked. Nothing was done.");
     }
     let disk = Disk::open(h, &device, &part)?;
+    spare_there(h, &disk, &mark.kept)?;
+    if carry_new_points(h, &disk.at(&mark.kept), &h.pc.path("/"), mark.at).is_err() {
+        return h.end(ended::FAILED, "The restore points that were made in the other system couldn't be brought here, so nothing was deleted.");
+    }
     let orphans = menu.orphans(); // before the menu forgets them
     if disk.at(&mark.kept).symlink_metadata().is_ok() && !disk.delete(&mark.kept) {
         return h.end(ended::FAILED, "The system from before couldn't be deleted completely.");
@@ -638,6 +767,152 @@ mod tests {
         b.tells(&["btrfs", "umount", "sync", "grub2-editenv"]);
         b.program("mount", "exit 1");
         b
+    }
+
+    const KEPT: &str = "root.before-20261226-013000";
+
+    /// The same after going back: the other system lies on the disk as KEPT, and in /kept as long as the disk isn't mounted as a whole.
+    fn bench_with_two(running: &str, boot: &str) -> Bench {
+        let b = bench();
+        let (top, disk, other) =
+            (b.pc.path("/").display().to_string(), b.pc.path(DISK).display().to_string(), if running == "root" { KEPT } else { "root" });
+        let table = b.pc.read("/proc/self/mountinfo").unwrap();
+        b.pc.put("/proc/self/mountinfo", table.replace("/root /", &format!("/{running} /")));
+        b.pc.put("/proc/sys/kernel/random/boot_id", "b1\n");
+        let at = 1_798_250_000; // 2026-12-26 in the evening
+        b.pc.put(MARK, Mark { kept: KEPT.into(), boot: boot.into(), back: true, at, ..Mark::default() }.text());
+        b.pc.put("/kept/isroot", "");
+        b.program("mount", &format!("/bin/ln -s '{top}' '{disk}/{running}' && /bin/mv '{top}/kept' '{disk}/{other}'"));
+        b.program("umount", &format!("/bin/mv '{disk}/{other}' '{top}/kept'; /bin/rm '{disk}/{running}'"));
+        b.program(
+            "btrfs",
+            "case \"$1 $2\" in 'subvolume snapshot') /bin/cp -r \"$4\" \"$5\" ;; 'subvolume delete') /bin/mv \"$3\" \"$3.gone\" ;; esac",
+        );
+        b
+    }
+
+    #[test]
+    fn the_other_system_is_deleted() {
+        let b = bench_with_two("root", "b0");
+        let point = |top: &str, id: &str| b.pc.put(&format!("{top}{}/{id}/snapshot/isroot", PLACES[0]), "");
+        // made there after the change, and one of before that was deleted here since
+        point("/kept", "20261231-120000-hand");
+        point("/kept", "20261224-120000-hand");
+        b.pc.put("/kept/srv/data/new", "");
+        b.pc.put("/kept/home/.keep", "");
+        std::fs::remove_file(b.pc.path("/kept/home/.keep")).unwrap();
+        let mut h = b.helper();
+        for (list, stays) in [("f/srv/data", true), ("f/srv", true), ("f/home/alex", false), ("f/home", false), ("f/srv/other", false)] {
+            h.act(&format!("keep {}", crate::testing::words(&[list]))).unwrap();
+            b.said();
+            assert_eq!(h.act("preview-goback-keep"), if stays { Err(ended::KEPT) } else { Ok(()) }, "{list}");
+            assert_eq!(b.said().contains("is on your never-touch list"), stays, "{list}");
+        }
+        // put on the list between the question and the answer
+        h.act(&format!("keep {}", crate::testing::words(&["f/srv/data"]))).unwrap();
+        assert_eq!(h.act("goback-keep"), Err(ended::KEPT));
+        h.never = None;
+        assert_eq!(h.act("preview-goback-keep"), Err(ended::KEPT));
+        assert!(b.pc.exists("/kept/srv/data/new"));
+        h.act("keep -").unwrap();
+        assert_eq!((h.act("preview-goback-keep"), h.act("goback-keep")), (Ok(()), Ok(())), "{}", b.said());
+        let here = |id: &str| b.pc.exists(format!("{}/{id}/snapshot", PLACES[0]));
+        assert!(here("20261231-120000-hand") && !here("20261224-120000-hand") && here(ID));
+        assert!(!b.pc.exists(MARK));
+    }
+
+    #[test]
+    fn a_folder_is_never_made_through_a_link() {
+        let b = bench();
+        let new = |path: &str| b.pc.path(format!("/new{path}"));
+        ["/new/etc/units/old", "/new/var/tmp/d/keep", "/new/var/full/file", "/like/x"].iter().for_each(|file| drop(b.pc.put(file, "")));
+        std::os::unix::fs::symlink("../../../etc/units", new("/var/tmp/d/evil")).unwrap();
+        std::os::unix::fs::symlink(new("/etc/units"), new("/var/tmp/d/whole")).unwrap();
+        let like = b.pc.path("/like");
+        fs::set_permissions(&like, fs::Permissions::from_mode(0o1770)).unwrap();
+        for way in
+            ["var/tmp/d/evil/cups.service.d", "var/tmp/d/whole/cups.service.d", "var/tmp/d/evil", "var/not/here", "var/tmp/d/keep/x", "var/full"]
+        {
+            assert!(real_folder(&new(""), Path::new(way), &like).is_ok(), "{way}");
+        }
+        let units: Vec<_> = fs::read_dir(new("/etc/units")).unwrap().flatten().map(|e| e.file_name()).collect();
+        assert_eq!(units, ["old"]);
+        assert!(new("/var/tmp/d/evil").is_symlink() && new("/var/full/file").exists() && !new("/var/not").exists());
+        assert!(real_folder(&new(""), Path::new("../like/y"), &like).is_err());
+        assert!(real_folder(&new(""), Path::new("var/tmp/part"), &like).is_ok());
+        assert_eq!(new("/var/tmp/part").metadata().unwrap().mode() & 0o7777, 0o1770);
+    }
+
+    #[test]
+    fn names_of_parts_that_lead_elsewhere() {
+        let two = |list: &str| {
+            let b = bench_with_two("root", "b0");
+            b.pc.put("/kept/srv/data/isroot", "");
+            b.pc.put("/kept/srv/empty/file", "");
+            b.pc.put("/apart/home/isroot", "");
+            let all = "case \"$1 $2\" in 'subvolume snapshot') /bin/cp -r \"$4\" \"$5\" ;; 'subvolume delete') /bin/mv \"$3\" \"$3.gone\" ;; 'subvolume list') /bin/cat LIST ;; esac";
+            b.pc.put("/list", list);
+            b.program("btrfs", &all.replace("LIST", &b.pc.path("/list").to_string_lossy()));
+            std::os::unix::fs::symlink(b.pc.path("/apart"), b.pc.path("/kept/srv/evil")).unwrap();
+            b
+        };
+        let row = |path: &str| format!("ID 300 gen 10 top level 5 path {path}\n");
+        let kept = |path: &str| row(&format!("{KEPT}/{path}"));
+        for wrong in ["srv/evil/home", "../apart/home", "srv/not-here", "srv/empty"] {
+            let b = two(&(row(KEPT) + &kept("srv/data") + &kept(wrong)));
+            let mut h = b.helper();
+            assert_eq!(h.act("preview-goback-keep"), Ok(()), "{}", b.said());
+            assert_eq!(h.act("goback-keep"), Err(ended::FAILED), "{wrong}");
+            assert!(b.said().contains("couldn't be deleted completely"));
+            assert!(b.pc.exists("/kept/srv/data/isroot") && b.pc.exists("/apart/home/isroot") && b.pc.exists(MARK), "{wrong}");
+        }
+        let b = two(&(row(KEPT) + &row("other") + &kept("srv/data")));
+        let mut h = b.helper();
+        assert_eq!((h.act("preview-goback-keep"), h.act("goback-keep")), (Ok(()), Ok(())), "{}", b.said());
+    }
+
+    #[test]
+    fn a_schedule_that_changes_before_the_restart() {
+        let b = bench_with_two(KEPT, "b1");
+        let link = "/etc/systemd/system/timers.target.wants/tux-crew-1000.timer";
+        for (file, text) in [("/var/lib/tux-crew/1000/plan", "x"), ("/etc/systemd/system/tux-crew-1000.timer", "x"), (link, "x")] {
+            b.pc.put(&format!("/kept{file}"), text);
+        }
+        let mut h = b.helper();
+        h.user = Some(1000);
+        assert_eq!(h.act("schedule-remove"), Ok(()), "{}", b.said());
+        assert!(!b.pc.exists(format!("/kept{link}")) && !b.pc.exists("/kept/var/lib/tux-crew/1000"));
+        b.program("mount", "exit 1");
+        assert_eq!(h.act("schedule-remove"), Err(ended::FAILED));
+        assert!(b.said().contains("This only holds until the restart"));
+        for line in ["account lock alex", "group add friends", "restore-point hand"] {
+            assert_eq!(h.act(line), Err(ended::HELD), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_power_goes_on_the_way_to_the_other_system() {
+        let b = bench_with_two("root", "b0");
+        // this one has a newer kernel, too, and its entry was put aside for the one that was to come
+        let entry = b.pc.read("/boot/loader/entries/a-7.2.11.conf").unwrap();
+        b.pc.put("/boot/loader/entries/a-7.3.11.conf.before", entry.replace("7.2.11", "7.3.11"));
+        for file in
+            ["/boot/vmlinuz-7.3.11", "/boot/initramfs-7.3.11.img", "/usr/lib/modules/7.3.11/modules.dep", "/kept/usr/lib/modules/7.2.11/modules.dep"]
+        {
+            b.pc.put(file, "");
+        }
+        b.pc.put("/boot/loader/entries/A-tux-crew-before.conf", entry.replace("7.2.11", "7.3.11"));
+        assert_ne!(b.helper().act("ping"), Err(ended::BUSY));
+        assert!(b.pc.exists("/boot/loader/entries/a-7.3.11.conf.before")); // only before a step that changes something
+        let _ = b.helper().act("preview-kernels");
+        let _ = b.helper().act("unneeded");
+        assert!(b.pc.exists("/boot/loader/entries/a-7.3.11.conf") && !b.pc.exists("/boot/loader/entries/a-7.3.11.conf.before"));
+        let way = b.pc.read("/boot/loader/entries/A-tux-crew-before.conf").unwrap();
+        assert!(way.contains("linux /vmlinuz-7.2.11") && way.contains(&format!("subvol={KEPT}")) && way.contains("since 2026-12-26"), "{way}");
+        // and then nothing is mounted any more
+        b.program("mount", "echo x > $0.ran; exit 1");
+        let _ = b.helper().act("unneeded");
+        assert!(!b.pc.exists("/usr/bin/mount.ran"));
     }
 
     fn then(b: &Bench, file: &str, text: &str) {
@@ -712,7 +987,6 @@ mod tests {
 
     #[test]
     fn nothing_is_installed_into_a_system_that_goes_away() {
-        const KEPT: &str = "root.before-20261226-013000";
         let b = bench();
         ["dnf", "rpm", "apt-get", "pacman", "dracut", "update-initramfs"].iter().for_each(|name| b.program(name, "echo ran >> $0.ran"));
         let table = b.pc.read("/proc/self/mountinfo").unwrap();

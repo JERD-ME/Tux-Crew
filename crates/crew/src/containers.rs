@@ -197,7 +197,9 @@ fn docker(said: &Answers, root: bool) -> Vec<Thing> {
             ..of(Kind::Container, text(row, "ID"), text(row, "Names"))
         });
     }
-    for row in part("Images") {
+    // without their names, nobody can say which of them can be downloaded again
+    let images = if said.contains_key("names") { part("Images") } else { vec![] };
+    for row in images {
         let id = text(&row, "ID");
         let mine = tags.get(&id).cloned().unwrap_or_default();
         let users = users(&|c| {
@@ -460,15 +462,21 @@ pub fn look(pc: &Pc, secret: Option<&[String]>) -> Found {
     let trouble = |found: &mut Found, name: &str, why: &str| {
         found.notes.push(tr!("{name} couldn't be asked, so nothing of it is listed: {why}", name, why));
     };
+    let of_docker = |found: &mut Found, said: &Answers, root: bool| {
+        found.things.extend(things(Engine::Docker, said, root));
+        if !said.contains_key("names") {
+            found.notes.push(tr!("Docker didn't say what its images are called, so they aren't listed."));
+        }
+    };
     if pc.have("docker") && containers::is_docker(&asker(pc)) {
         match far_away(pc, Engine::Docker).map_or_else(|| ask_docker(pc), |host| Err(Why::Far(host))) {
             Err(Why::Far(host)) => found.notes.push(is_far(Engine::Docker, &host)),
-            Ok(said) => found.things.extend(things(Engine::Docker, &said, false)),
+            Ok(said) => of_docker(&mut found, &said, false),
             Err(Why::Off) => found.notes.push(tr!(
                 "Docker isn't running, so what it holds can't be seen. If you start the service \"docker\" on the page Task Manager, under Services, containers that are set to start with it start, too."
             )),
             Err(Why::Denied) => match system.as_ref().and_then(|all| all.get("docker")) {
-                Some(said) if said.contains_key("all") => found.things.extend(things(Engine::Docker, said, true)),
+                Some(said) if said.contains_key("all") => of_docker(&mut found, said, true),
                 Some(_) => trouble(&mut found, "Docker", &tr!("no answer")),
                 None => {
                     found.locked = system.is_none();
@@ -503,6 +511,11 @@ pub fn look(pc: &Pc, secret: Option<&[String]>) -> Found {
 
 fn label_of(engine: Engine, root: bool) -> String {
     if root && engine == Engine::Podman { tr!("Podman (system)") } else { engine.name().into() }
+}
+
+/// Where Distrobox puts the commands and menu entries of what is in its boxes.
+fn made_by_distrobox(pc: &Pc) -> [std::path::PathBuf; 2] {
+    [pc.home.join(".local/bin"), pc.data_home().join("applications")]
 }
 
 impl Thing {
@@ -586,6 +599,12 @@ impl Thing {
         Some(Fix { root: false, id, job: Some(job(move |pc, emit| two.remove(pc, emit))), preview: Some(preview), ..common })
     }
 
+    /// Its own command for that takes away the menu entries that it made, too.
+    fn is_distrobox(&self) -> bool {
+        let named = self.name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)) && !self.name.starts_with('-');
+        self.owner == "Distrobox" && self.is_box() && named
+    }
+
     /// Asked before the list is shown, and again right before it goes.
     fn may_go(&self, pc: &Pc, emit: &mut dyn Emit) -> Result<(), i32> {
         let mut stop = |code: i32, why: String| {
@@ -607,6 +626,12 @@ impl Thing {
             Err(why) => stop(ended::KEPT, why.to_string()),
             Ok(never) if places.iter().any(|place| never.near(place)) => {
                 stop(ended::KEPT, tr!("Your never-touch list has the folder that this is in."))
+            }
+            Ok(never) if self.is_distrobox() && made_by_distrobox(pc).iter().any(|folder| never.near(folder)) => {
+                let why = tr!(
+                    "With it, Distrobox deletes the menu entries and commands that it has made for it, and your never-touch list has their folder."
+                );
+                stop(ended::KEPT, why)
             }
             Ok(_) => Ok(()),
         }
@@ -639,9 +664,7 @@ impl Thing {
         if let Err(code) = self.may_go(pc, emit) {
             return code;
         }
-        // Distrobox also takes away the menu entries that it made
-        let named = self.name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)) && !self.name.starts_with('-');
-        if self.owner == "Distrobox" && self.is_box() && named && pc.have("distrobox") {
+        if self.is_distrobox() && pc.have("distrobox") {
             let manager = format!("DBX_CONTAINER_MANAGER={}", self.engine.word());
             pc.stream_with(
                 &["env", "DBX_NON_INTERACTIVE=1", "DBX_CONTAINER_RM_CUSTOM_HOME=0", &manager, "distrobox", "rm", &self.name],
@@ -895,6 +918,16 @@ mod tests {
         assert_eq!(found.things.iter().find(|t| t.id == MINE).map(|t| (t.size, t.shared)), Some((610_000_000, 0)));
     }
 
+    /// Without their names, images that were only built here would look like those that can be downloaded again.
+    #[test]
+    fn docker_does_not_say_the_names_of_its_images() {
+        let said =
+            docker().into_iter().map(|(cmd, code, out)| if cmd.starts_with("docker image ls") { (cmd, 1, String::new()) } else { (cmd, code, out) });
+        let found = look(&installed(bench(said.collect()), &["docker"]).pc, None);
+        assert!(!found.things.iter().any(|t| t.kind == Kind::Image) && found.things.iter().any(|t| t.kind == Kind::Volume));
+        assert_eq!(found.notes, ["Docker didn't say what its images are called, so they aren't listed."]);
+    }
+
     #[test]
     fn what_docker_has() {
         let b = installed(bench(docker()), &["docker"]);
@@ -1057,6 +1090,10 @@ mod tests {
             *b.told.lock().unwrap(),
             ["env DBX_NON_INTERACTIVE=1 DBX_CONTAINER_RM_CUSTOM_HOME=0 DBX_CONTAINER_MANAGER=podman distrobox rm ubuntu-box"]
         );
+        // it also deletes what it has made in these folders
+        b.told.lock().unwrap().clear();
+        keep::save(&b.pc, &[keep::folder(&b.pc.home.join(".local/bin/my-tool"))]).unwrap();
+        assert_eq!((run(&b.pc, fix.job.as_ref()).0.code, b.told.lock().unwrap().len()), (ended::KEPT, 0));
     }
 
     #[test]

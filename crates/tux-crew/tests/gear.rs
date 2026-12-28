@@ -41,7 +41,7 @@ fn page(name: &'static str) -> (Rig, Arc<Mutex<Vec<String>>>) {
             })
         },
         1120.0,
-        1040.0,
+        1100.0,
     );
     rig.app().go_to(name.strip_suffix(" WITHOUT").unwrap_or(name));
     rig.read("the page has looked", |lines| lines.len() > 3);

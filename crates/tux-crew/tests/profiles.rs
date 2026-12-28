@@ -151,6 +151,32 @@ fn a_step_without_its_tick_is_left_out() {
     rig.press("Run the profile Weekend");
     rig.asks("Delete all of this?");
     assert!(rig.output().contains("  1. Thumbnails"), "{}", rig.output());
+    rig.answer("n");
+    // also when another one is made
+    let mut all = profiles::load(&rig.pc).unwrap();
+    all.push(Profile { name: "Other".into(), ..all[0].clone() });
+    profiles::save(&rig.pc, &all).unwrap();
+    rig.app().go_to("ACCOUNTS");
+    rig.frames(3);
+    rig.app().go_to("PROFILES");
+    rig.frames(3);
+    assert!(rig.buttons().contains(&"Run the profile Other".to_string()));
+    rig.press("Run the profile Weekend");
+    rig.asks("Delete all of this?");
+    let text = rig.output();
+    let last = &text[text.rfind("WHAT WILL HAPPEN").unwrap_or(0)..];
+    assert!(last.contains("  1. Thumbnails"), "{last}");
+    rig.answer("n");
+    // and under another name
+    rig.press("Change the profile Weekend");
+    rig.until("the steps can be chosen", |app| !app.sheets.is_empty());
+    rig.write("Name of the profile", "Sunday");
+    rig.press("Save");
+    rig.until_sees("\"Sunday\" is saved.");
+    rig.press("Run the profile Sunday");
+    rig.asks("Delete all of this?");
+    let text = rig.output();
+    assert!(text[text.rfind("WHAT WILL HAPPEN").unwrap_or(0)..].contains("  1. Thumbnails"), "{text}");
     rig.answer("y");
     rig.idle();
     assert!(trash.exists() && !picture.exists(), "{}", rig.output());

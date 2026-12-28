@@ -12,14 +12,16 @@ use crate::helper::{Helper, Step, WRONG};
 use crate::own::Own;
 use crate::pattern::is_name;
 
-const APT: &str = "/etc/apt/sources.list.d";
-const DNF: &str = "/etc/yum.repos.d";
+pub const APT: &str = "/etc/apt/sources.list.d";
+pub const DNF: &str = "/etc/yum.repos.d";
+/// Those of packages can be in the other two. dnf reads all of them.
+pub const DNF_FOLDERS: [&str; 3] = [DNF, "/etc/distro.repos.d", "/usr/share/dnf5/repos.d"];
 /// What `dnf config-manager setopt` writes down, such as that a source is off.
 const DNF_CHANGES: &str = "/etc/dnf/repos.override.d";
-const ZYPPER: &str = "/etc/zypp/repos.d";
+pub const ZYPPER: &str = "/etc/zypp/repos.d";
 /// The files as they were before a source was removed.
 pub const ROOM: &str = "/var/lib/tux-crew";
-const REMOVED: &str = "removed-sources";
+pub const REMOVED: &str = "removed-sources";
 
 const NO_SOURCE: &str = "Refused: that isn't a source.";
 
@@ -141,10 +143,13 @@ fn without(text: &str, name: &str) -> Option<String> {
 }
 
 /// The files of a folder that have this source in them.
+pub fn holding(folder: &Own, name: &str) -> Vec<String> {
+    let has = |file: &String| file.ends_with(".repo") && folder.read(file).is_ok_and(|text| without(&text, name).is_some());
+    folder.names().into_iter().filter(has).collect()
+}
+
 fn files_with(h: &Helper, folder: &str, name: &str) -> Result<Vec<String>, i32> {
-    let own = open(h, folder)?;
-    let has = |file: &String| file.ends_with(".repo") && own.read(file).is_ok_and(|text| without(&text, name).is_some());
-    let files: Vec<String> = own.names().into_iter().filter(has).collect();
+    let files = holding(&open(h, folder)?, name);
     if files.is_empty() { h.end(WRONG, NO_SOURCE) } else { Ok(files) }
 }
 

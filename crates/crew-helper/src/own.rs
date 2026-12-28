@@ -56,6 +56,22 @@ impl Own {
         Own::made_at(AT_FDCWD, &pc.path(&path), path.as_ref().into())
     }
 
+    /// One of the system's own folders. It is only made if it isn't there, and stays as open or closed as it is.
+    pub fn found(pc: &Pc, path: impl AsRef<Path>) -> io::Result<Own> {
+        match Own::open(pc, &path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Own::made(pc, path),
+            found => found,
+        }
+    }
+
+    /// The same for one in it.
+    pub fn found_folder(&self, name: &str) -> io::Result<Own> {
+        match self.folder(name) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => self.made_folder(name),
+            found => found,
+        }
+    }
+
     pub fn folder(&self, name: &str) -> io::Result<Own> {
         Own::at(&self.fd, Path::new(name), self.path.join(name))
     }
@@ -194,6 +210,21 @@ mod tests {
     }
     fn set(path: &Path, mode: u32) {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn folders_of_the_system_stay_as_closed_as_they_are() {
+        let b = Bench::new();
+        let (apt, keys) = (b.pc.path("/etc/apt"), b.pc.path("/etc/apt/keyrings"));
+        std::fs::create_dir_all(&apt).unwrap();
+        set(&apt, 0o700);
+        Own::found(&b.pc, "/etc/apt").unwrap().found_folder("keyrings").unwrap();
+        assert_eq!((mode(&apt), mode(&keys)), (0o700, 0o755));
+        set(&keys, 0o711);
+        Own::found(&b.pc, "/etc/apt").unwrap().found_folder("keyrings").unwrap();
+        assert_eq!((mode(&apt), mode(&keys)), (0o700, 0o711));
+        Own::found(&b.pc, "/etc/new").unwrap();
+        assert_eq!(mode(&b.pc.path("/etc/new")), 0o755);
     }
 
     #[test]

@@ -20,6 +20,9 @@ use tux_crew::app::App;
 /// What the made-up PC has, if a test doesn't say anything else.
 pub const PROGRAMS: &[(&str, i32, &str)] = &[("dnf", 0, ""), ("dnf --version", 0, "dnf5 version 5.2.0")];
 
+/// Holding this one keeps the password window open.
+pub const PASSWORD: &str = "the password";
+
 /// An admin helper that only says what it was told to.
 #[derive(Default)]
 pub struct Helper {
@@ -33,6 +36,8 @@ pub struct Helper {
     /// An action waits for as long as its name stands here.
     pub waits: Mutex<Vec<String>>,
     pub refuses: Mutex<Option<String>>,
+    /// Why root's copy of it is an old one.
+    pub old_copy: Mutex<String>,
 }
 impl Helper {
     pub fn say(&self, action: &str, code: i32, lines: &[&str]) {
@@ -52,6 +57,9 @@ impl Admin for Helper {
     fn start(&self, _pc: &Pc) -> Result<(), Trouble> {
         if let Some(why) = self.refuses.lock().unwrap().clone() {
             return Err(Trouble::Other(why));
+        }
+        while self.waits.lock().unwrap().iter().any(|a| a == PASSWORD) {
+            std::thread::sleep(Duration::from_millis(5));
         }
         self.started.store(true, Ordering::SeqCst);
         Ok(())
@@ -82,6 +90,9 @@ impl Admin for Helper {
         0
     }
     fn close(&self) {}
+    fn old_copy(&self) -> String {
+        self.old_copy.lock().unwrap().clone()
+    }
 }
 
 pub struct Rig {
@@ -254,6 +265,33 @@ impl Rig {
             self.window.step();
         }
         self.frames(2);
+    }
+    /// Waits for a text that comes from the background.
+    pub fn until_sees(&mut self, text: &str) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !self.sees(text) {
+            assert!(Instant::now() < end, "still not there: {text}\n{}", self.output());
+            std::thread::sleep(Duration::from_millis(5));
+            self.frames(1);
+        }
+    }
+    /// Draws until a button with this name can be used.
+    pub fn until_usable(&mut self, name: &str) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while !self.can_use(name) {
+            assert!(Instant::now() < end, "still can't be used: {name}\n{}", self.output());
+            std::thread::sleep(Duration::from_millis(5));
+            self.frames(1);
+        }
+    }
+    /// Draws until there is no button with this name any more.
+    pub fn until_gone(&mut self, name: &str) {
+        let end = Instant::now() + Duration::from_secs(20);
+        while self.buttons().iter().any(|one| one == name) {
+            assert!(Instant::now() < end, "still there: {name}\n{}", self.output());
+            std::thread::sleep(Duration::from_millis(5));
+            self.frames(1);
+        }
     }
     pub fn idle(&mut self) {
         self.until("the job has ended", |app| app.bridge.job.is_none());

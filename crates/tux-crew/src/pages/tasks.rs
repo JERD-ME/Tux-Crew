@@ -277,6 +277,8 @@ pub struct Tasks {
     places: HashMap<Chosen, usize>,
     /// When the line about the chosen one was last read.
     closer: f64,
+    /// The one that is being looked at. If it hangs, whoever asks about it does so, too.
+    looking: Option<Chosen>,
     unfolded: HashSet<Key>,
     /// By the columns that there are, also when one isn't shown.
     sort: Sort,
@@ -337,6 +339,7 @@ impl Tasks {
             ordered: f64::NEG_INFINITY,
             places: HashMap::new(),
             closer: f64::NEG_INFINITY,
+            looking: None,
             unfolded: HashSet::new(),
             sort: (CPU, false),
             gpu: false,
@@ -486,10 +489,17 @@ impl Tasks {
             return;
         };
         let whose = self.chosen.clone();
+        if self.looking == whose {
+            return; // it hasn't come back from the last time
+        }
+        self.looking.clone_from(&whose);
         bridge.aside(
             move |work| detail(&work.pc, &first, &chosen),
             move |app, found| {
                 let page = &mut app.pages.tasks;
+                if page.looking == whose {
+                    page.looking = None;
+                }
                 if page.chosen == whose {
                     page.detail = found.unwrap_or_default();
                 }

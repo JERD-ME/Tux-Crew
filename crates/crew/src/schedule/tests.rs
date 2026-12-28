@@ -260,7 +260,7 @@ fn only_a_real_plan_is_used() {
     }
 }
 
-/// The step "Update pyenv" isn't in the app any more. What was chosen next to it goes on, and nothing asks about it.
+/// The app doesn't know such a step. What was chosen next to it goes on, and nothing asks about it.
 #[test]
 fn a_step_that_left_the_app_leaves_the_plan() {
     let bench = Bench::new();
@@ -312,6 +312,38 @@ fn every_admin_item_is_known_to_the_helper() {
         assert_eq!(permanent("root-files").map(|p| p.0), Some(false));
     }
     assert_eq!(Group::all().count(), 8);
+}
+
+/// What an exact copy loses is gone for good, so it isn't ticked together with the others.
+#[test]
+fn backups_that_delete_for_good_need_care() {
+    let bench = Bench::new();
+    let of = |gone: &str| {
+        let row = format!(
+            r#"[{{"id": "1", "name": "Papers", "from": "/x", "kind": "folder", "who": "", "folder": "/y", "gone": "{gone}", "skip": [], "no caches": true}}]"#
+        );
+        let file = names::config(&bench.pc).join("backups.json");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, row).unwrap();
+        let all = items(&bench.pc, &system(Pm::Dnf), &BTreeSet::new()).unwrap();
+        all.into_iter().find(|i| i.id == crate::copies::STEP).map(|i| (i.group, i.risk.contains("Papers"), i.group.may_tick_all())).unwrap()
+    };
+    assert_eq!(of(crate::copies::Gone::Follows.word()), (Group::Care, true, false));
+    assert_eq!(of(crate::copies::Gone::Kept.word()), (Group::Upkeep, false, true));
+}
+
+/// Copies of game saves only once there is a folder for them.
+#[test]
+fn game_saves_can_be_scheduled() {
+    let bench = Bench::new();
+    let of = || {
+        let all = items(&bench.pc, &system(Pm::Dnf), &BTreeSet::new()).unwrap();
+        all.into_iter().find(|i| i.id == crate::saves::STEP).map(|i| (i.group, i.title.clone(), i.root, i.deletes()))
+    };
+    assert_eq!(of(), None);
+    fs::create_dir_all(bench.pc.home.join("Copies")).unwrap();
+    crate::saves::set_place(&bench.pc, &bench.pc.home.join("Copies")).unwrap();
+    assert_eq!(of(), Some((Group::Upkeep, "Back up your game saves".into(), false, false)));
 }
 
 /// On Arch it only finds missing files, and has words of its own.

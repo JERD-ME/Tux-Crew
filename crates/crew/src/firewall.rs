@@ -16,7 +16,7 @@ pub use zones::{is_zone, zone_note};
 use crate::accounts::sections;
 use crate::odd;
 use crate::pc::Pc;
-use crate::security::{self, NoAnswer};
+use crate::security::{self, NoAnswer, Rules};
 use crate::text::printable;
 use crate::{tr, units};
 
@@ -249,6 +249,8 @@ pub struct Other {
 pub struct Look {
     pub kind: Kind,
     pub on: bool,
+    /// Whether it is on can only be known with the password.
+    pub unsure: bool,
     /// The rules could be read.
     pub known: bool,
     pub usual: Vec<Usual>,
@@ -469,30 +471,39 @@ fn shown(line: &str) -> String {
     "\t".repeat(line.len() - words.len()) + &printable(words, 2000)
 }
 
-/// What can be known without the password. The admin helper asks in the same order.
+/// What can be known without the password. The admin helper asks in the same order, but it also looks at the rules themselves.
 pub fn outside(pc: &Pc) -> Result<Look, String> {
     let (code, out) = pc.run_for(10.0, ["ss", "-Htulnp"]);
     let listens = if code == 0 { security::listening(&out).0 } else { vec![] };
     let (kind, on) = which(pc).map_err(|NoAnswer| tr!("systemd didn't answer."))?;
-    Ok(Look { kind, on, listens, ..Look::default() })
+    Ok(Look { kind, on: on == Some(true), unsure: on.is_none(), listens, ..Look::default() })
 }
 
-fn which(pc: &Pc) -> Result<(Kind, bool), NoAnswer> {
+/// The firewall in charge, and whether it is on, if that can be known.
+fn which(pc: &Pc) -> Result<(Kind, Option<bool>), NoAnswer> {
     if security::active(pc, "firewalld.service")? {
-        return Ok((Kind::Firewalld, true));
+        return Ok((Kind::Firewalld, Some(true)));
     }
     let (ufw, settings) = (pc.have("ufw"), pc.read("/etc/ufw/ufw.conf"));
     if ufw && settings.as_ref().is_some_and(|text| text.lines().any(|line| line.starts_with("ENABLED=yes"))) {
-        return Ok((Kind::Ufw, true));
+        return Ok((Kind::Ufw, Some(true)));
     }
-    for name in units::OWN_RULES {
-        if security::active(pc, &format!("{name}.service"))? {
-            let kind = if name == units::SHOREWALL || !pc.have("iptables-save") { Kind::Own } else { Kind::Iptables };
-            return Ok((kind, true));
+    let mut unsure = None;
+    for name in units::OWN_RULES.into_iter().chain(["nftables"]) {
+        let kind = match name {
+            "nftables" => Kind::Nft,
+            units::SHOREWALL => Kind::Own,
+            _ if !pc.have("iptables-save") => Kind::Own,
+            _ => Kind::Iptables,
+        };
+        match security::loads(pc, name)? {
+            Rules::Loaded => return Ok((kind, Some(true))),
+            Rules::Unsure => unsure = unsure.or(Some(kind)),
+            Rules::Failed | Rules::Off => {}
         }
     }
-    if security::nftables(pc)? == security::Rules::Loaded {
-        return Ok((Kind::Nft, true));
+    if let Some(kind) = unsure {
+        return Ok((kind, None));
     }
     let unit = |name: &str| ["/usr/lib", "/lib", "/etc"].iter().any(|top| pc.exists(format!("{top}/systemd/system/{name}.service")));
     let nft = || pc.have("nft") && unit("nftables");
@@ -505,5 +516,5 @@ fn which(pc: &Pc) -> Result<(Kind, bool), NoAnswer> {
         (false, false) if iptables() => Kind::Iptables,
         (false, false) => Kind::None,
     };
-    Ok((kind, false))
+    Ok((kind, Some(false)))
 }

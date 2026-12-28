@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use sha2::{Digest, Sha256};
 
 use crate::pc::{Emit, Pc, Silence};
+use crate::step::ended;
 use crate::text::{Decoder, clean_line};
 use crate::typed::Listener;
 use crate::{keep, names, tr};
@@ -59,6 +60,10 @@ pub trait Admin: Send + Sync {
     fn pid(&self) -> i32;
     /// Never waits.
     fn close(&self);
+    /// Why root's own copy of the helper, for scheduled runs, is still the one of another version of the app. "": it isn't.
+    fn old_copy(&self) -> String {
+        String::new()
+    }
 
     /// Starts the helper if needed, runs an action and gives back all it printed.
     fn ask(&self, pc: &Pc, action: &str) -> Result<(i32, Vec<String>), Trouble> {
@@ -79,6 +84,7 @@ pub struct Helper {
     pid: AtomicI32,
     /// The command that shows the password window, while that is open.
     opening: AtomicI32,
+    old_copy: Mutex<String>,
 }
 
 struct Talk {
@@ -120,7 +126,14 @@ fn keep_to_ourselves() {
 
 impl Helper {
     pub fn new(program: &'static [u8]) -> Helper {
-        Helper { program, talk: Mutex::new(None), door: Mutex::new(None), pid: AtomicI32::new(0), opening: AtomicI32::new(0) }
+        Helper {
+            program,
+            talk: Mutex::new(None),
+            door: Mutex::new(None),
+            pid: AtomicI32::new(0),
+            opening: AtomicI32::new(0),
+            old_copy: Mutex::default(),
+        }
     }
 
     fn launch(&self, pc: &Pc) -> Result<Talk, Trouble> {
@@ -306,7 +319,12 @@ impl Admin for Helper {
         drop(talk);
         // Root's own copy of the helper, for scheduled runs, must not stay behind when the app is updated
         if std::fs::read(pc.path(format!("/var/lib/{}/{}/helper", names::ID, pc.uid))).is_ok_and(|copy| copy != self.program) {
-            self.act(pc, "schedule-refresh", &mut Silence, &mut |_, _| {})?;
+            let mut said: Vec<String> = vec![];
+            let code = self.act(pc, "schedule-refresh", &mut said, &mut |_, _| {})?;
+            if code != ended::DONE {
+                said.push(tr!("(code {code})", code));
+                *lock(&self.old_copy) = said.join(" ");
+            }
         }
         Ok(())
     }
@@ -325,6 +343,9 @@ impl Admin for Helper {
             }
             self.one(pc, talk, action, emit, news)
         })();
+        if matches!(result, Ok(ended::DONE)) && ["schedule-set", "schedule-remove", "schedule-refresh"].iter().any(|one| action.starts_with(one)) {
+            lock(&self.old_copy).clear();
+        }
         if result.is_err() {
             self.gone();
             wait_in_background(guard.take());
@@ -357,6 +378,10 @@ impl Admin for Helper {
         }
         self.gone();
     }
+
+    fn old_copy(&self) -> String {
+        lock(&self.old_copy).clone()
+    }
 }
 
 #[cfg(test)]
@@ -377,6 +402,8 @@ while read -r line; do
       printf '\\035t0k C$ sudo tool\\nout\\n\\035t0k Z\\nmine\\n\\035t0k Q$ sudo ask\\n\\035t0k Aone\\n\\035t0k M3\\n\\035t0k Z\\n\\035other C$ no\\n'; code=0 ;;
     letters) printf 'a\\303'; sleep 0.1; printf '\\251'; code=0 ;;
     die) exit 1 ;;
+    schedule-refresh) echo 'No space left'; code=1 ;;
+    schedule-set*) code=0 ;;
     wait) read -r line; echo \"$line\"; code=6 ;;
   esac
   printf '\\036END %s\\n' $code
@@ -455,6 +482,21 @@ done
         assert_eq!(seen.0, output);
         assert_eq!(*lock(&notes.0), ["$ sudo tool false", "7 None", "$ sudo ask true", asked]);
         assert_eq!(helper.ask(&pc, "typed").unwrap().1, output); // also when nobody wants to know
+    }
+
+    #[test]
+    fn a_copy_of_root_that_stays_old_is_no_secret() {
+        let (_folder, pc) = pc(&redirected());
+        let helper = Helper::new(SAMPLE);
+        helper.start(&pc).unwrap();
+        assert_eq!(helper.old_copy(), "");
+        // after an update of the app
+        pc.put(&format!("/var/lib/{}/{}/helper", names::ID, pc.uid), "of another version");
+        let helper = Helper::new(SAMPLE);
+        helper.start(&pc).unwrap();
+        assert_eq!(helper.old_copy(), "No space left (code 1)");
+        assert_eq!(helper.ask(&pc, "schedule-set x").unwrap().0, 0);
+        assert_eq!(helper.old_copy(), "");
     }
 
     #[test]

@@ -6,6 +6,7 @@ use crew::text::capital;
 use crew::{tr, trn};
 
 use super::Pages;
+use crate::app::App;
 use crate::bridge::Bridge;
 use crate::output::Part;
 use crate::tools::{Button, Face, Found, List, ListPage, Next, Read, Shade, Thing, Tool, Wide, by_admin, by_commands};
@@ -163,6 +164,10 @@ impl Tool for Places {
 
     fn read(&self) -> Read<Places> {
         Box::new(|work, _| Ok(found(sources::read_all(&work.pc, work.system.pm))))
+    }
+
+    fn after(app: &mut App) {
+        app.pages.newapps.forget();
     }
 
     fn press(&mut self, act: Act, item: Option<&Source>, _: &List<Places>, _: &mut Bridge) -> Next {

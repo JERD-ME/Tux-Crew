@@ -53,14 +53,14 @@ pub const TOOLS: &[Tool] = &[
     tool("NetworkManager", &["nmcli"], "NETWORK"),
     tool("BlueZ", &["bluetoothctl"], "BLUETOOTH"),
     tool("CUPS", &["lpstat"], "PRINTERS"),
-    tool("chrony", &["chronyc"], "DATE AND TIME"),
+    tool("chrony", &["chronyc"], "DATE & TIME"),
     tool("TuneD", &["tuned-adm"], "POWER"),
     tool("power-profiles-daemon", &["powerprofilesctl"], "POWER"),
     tool("TLP", &["tlp-stat"], "POWER"),
     offered(tool("PowerTOP", &["powertop"], "POWER")),
     tool("PipeWire", &["pw-dump"], "CAMERA AND MIC"),
-    tool("Flatpak", &["flatpak"], "UNINSTALL"),
-    tool("Snap", &["snap"], "UNINSTALL"),
+    tool("Flatpak", &["flatpak"], "INSTALLED APPS"),
+    tool("Snap", &["snap"], "INSTALLED APPS"),
     tool("Docker", &["docker"], "CONTAINERS"),
     tool("Podman", &["podman"], "CONTAINERS"),
     offered(tool("fwupd", &["fwupdmgr"], "CHECK-UP")),
@@ -180,7 +180,7 @@ fn snap_of(path: &Path) -> Option<String> {
 }
 
 /// Why the package manager didn't say what waits, and whether it can say so later.
-fn silence(pc: &Pc, pm: Pm) -> (String, bool) {
+pub(crate) fn silence(pc: &Pc, pm: Pm) -> (String, bool) {
     match pm {
         Pm::Pacman if !pc.have("checkupdates") => {
             (tr!("Pacman can't look for updates without your password. The package \"pacman-contrib\" adds that."), false)

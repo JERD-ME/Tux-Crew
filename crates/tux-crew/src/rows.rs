@@ -266,7 +266,7 @@ impl FixList {
         let several = |fix: &Fix| fixes.iter().filter(|f| (&f.app, &f.group) == (&fix.app, &fix.group)).count() > 1;
         let short = |fix: &Fix| {
             let folded = !fix.app.is_empty() && several(fix);
-            folded.then(|| capital_first(fix.title.strip_prefix(&format!("{}: ", fix.app)).unwrap_or(&fix.title)))
+            fix.title.strip_prefix(&format!("{}: ", fix.app)).filter(|_| folded).map(capital_first)
         };
         self.rows = fixes.iter().map(|f| FixRow::new(f.clone(), ticked.contains(&f.id) && f.group != PERMANENT, short(f))).collect();
     }

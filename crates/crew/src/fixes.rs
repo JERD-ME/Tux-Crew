@@ -303,9 +303,14 @@ pub fn recovery_fixes(pc: &Pc, system: &System) -> Vec<Fix> {
     let systemd = has_systemd(pc);
     let mut fixes = vec![];
     if systemd && system.is_kde() {
-        let note = tr!("When the panel or desktop is frozen or glitchy. Your apps stay open");
-        fixes.push(Fix::own("plasma", tr!("Restart the desktop panel"), note, restart(&["plasma-plasmashell"])));
-        if pc.env("XDG_SESSION_TYPE").is_some_and(|kind| kind == "wayland") {
+        // Plasma can also start without systemd, and then these would start a second one
+        let states = unit_states(pc, &["plasma-plasmashell", "plasma-kwin_wayland"], true);
+        let runs = |unit: &str| states.iter().any(|(name, state)| *name == unit && in_use(state));
+        if runs("plasma-plasmashell") {
+            let note = tr!("When the panel or desktop is frozen or glitchy. Your apps stay open");
+            fixes.push(Fix::own("plasma", tr!("Restart the desktop panel"), note, restart(&["plasma-plasmashell"])));
+        }
+        if runs("plasma-kwin_wayland") && pc.env("XDG_SESSION_TYPE").is_some_and(|kind| kind == "wayland") {
             let note = tr!("When windows or graphics are glitchy");
             let confirm = tr!("Save your work first. Some apps may close, and so may this one.");
             fixes.push(Fix { confirm, ..Fix::own("kwin", tr!("Restart the window manager"), note, restart(&["plasma-kwin_wayland"])) });
@@ -554,12 +559,14 @@ mod tests {
 
     #[test]
     fn the_desktop() {
-        let (_, pc, ..) = repairs_with(&[]);
-        std::fs::create_dir_all(pc.path("/run/systemd/system")).unwrap();
+        let (_, pc, _, _folder) = repairs_with(&[("plasma-plasmashell", "active"), ("plasma-kwin_wayland", "active")]);
         let kde = System { desktop: "KDE".into(), ..system(Pm::Dnf) };
         let first = |pc: &Pc| ids(&recovery_fixes(pc, &kde))[..2].join(" ");
         assert_eq!(first(&pc), "plasma session-failed");
         assert_eq!(first(&pc.clone().with_env("XDG_SESSION_TYPE", "wayland")), "plasma kwin");
+        // Plasma that was started without systemd
+        let (_, pc, _, _folder) = repairs_with(&[("plasma-plasmashell", "inactive"), ("plasma-kwin_wayland", "inactive")]);
+        assert_eq!(first(&pc.clone().with_env("XDG_SESSION_TYPE", "wayland")), "session-failed reset-failed");
     }
 
     #[test]

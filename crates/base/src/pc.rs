@@ -501,6 +501,16 @@ impl Pc {
         env
     }
 
+    /// The one for what the user will work with: in the language of the user. The other one is for commands whose answers are read.
+    pub fn env_of_user(&self) -> BTreeMap<OsString, OsString> {
+        let mut env = self.child_env();
+        for name in ["LC_ALL", "LANGUAGE"] {
+            env.remove(OsStr::new(name));
+            env.extend(self.env(name).map(|value| (name.into(), value.into())));
+        }
+        env
+    }
+
     fn search_path(&self) -> String {
         let path = self.env("PATH").unwrap_or_else(|| if self.answers.is_some() { String::new() } else { "/usr/bin:/bin".into() });
         let mut folders: Vec<&str> = path.split(':').collect();

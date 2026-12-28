@@ -163,7 +163,7 @@ fn deleting_asks_first() {
 
 #[test]
 fn it_can_be_turned_off() {
-    let words = "Make one before updates, package removals and driver or boot repairs";
+    let words = "Make one before packages are updated, installed or removed, and before driver or boot repairs";
     let (mut rig, _) = ready(btrfs);
     let wanted = |rig: &mut Rig| {
         let bridge = &rig.app().bridge;
@@ -293,7 +293,8 @@ fn what_is_in_the_way_is_explained() {
     });
     assert!(!rig.can_use("Make one now"));
     assert!(
-        rig.sees("already takes snapshots of this system") && !rig.can_use("Make one before updates, package removals and driver or boot repairs")
+        rig.sees("already takes snapshots of this system")
+            && !rig.can_use("Make one before packages are updated, installed or removed, and before driver or boot repairs")
     );
 }
 
@@ -369,6 +370,7 @@ fn a_restore_point_comes_before_a_change() {
     rig.answer("n");
     rig.idle();
     assert_eq!(asked(&rig), ["restore-point auto"]);
+    assert!(said(&rig).contains(": skipped, because there is no restore point"), "{}", said(&rig));
     fill(&mut rig, vec![one("kernels")]);
     rig.asks(question);
     rig.answer("y");

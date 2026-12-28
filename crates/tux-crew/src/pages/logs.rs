@@ -50,7 +50,7 @@ impl Messages {
     }
 }
 
-fn thing(n: usize, e: &Entry) -> Thing<Messages> {
+fn thing(e: &Entry) -> Thing<Messages> {
     let first: String = e.text.lines().next().unwrap_or("").chars().take(FIRST).collect();
     let times = if e.count > 1 { format!("({}×) ", e.count) } else { String::new() };
     let mut facts = format!("{}, {}", logs::level_name(e.level), if e.unit.is_empty() { &e.name } else { &e.unit });
@@ -60,7 +60,7 @@ fn thing(n: usize, e: &Entry) -> Thing<Messages> {
     if e.count > 1 {
         facts += &format!(". {}", tr!("{n:,} times since {when}", n = e.count, when = logs::moment(e.since)));
     }
-    Thing::new(format!("{}:{n}:{}", e.at, e.name), [logs::moment(e.at), e.name.clone(), times + &first])
+    Thing::new(format!("{}:{}", e.at, e.name), [logs::moment(e.at), e.name.clone(), times + &first])
         .shade(if e.level <= logs::ERRORS { Shade::Warn } else { Shade::Plain })
         .more(format!("{}\n{facts}", e.text))
         .can(e.clone(), [Act::Only])
@@ -132,7 +132,7 @@ impl Tool for Messages {
             if secret.is_none() && !all {
                 note += &format!(" {}", tr!("Your account can't see everything that the system wrote."));
             }
-            let things = logs::folded(&found).iter().enumerate().map(|(n, e)| thing(n, e)).collect();
+            let things = logs::folded(&found).iter().map(thing).collect();
             Ok(Found {
                 things,
                 note,

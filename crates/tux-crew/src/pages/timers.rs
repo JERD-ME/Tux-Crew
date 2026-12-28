@@ -1,6 +1,7 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! The page Timers: what runs by itself at set times, with systemd or cron.
 
+use crew::security;
 use crew::step::Fix;
 use crew::text::capital;
 use crew::timers::{self, New, Often, Timer, Whose};
@@ -121,7 +122,11 @@ impl Clocks {
         if let Some(why) = timers::wrong(&new) {
             return Next::Say(why);
         }
-        let note = tr!("It runs this with your own rights, without asking:\n{command}", command = new.command.trim());
+        let mut note = tr!("It runs this with your own rights, without asking:\n{command}", command = new.command.trim());
+        if often == Often::Start && !cron {
+            note += "\n\n";
+            note += &tr!("It also runs once right away if you have been signed in for more than a minute.");
+        }
         let title = tr!("Make the job {name}", name = new.name.trim());
         own_step("timer-new", title, note, timers::add(new))
     }
@@ -174,7 +179,18 @@ impl Tool for Clocks {
 
     fn press(&mut self, act: Act, item: Option<&Timer>, _: &List<Clocks>, _: &mut Bridge) -> Next {
         let Some(t) = item else { return if act == Act::New { Next::Fill(self.form()) } else { Next::Nothing } };
-        let name = if t.about.is_empty() { t.unit.clone() } else { t.about.clone() };
+        // logs and the history keep this one, and a line of cron can have a password in it
+        let program = t.cron.then(|| security::program_of(&t.does)).filter(|name| !name.is_empty());
+        let name = program.unwrap_or_else(|| {
+            if t.cron {
+                "cron".into()
+            } else if t.about.is_empty() {
+                t.unit.clone()
+            } else {
+                t.about.clone()
+            }
+        });
+        let whole = |note: String| if t.cron { format!("{note}\n{}", t.does) } else { note };
         let mine = t.whose == Whose::Mine;
         match act {
             Act::New => Next::Fill(self.form()),
@@ -192,13 +208,17 @@ impl Tool for Clocks {
                 let title = if on { tr!("Turn on {name}", name) } else { tr!("Turn off {name}", name) };
                 let note = if on && !t.never.is_empty() {
                     t.never.clone()
+                } else if on && t.cron {
+                    tr!("From then on it runs by itself: {when}.", when = t.when)
                 } else if on {
                     tr!("From then on it runs by itself: {when}.", when = t.when)
+                        + " "
+                        + &tr!("If it has missed a time while it was off, it can make up for that right away.")
                 } else {
                     tr!("What it does then no longer happens by itself. You can turn it on again here.")
                 };
                 if mine {
-                    own_step("timer-switch", title, note, timers::switch(t, on))
+                    own_step("timer-switch", title, whole(note), timers::switch(t, on))
                 } else {
                     let what = if on { "enable" } else { "disable" };
                     by_admin(format!("service {what} {}", t.unit), title, if on { note.into() } else { Part::Warn(note) }).into()

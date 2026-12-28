@@ -66,7 +66,7 @@ fn it_can_be_stopped() {
     let fix = Fix { free: true, job: Some(std::sync::Arc::new(move |_, emit| job(&real, emit))), ..one };
     start(&mut rig, &fix);
     rig.until("it runs", |app| app.bridge.out.text().contains("begun"));
-    rig.press("Stop after this step");
+    rig.press("Stop");
     rig.idle();
     assert!(rig.output().contains("Stopped.") && !never.exists(), "{}", rig.output());
 }

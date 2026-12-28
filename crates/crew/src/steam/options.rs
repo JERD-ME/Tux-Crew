@@ -2,6 +2,7 @@
 //! Launch options of games. With %command% in them, they are a whole command line, and the game stands where that is: variables and helpers such as
 //! gamemoderun before it, options of the game behind it. Without it, all of it are options of the game.
 
+use crate::text::is_printable;
 use crate::tr;
 
 pub const GAME: &str = "%command%";
@@ -96,6 +97,9 @@ pub fn checked(typed: &str) -> Result<String, String> {
     if text.chars().any(char::is_control) {
         return Err(tr!("Launch options are one line of text."));
     }
+    // what is copied from a web page can have signs in it that nobody sees, and that Steam would take for a part of a name
+    let text: String = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| is_printable(*c)).collect();
+    let text = text.trim();
     if text.len() > LONG {
         return Err(tr!("That is too long for launch options."));
     }
@@ -160,13 +164,22 @@ fn groups(words: &[String]) -> Vec<Vec<String>> {
     all
 }
 
-/// What an option is about. Many games take commands such as "+set name value" and "+exec file", as often as somebody wants.
-fn subject(group: &[String]) -> &[String] {
+/// What an option is about, without its value. Many games take commands such as "+set name value" and "+exec file", as often as somebody wants.
+fn subject(group: &[String]) -> Vec<&str> {
+    let all = || group.iter().map(String::as_str);
     match &*group[0] {
-        "+exec" => group,
-        command if command.starts_with('+') && group.len() > 2 => &group[..2],
-        _ => &group[..1],
+        "+exec" => all().collect(),
+        command if command.starts_with('+') && group.len() > 2 => all().take(2).collect(),
+        word if word.starts_with(['-', '+']) => vec![word.split_once('=').map_or(word, |(name, _)| name)],
+        word => vec![word],
     }
+}
+
+/// Without those helpers that are in both and have no settings in either, such as gamemoderun.
+fn without_known(new: &[String], old: &[String]) -> Vec<String> {
+    let alone = |all: &[String], n: usize| is_helper(&all[n]) && all.get(n + 1).is_none_or(|next| is_helper(next));
+    let known = |word: &String| (0..old.len()).any(|n| old[n] == *word && alone(old, n));
+    new.iter().enumerate().filter(|(n, word)| !(alone(new, *n) && known(word))).map(|(_, word)| word.clone()).collect()
 }
 
 /// The value that `env` gives this variable.
@@ -184,7 +197,7 @@ pub fn added(old: &str, new: &str) -> Result<String, String> {
     if new.is_empty() {
         return Ok(old.into());
     }
-    let (Some(mut all), Some(more)) = (parts(old), parts(new)) else {
+    let (Some(mut all), Some(mut more)) = (parts(old), parts(new)) else {
         return Err(tr!("it has a command line of its own, which can only be replaced"));
     };
     for word in &more.variables {
@@ -194,6 +207,9 @@ pub fn added(old: &str, new: &str) -> Result<String, String> {
             Some(one) => one.clone_from(word),
             None => all.variables.push(word.clone()),
         }
+    }
+    if !holds(&all.helpers, &more.helpers) {
+        more.helpers = without_known(&more.helpers, &all.helpers);
     }
     if !holds(&all.helpers, &more.helpers) {
         if let Some(twice) = more.helpers.iter().find(|word| is_helper(word) && all.helpers.contains(word)) {
@@ -210,7 +226,7 @@ pub fn added(old: &str, new: &str) -> Result<String, String> {
         // what is there several times is meant to be, so nobody knows which one of them to replace
         let single = once(&before, group) && once(&new_ones, group);
         match own.iter_mut().find(|one| single && subject(one) == subject(group)) {
-            Some(_) if group.len() == 1 => {} // it is there already, with a value
+            Some(_) if group.len() == 1 && !group[0].contains('=') => {} // it is there already, with a value
             Some(one) => one.clone_from(group),
             None => own.push(group.clone()),
         }
@@ -236,6 +252,9 @@ mod tests {
             ("+exec a.cfg", "+exec a.cfg"),
             ("cd /x; %command%", "cd /x; %command%"),
             ("NAME=\"a b\" %command% -x='y'", "NAME=\"a b\" %command% -x='y'"),
+            // signs that nobody sees
+            ("gamemoderun\u{a0}%command%\u{200b}", "gamemoderun %command%"),
+            ("\u{feff}-novid\u{2003}-high", "-novid -high"),
             ("bash -c 'exec \"${@/a/b}\"' -- %command%", "bash -c 'exec \"${@/a/b}\"' -- %command%"),
         ] {
             assert_eq!(checked(typed).as_deref(), Ok(right), "{typed}");
@@ -286,6 +305,13 @@ mod tests {
             ("-x -10", "-y -10", "-x -10 -y -10"),
             ("-x 5", "-x -.5", "-x -.5"),
             ("-window map1", "-window", "-window map1"),
+            ("%command% -ResX=1920", "-ResX=2560", "%command% -ResX=2560"),
+            ("--width=1920 -novid", "--width=2560 --height=1440", "--width=2560 -novid --height=1440"),
+            ("-w 1920", "-w=2560", "-w=2560"),
+            // one of the helpers is there already
+            ("gamemoderun %command%", "gamemoderun mangohud %command%", "gamemoderun mangohud %command%"),
+            ("mangohud %command%", "gamemoderun mangohud %command%", "mangohud gamemoderun %command%"),
+            ("mangohud %command%", "gamescope -f -- mangohud %command%", "gamescope -f -- mangohud %command%"),
         ] {
             assert_eq!(added(old, new).as_deref(), Ok(right), "{old} + {new}");
         }
@@ -309,6 +335,7 @@ mod tests {
             "gamemoderun %command%",
             "A=1 B=2 %command% -x 5 +y",
             "gamescope -f -- mangohud %command% -novid",
+            "gamemoderun mangohud %command% -x=1",
             "+set a 1 +set a 2 -x -10",
             "-x 3 -x 3 +y 1",
         ];

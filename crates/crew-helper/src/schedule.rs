@@ -462,6 +462,11 @@ fn cant_be_scheduled<T>(h: &Helper, step: &str) -> Result<T, i32> {
 
 /// schedule-set <HH:MM> <weekday 1-7> <day 1-28> <step=daily|weekly|monthly>...
 pub fn set(h: &mut Helper, words: &[&str]) -> Step {
+    let end = write_down(h, words);
+    end.and(goback::schedule_comes_along(h))
+}
+
+fn write_down(h: &mut Helper, words: &[&str]) -> Step {
     let uid = h.known_user()?;
     let keep = h.known_list()?.words.clone();
     if !has_systemd(&h.pc) {
@@ -516,7 +521,7 @@ pub fn remove(h: &mut Helper, _: &[&str]) -> Step {
         }
     }
     h.say("The scheduled admin steps are removed.");
-    Ok(())
+    goback::schedule_comes_along(h)
 }
 
 /// After an update of the app: the copy becomes this helper, whose bytes root has just checked. The plan stays as it is.

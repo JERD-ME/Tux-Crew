@@ -138,15 +138,14 @@ pub fn check(pc: &Pc) -> Option<Report> {
     let weekly = timer.get("ActiveState") == Some(&"active");
     let mut lines = vec![tr!("Trim tells an SSD which space is free. That keeps it fast and makes it last longer."), String::new()];
     let (mut held, mut missing, mut apart) = (vec![], vec![], vec![]);
+    let (mut by_encryption, mut by_other) = (false, false);
     for d in &disks {
         let place = d.place.display().to_string();
         let how = if !takes_trim(pc, &d.name) {
             held.push(place.clone());
-            if encrypted(pc, &d.name) {
-                tr!("held back by the disk encryption")
-            } else {
-                tr!("held back by a layer between the file system and the disk")
-            }
+            let crypt = encrypted(pc, &d.name);
+            (by_encryption, by_other) = (by_encryption || crypt, by_other || !crypt);
+            if crypt { tr!("held back by the disk encryption") } else { tr!("held back by a layer between the file system and the disk") }
         } else if d.always {
             tr!("all the time")
         } else if weekly && d.covered {
@@ -177,7 +176,7 @@ pub fn check(pc: &Pc) -> Option<Report> {
             ]);
         }
     }
-    if !held.is_empty() {
+    if by_encryption {
         lines.extend([
             String::new(),
             tr!("An encrypted disk only passes trim on when that was allowed. It lets someone who has the disk see how much of it is in use, \
@@ -189,7 +188,11 @@ pub fn check(pc: &Pc) -> Option<Report> {
     let (mark, words) = if !missing.is_empty() {
         (if suggest == Some("trim") { Mark::Warn } else { Mark::Info }, tr!("Not turned on") + &only(&missing))
     } else if !held.is_empty() {
-        (Mark::Info, tr!("The disk encryption holds it back") + &only(&held))
+        let words = match (by_encryption, by_other) {
+            (true, false) => tr!("The disk encryption holds it back"),
+            _ => tr!("Something between the file system and the disk holds it back, such as a RAID"),
+        };
+        (Mark::Info, words + &only(&held))
     } else if !apart.is_empty() {
         suggest = pc.have("fstrim").then_some("trim-now");
         (Mark::Info, tr!("On, once a week, but not for {names}", names = apart.join(", ")))
@@ -318,6 +321,18 @@ mod tests {
         d.mount("/games", "ext4", "/dev/nvme0n1p3", "rw");
         d.timer("disabled", "inactive");
         assert_eq!(d.says().1, "Not turned on for /games");
+    }
+
+    #[test]
+    fn a_raid_that_holds_it_back() {
+        let mut d = Disks::new();
+        d.ssd("nvme0n1", &["nvme0n1p2"]);
+        d.disk("md0", &[], 0, false, &["nvme0n1p2"]);
+        d.mount("/", "ext4", "/dev/md0", "rw");
+        d.timer("enabled", "active");
+        let said = d.check().unwrap();
+        assert_eq!((said.status, &said.summary[..]), (Mark::Info, "Something between the file system and the disk holds it back, such as a RAID"));
+        assert!(!said.details.contains("cryptsetup") && said.details.contains("held back by a layer"), "{}", said.details);
     }
 
     #[test]

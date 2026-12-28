@@ -161,9 +161,18 @@ fn fits(like: &[u8], name: &[u8]) -> bool {
         [b'[', rest @ ..] if rest.iter().skip(1).any(|b| *b == b']') => {
             let end = rest.iter().skip(1).position(|b| *b == b']').map_or(0, |n| n + 1);
             let (set, not) = rest[..end].strip_prefix(b"!").map_or((&rest[..end], false), |set| (set, true));
-            name.first().is_some_and(|c| set.contains(c) != not) && fits(&rest[end + 1..], &name[1..])
+            name.first().is_some_and(|c| in_set(set, *c) != not) && fits(&rest[end + 1..], &name[1..])
         }
         [c, rest @ ..] => name.first() == Some(c) && fits(rest, &name[1..]),
+    }
+}
+
+/// "a-f" stands for all from a to f.
+fn in_set(set: &[u8], c: u8) -> bool {
+    match set {
+        [from, b'-', to, rest @ ..] => (*from..=*to).contains(&c) || in_set(rest, c),
+        [one, rest @ ..] => *one == c || in_set(rest, c),
+        [] => false,
     }
 }
 
@@ -226,8 +235,12 @@ pub fn user_folder(pc: &Pc, kind: &str, usual: &str) -> PathBuf {
 
 /// Where something is mounted below the home folder.
 pub fn mounts(pc: &Pc) -> HashSet<PathBuf> {
-    let real = files::real_path(&pc.home); // /home can be a link
-    let below = |place: PathBuf| place.strip_prefix(&real).ok().filter(|rest| *rest != Path::new("")).map(|rest| pc.home.join(rest));
+    mounts_below(pc, &pc.home)
+}
+
+fn mounts_below(pc: &Pc, base: &Path) -> HashSet<PathBuf> {
+    let real = files::real_path(base); // /home can be a link
+    let below = |place: PathBuf| place.strip_prefix(&real).ok().filter(|rest| *rest != Path::new("")).map(|rest| base.join(rest));
     files::mount_points(pc).into_iter().filter_map(below).collect()
 }
 
@@ -354,17 +367,17 @@ fn regular(names: impl IntoIterator<Item = PathBuf>) -> HashSet<Id> {
     names.into_iter().filter_map(|name| fs::metadata(name).ok()).filter(Metadata::is_file).map(|m| (m.dev(), m.ino())).collect()
 }
 
-/// Files below the home folder that a program runs from or has mapped into its memory. It can have closed them since.
-fn mapped(process: &Path, home: &Path) -> HashSet<PathBuf> {
+/// Files that a program runs from or has mapped into its memory. It can have closed them since.
+fn mapped(process: &Path) -> HashSet<PathBuf> {
     let table = fs::read(process.join("maps")).unwrap_or_default();
     let path = |line: &[u8]| line.iter().position(|b| *b == b'/').map(|at| PathBuf::from(OsStr::from_bytes(&line[at..])));
-    table.split(|b| *b == b'\n').filter_map(path).filter(|p| p.starts_with(home)).collect()
+    table.split(|b| *b == b'\n').filter_map(path).collect()
 }
 
 /// What a program runs from, and which files it has open or in its memory.
 pub(crate) fn opens(process: &Path) -> HashSet<PathBuf> {
     let open = fs::read_dir(process.join("fd")).into_iter().flatten().flatten().map(|f| f.path());
-    open.chain([process.join("exe")]).filter_map(|link| fs::read_link(link).ok()).chain(mapped(process, Path::new("/"))).collect()
+    open.chain([process.join("exe")]).filter_map(|link| fs::read_link(link).ok()).chain(mapped(process)).collect()
 }
 
 /// The user's programs at this moment, also those in Flatpak and Snap: their names and the files they have open.
@@ -375,20 +388,12 @@ pub struct Programs {
     pub mine: Vec<PathBuf>,
     /// Open ones.
     files: HashSet<Id>,
-    home: PathBuf,
     all: OnceLock<HashSet<Id>>,
 }
 
 impl Programs {
     pub fn now(pc: &Pc) -> Programs {
-        let mut now = Programs {
-            names: HashSet::new(),
-            hidden: HashSet::new(),
-            mine: vec![],
-            files: HashSet::new(),
-            home: files::real_path(&pc.home),
-            all: OnceLock::new(),
-        };
+        let mut now = Programs { names: HashSet::new(), hidden: HashSet::new(), mine: vec![], files: HashSet::new(), all: OnceLock::new() };
         for process in processes(pc) {
             let names = names_of(pc, &process, false);
             if names.is_empty() {
@@ -413,7 +418,7 @@ impl Programs {
     /// Also the files that they run from or have mapped into their memory. That takes a second to find out on a busy PC.
     pub fn in_use(&self) -> &HashSet<Id> {
         self.all.get_or_init(|| {
-            let mapped: HashSet<PathBuf> = self.mine.iter().flat_map(|p| mapped(p, &self.home)).collect();
+            let mapped: HashSet<PathBuf> = self.mine.iter().flat_map(|p| mapped(p)).collect();
             self.files.iter().copied().chain(regular(mapped)).collect()
         })
     }
@@ -494,7 +499,7 @@ impl Disks {
 /// and the GNOME scanner, the data that scripts for Deno keep, files that came over Bluetooth, and the history of a shell. The admin helper has the same for the caches of root.
 static ONLY_COPY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?x) /rclone/(vfs(Meta)?|bisync)$ | /huggingface/((stored_)?tokens?|lerobot)$ | /lm-studio$ | /ms-playwright/mcp-(?-u:[^/])*$ | /(JetBrains|Google)/(?-u:[^/])+/LocalHistory$
+        r"(?x) /rclone/(vfs(Meta)?|bisync)$ | /huggingface/((stored_)?tokens?|lerobot)$ | /lm-studio$ | /ms-playwright(-mcp|/mcp-(?-u:[^/])*|/daemon)$ | /chrome-devtools-mcp$ | /(JetBrains|Google)/(?-u:[^/])+/LocalHistory$
         | /pypoetry/virtualenvs$ | /deno/location_data$ | /obexd$ | /zsh/history$ | /audacity$ | \.sw[a-p]$ | (?i:auto-?sav|recover|unsaved|emergency-?sav)(?-u:[^/])*$",
     )
     .expect("a pattern that is tested")
@@ -624,12 +629,16 @@ pub(crate) fn names_in(folder: &OwnedFd) -> io::Result<Vec<OsString>> {
 
 /// Opens the folder a path is in, one step at a time from the home folder, so no link on the way is followed.
 fn open_parent(pc: &Pc, path: &Path) -> io::Result<OwnedFd> {
-    if Disks::now(pc).lead_away(path) {
+    open_parent_below(pc, &pc.home, path)
+}
+
+fn open_parent_below(pc: &Pc, base: &Path, path: &Path) -> io::Result<OwnedFd> {
+    if Disks::now(pc).lead_away(path) && base == pc.home {
         return Err(io::Error::other(tr!("it is on another disk or in a folder that is mounted there")));
     }
     let outside = || io::Error::from_raw_os_error(libc::EPERM);
-    let way = path.parent().and_then(|p| p.strip_prefix(&pc.home).ok()).ok_or_else(outside)?;
-    let home = nix::fcntl::open(&pc.home, OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC, Mode::empty())?;
+    let way = path.parent().and_then(|p| p.strip_prefix(base).ok()).ok_or_else(outside)?;
+    let home = nix::fcntl::open(base, OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC, Mode::empty())?;
     way.components().try_fold(home, |folder, part| match part {
         Component::Normal(name) => open_folder(folder.as_fd(), name),
         _ => Err(outside()),
@@ -639,6 +648,12 @@ fn open_parent(pc: &Pc, path: &Path) -> io::Result<OwnedFd> {
 /// Deletes these paths. Works on opened folders instead of path names: an app that swaps a folder for a link while
 /// this runs can't lead it somewhere else.
 pub fn delete(pc: &Pc, paths: &[PathBuf], idle: f64, emit: &mut dyn Emit) -> i32 {
+    delete_below(pc, &pc.home, paths, idle, emit)
+}
+
+/// The same for paths in another folder than the home folder, such as a library of Steam on a second disk. The way to that folder itself may
+/// lead over links.
+pub fn delete_below(pc: &Pc, base: &Path, paths: &[PathBuf], idle: f64, emit: &mut dyn Emit) -> i32 {
     let never = match keep::guard(pc) {
         Ok(never) => never, // as it is now, not as it was when the list was made
         Err(e) => {
@@ -652,7 +667,8 @@ pub fn delete(pc: &Pc, paths: &[PathBuf], idle: f64, emit: &mut dyn Emit) -> i32
         return ended::FAILED;
     }
     let used = if idle > 0.0 { now.in_use() } else { now.files() }; // finding what is only mapped takes a second, and matters for caches
-    let mut work = Deletion { pc, emit, never, mounted: mounts(pc), used, idle, files: 0, freed: 0, failed: 0, kept: 0, spared: 0, opened: 0 };
+    let mut work =
+        Deletion { pc, base, emit, never, mounted: mounts_below(pc, base), used, idle, files: 0, freed: 0, failed: 0, kept: 0, spared: 0, opened: 0 };
     for target in paths {
         work.target(target);
     }
@@ -661,7 +677,7 @@ pub fn delete(pc: &Pc, paths: &[PathBuf], idle: f64, emit: &mut dyn Emit) -> i32
     match work {
         Deletion { failed: 1.., .. } => ended::FAILED,
         Deletion { kept: 0, .. } => ended::DONE,
-        Deletion { kept, spared, .. } if kept == spared => ended::KEPT,
+        Deletion { kept, spared, files: 0, .. } if kept == spared => ended::KEPT,
         Deletion { files: 1.., .. } => ended::PARTLY,
         Deletion { opened: 1.., .. } => ended::BLOCKED,
         _ => ended::LOCKED,
@@ -670,6 +686,7 @@ pub fn delete(pc: &Pc, paths: &[PathBuf], idle: f64, emit: &mut dyn Emit) -> i32
 
 struct Deletion<'a> {
     pc: &'a Pc,
+    base: &'a Path,
     emit: &'a mut dyn Emit,
     never: Guard,
     mounted: HashSet<PathBuf>,
@@ -695,7 +712,7 @@ impl Deletion<'_> {
             (self.kept, self.opened) = (self.kept + 1, self.opened + 1);
             return self.emit.line(&tr!("{target} is in use again, so it stays.", target = shown(self.pc, target)));
         }
-        let opened = open_parent(self.pc, target).and_then(|parent| Ok((nix::sys::stat::fstat(&parent)?.st_dev, parent)));
+        let opened = open_parent_below(self.pc, self.base, target).and_then(|parent| Ok((nix::sys::stat::fstat(&parent)?.st_dev, parent)));
         match opened {
             Ok((device, parent)) => self.remove(parent.as_fd(), target, device, target, 0),
             Err(e) => self.problem(&e, target, false),
@@ -1425,6 +1442,7 @@ mod tests {
         assert_eq!(found(".*/*.txt"), [home.path(".b/c.txt")]);
         assert_eq!(found("*/b.txt"), [home.path("a/b.txt")]); // not through the link
         assert_eq!((found("a/[x]").len(), found("a/*").len()), (0, 3));
+        assert_eq!((found("a/[a-c].txt").len(), found("a/[c-z].txt").len(), found("a/[!c-z].txt").len(), found("a/[xb-].txt").len()), (1, 0, 1, 1));
         assert_eq!(find(&home.pc, Pattern::exact(Path::new("a/[x]"))), [home.path("a/[x]")]);
         assert_eq!(find(&home.pc, Pattern::from("a").with(OsStr::new("[x]"))), [home.path("a/[x]")]);
         assert_eq!(found("../*").len() + found("/etc/passwd").len() + found("a/../.b").len(), 0);
@@ -1500,6 +1518,29 @@ mod tests {
         let said = home.tick("thumbnails").2.join(" ");
         assert!(thumbs.exists() && !own.exists());
         assert!(said.contains("mounted") && !said.contains("Couldn't"), "{said}");
+    }
+
+    /// A library of Steam on a second disk, for example.
+    #[test]
+    fn a_mounted_folder_and_a_library_in_use_outside_the_home_folder() {
+        let home = Home::new();
+        let there = home.pc.path("/mnt/games");
+        let put = |name: &str| {
+            let path = there.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, "x").unwrap();
+            path
+        };
+        let (theirs, mine, loaded) = (put("old/in/a"), put("old/b"), put("old/c.so"));
+        let row = format!("20 1 8:1 / / rw - ext4 /dev/sda1 rw\n31 20 8:1 /x {} rw - ext4 /dev/sda1 rw\n", there.join("old/in").display());
+        home.pc.put("/proc/self/mountinfo", row);
+        let mut said = vec![];
+        assert_eq!(delete_below(&home.pc, &there, &[there.join("old")], 0.0, &mut said), ended::PARTLY);
+        assert!(theirs.exists() && !mine.exists() && said.join(" ").contains("mounted there"), "{said:?}");
+        fs::write(&loaded, "x").unwrap();
+        home.process("game", &[], &[&loaded]);
+        let id = Stat::of(&loaded).unwrap().id();
+        assert!(Programs::now(&home.pc).in_use().contains(&id) && !Programs::now(&home.pc).files().contains(&id));
     }
 
     // ---- open files ----
@@ -1618,6 +1659,9 @@ mod tests {
             ".var/app/org.inkscape.Inkscape/cache/inkscape/inkscape-autosave-1-2-003.svg",
             ".cache/pypoetry/virtualenvs/site-py3.13/pyvenv.cfg", // not work, but no cache either
             ".cache/ms-playwright/mcp-chrome-1a2b3c/Default/Cookies",
+            ".cache/ms-playwright-mcp/mcp-chrome-1a2b3c/Default/Cookies",
+            ".cache/ms-playwright/daemon/1a2b/ud-default-chromium/Default/Cookies",
+            ".cache/chrome-devtools-mcp/chrome-profile/Default/Cookies",
             ".cache/deno/location_data/a/kv.sqlite3",
             ".cache/obexd/photo.jpg",
             ".cache/zsh/history",
@@ -1629,6 +1673,7 @@ mod tests {
             ".cache/inkscape/extension-errors.log",
             ".cache/xournalpp/errorlogs/x",
             ".cache/pypoetry/artifacts/a.whl",
+            ".cache/ms-playwright/chromium-1200/chrome-linux/chrome",
         ];
         only.iter().chain(&go).for_each(|name| drop(home.put(name, BIG)));
         home.later();

@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The page Date and time: the time zone, setting the clock over the network or by hand, and where the time comes from.
+//! The page Date & Time: the time zone, setting the clock over the network or by hand, and where the time comes from.
 
 use std::time::Duration;
 
@@ -84,7 +84,7 @@ impl Tool for Hands {
 
     fn face(&self) -> Face<Act> {
         Face {
-            name: tr!("Date and time"),
+            name: tr!("Date & Time"),
             columns: vec![(tr!("What"), Wide::Rest(260.0)), (tr!("State"), Wide::Rest(400.0))],
             lead: tr!("The clock of this PC, and who keeps it right."),
             find: String::new(),

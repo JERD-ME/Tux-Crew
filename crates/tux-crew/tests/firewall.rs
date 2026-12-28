@@ -226,7 +226,12 @@ fn a_reason_when_it_cannot_be_read() {
     *b.now.lock().unwrap() = There::Firewalld { on: true };
     b.rig.press("Rescan");
     b.rig.read("systemd is back", |lines| lines.iter().any(|l| l.starts_with("firewalld, On")));
-    assert!(!b.rig.sees("couldn't be read"));
+    assert!(!b.rig.sees("couldn't be read") && b.rig.can_use("Turn off the firewall…"));
+    // what it was a while ago is no reason to offer anything
+    *b.now.lock().unwrap() = There::Silent;
+    b.rig.press("Rescan");
+    b.rig.until_sees("The list couldn't be read: systemd didn't answer.");
+    assert!(!b.rig.can_use("Turn off the firewall…") && !b.rig.can_use("Let something in…"));
 }
 
 #[test]
@@ -407,6 +412,9 @@ fn zones_and_other_changes_of_firewalld() {
     b.rig.press("Change this…");
     b.rig.take("Zone", "mine");
     b.rig.press("Change");
+    b.rig.asks("Put enp3s0 into the zone mine?");
+    // no rule of that zone lets anybody sign in from another PC
+    assert!(b.rig.output().contains("you may lock yourself out"), "{}", b.rig.output());
     b.yes("Put enp3s0 into the zone mine?");
     b.rig.press("Zone public (8)"); // so that the others are in view
     b.rig.choose("All else, May come in");
@@ -616,6 +624,12 @@ fn a_start_file_that_is_wrong_or_differs() {
     let mut b = unlocked(&NFT.replace(" same enabled\n", " same disabled\n"));
     assert!(b.rig.sees("These rules are gone after the next start"));
     listed(&mut b, "firewall nft on", &["@ nftables.service", "+ enabled"], "Load them at every start…", "Load the rules at every start?");
+    assert!(!b.rig.output().contains("tried out first"));
+    // the file has others, so that is a change of the rules at work
+    let mut b = unlocked(&NFT.replace(" same enabled\n", " other disabled\n"));
+    let lines = ["@ inet filter input", "- jump more", "@ nftables.service", "+ enabled", "! includes"];
+    listed(&mut b, "firewall nft on", &lines, "Load them at every start…", "Load the rules at every start?");
+    assert!(b.rig.output().contains("tried out first") && b.rig.warned("Those files aren't read any more"));
     let mut b = unlocked(
         "@@ kind nftables off\n@@ start /etc/nftables.conf wrong enabled\nError: syntax error\n@@ ours\n@@ copies\n@@ nft\n@@ listens\ntcp LISTEN 0 1 0.0.0.0:80 x users:((\"a\",pid=1,fd=3))\ntcp LISTEN 0 1 0.0.0.0:81 x users:((\"b\",pid=1,fd=3))\n",
     );

@@ -1,7 +1,7 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! What the app checks and what it can fix. No window code in here.
 
-pub use crew_base::{base64, boot, files, goback, names, pc, system, term, text, typed, units};
+pub use crew_base::{base64, boot, files, goback, names, pc, stick, system, term, text, typed, units};
 
 pub mod accounts;
 pub mod admin;
@@ -20,6 +20,7 @@ pub mod checks;
 pub mod cleanup;
 pub mod clipboard;
 pub mod clock;
+pub mod codecs;
 pub mod confine;
 pub mod containers;
 pub mod copies;
@@ -39,6 +40,7 @@ pub mod energy;
 pub mod extensions;
 pub mod firewall;
 pub mod fixes;
+pub mod gametools;
 pub mod guide;
 pub mod health;
 pub mod helpreport;
@@ -58,6 +60,8 @@ pub mod menuentry;
 pub mod moving;
 pub mod netcheck;
 pub mod network;
+pub mod newapps;
+pub mod newpc;
 pub mod notices;
 pub mod nutshell;
 pub mod nvml;
@@ -77,6 +81,7 @@ pub mod report;
 pub mod restore;
 pub mod rollback;
 pub mod sandboxes;
+pub mod saves;
 pub mod schednote;
 pub mod schedrun;
 pub mod schedule;
@@ -92,6 +97,7 @@ pub mod sqlite;
 pub mod startup;
 pub mod steam;
 pub mod step;
+pub mod sticks;
 pub mod support;
 pub mod tasks;
 pub mod timers;
@@ -102,6 +108,7 @@ pub mod trim;
 pub mod undoing;
 pub mod uninstall;
 pub mod updates;
+pub mod verify;
 pub mod virus;
 pub mod web;
 pub mod words;

@@ -138,8 +138,13 @@ fn klipper(pc: &Pc, method: &str) -> Option<Vec<String>> {
     let [service, path, face] = KLIPPER;
     if pc.have("busctl") {
         let out = said(pc, &["busctl", "--user", "--json=short", "call", service, path, face, method])?;
-        let all: Value = serde_json::from_str(&out).unwrap_or_default();
-        let words = all.pointer("/data/0").and_then(Value::as_array).cloned().unwrap_or_default();
+        let all: Value = serde_json::from_str(&out).ok()?;
+        // clearing answers with nothing
+        let words = match all.pointer("/data/0") {
+            Some(words) => words.as_array()?.clone(),
+            None if method.starts_with("clear") => vec![],
+            None => return None,
+        };
         return Some(words.iter().filter_map(Value::as_str).map(String::from).collect());
     }
     let tool = ["qdbus6", "qdbus-qt6", "qdbus"].into_iter().find(|tool| pc.have(tool))?;
@@ -164,13 +169,22 @@ fn entries(pc: &Pc, manager: Manager) -> Option<Vec<Entry>> {
         }
         Manager::Cliphist => {
             let (code, out) = pc.run_for(LIMIT, ["cliphist", "list"]);
-            // without any entry yet, it says that there is no database
+            // without any entry yet, there is no database, and it ends with an error, too
+            let db = pc
+                .env_path("CLIPHIST_DB_PATH")
+                .unwrap_or_else(|| pc.env_path("XDG_CACHE_HOME").unwrap_or_else(|| pc.home.join(".cache")).join("cliphist/db"));
+            if code != 0 && db.symlink_metadata().is_ok() {
+                return None;
+            }
             let one = |line: &str| line.split_once('\t').map(|(id, text)| Entry { id: id.into(), text: short(text) });
             Some(out.lines().filter(|_| code == 0).filter_map(one).collect())
         }
         Manager::Clipman => {
-            let file = pc.data_home().join("clipman.json");
-            let mut all: Vec<String> = std::fs::read(file).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+            let mut all: Vec<String> = match std::fs::read(pc.data_home().join("clipman.json")) {
+                Ok(data) => serde_json::from_slice(&data).ok()?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
+                Err(_) => return None,
+            };
             all.reverse(); // the newest stands last
             Some(numbered(all))
         }
@@ -197,7 +211,7 @@ fn clear_one(pc: &Pc, manager: Manager) -> bool {
 /// Clears the history of each manager that lets it, and looks whether it is empty.
 pub fn clear() -> Job {
     job(|pc, emit| {
-        let (mut failed, mut spared) = (false, false);
+        let (mut failed, mut spared, mut cleared) = (false, false, false);
         let never = match keep::guard(pc) {
             Ok(never) => never,
             Err(e) => {
@@ -212,19 +226,25 @@ pub fn clear() -> Job {
                 emit.line(&format!("{name}: {}.", keep::stays()));
                 continue;
             }
-            let Some(before) = board.entries.map(|all| all.len()) else {
+            let before = board.entries.map(|all| all.len());
+            // these don't have to run, so there is something that can't be read, and clearing it can still work
+            let unread = before.is_none() && matches!(board.manager, Manager::Cliphist | Manager::Clipman);
+            if before.is_none() && !unread {
                 emit.line(&tr!("{name} isn't running.", name));
                 continue;
-            };
-            let done = before == 0 || clear_one(pc, board.manager);
+            }
+            let done = before == Some(0) || clear_one(pc, board.manager);
+            let before = before.unwrap_or(0);
             let left = entries(pc, board.manager).map(|all| all.len());
             failed |= !done || left.is_none();
+            cleared |= done && (before > 0 || unread);
             let Some(left) = left else {
                 emit.line(&tr!("{name} doesn't answer any more, so it isn't known whether its history is empty.", name));
                 continue;
             };
             emit.line(&match (done, left) {
                 (false, _) => tr!("{name} couldn't be cleared.", name),
+                (true, 0) if unread => tr!("{name}: its history is empty now.", name),
                 (true, 0) if before == 0 => tr!("{name}: it was empty already.", name),
                 (true, 0) => trn!("{name}: {n} entry is gone.", "{name}: {n} entries are gone.", before, name),
                 // KDE keeps the last one if it is told to never have an empty clipboard, and CopyQ keeps what is pinned
@@ -239,9 +259,10 @@ pub fn clear() -> Job {
                 emit.line(&tr!("This is about the first tab of {name}. What is in its other tabs stays.", name));
             }
         }
-        match (failed, spared) {
-            (true, _) => ended::FAILED,
-            (_, true) => ended::KEPT,
+        match (failed, spared, cleared) {
+            (true, ..) => ended::FAILED,
+            (_, true, true) => ended::PARTLY,
+            (_, true, false) => ended::KEPT,
             _ => ended::DONE,
         }
     })
@@ -330,6 +351,37 @@ mod tests {
         assert_eq!(out, ["GPaste doesn't answer any more, so it isn't known whether its history is empty."]);
     }
 
+    /// A damaged history isn't an empty one.
+    #[test]
+    fn what_cannot_be_read_is_not_empty() {
+        let home = Home::new();
+        let healed = Arc::new(Mutex::new(false));
+        let now = healed.clone();
+        let pc = home.pc.clone().answers(move |cmd| match cmd {
+            ["cliphist", "list"] => Some((i32::from(!*now.lock().unwrap()), String::new())),
+            ["cliphist", "wipe"] => {
+                *now.lock().unwrap() = true;
+                Some((0, String::new()))
+            }
+            ["cliphist"] => Some((0, String::new())),
+            _ => None,
+        });
+        assert_eq!(entries(&pc, Manager::Cliphist), Some(vec![])); // nothing was copied yet
+        home.put(".cache/cliphist/db", "x");
+        assert_eq!(entries(&pc, Manager::Cliphist), None);
+        let mut out = vec![];
+        assert_eq!(clear()(&pc, &mut out).code, 0);
+        assert_eq!(out, ["cliphist: its history is empty now."]);
+        assert_eq!(entries(&pc, Manager::Clipman), Some(vec![]));
+        home.put(".local/share/clipman.json", "{");
+        assert_eq!(entries(&pc, Manager::Clipman), None);
+        let klipper = |answer: &'static str| {
+            let pc = home.pc.clone().answers(move |cmd| (cmd[0] == "busctl").then(|| (0, answer.to_string())));
+            entries(&pc, Manager::Klipper).map(|all| all.len())
+        };
+        assert_eq!((klipper(r#"{"type":"as","data":[["a"]]}"#), klipper(r#"{"type":"as","data":[[]]}"#), klipper("{}")), (Some(1), Some(0), None));
+    }
+
     #[test]
     fn what_is_on_the_never_touch_list_stays() {
         let home = Home::new();
@@ -354,6 +406,31 @@ mod tests {
         assert_eq!(gone(&pc), (false, ended::KEPT, ended::KEPT));
         assert!(!asked.lock().unwrap().iter().any(|cmd| cmd.contains("wipe") || cmd.contains("delete")));
         assert!(out[0].starts_with("cliphist: ") && out[2].contains("can't be read"), "{out:?}");
+    }
+
+    /// One is protected and the other isn't. That isn't the same as if nothing had happened.
+    #[test]
+    fn one_of_two_is_cleared() {
+        let home = Home::new();
+        let file = home.pc.data_home().join("clipman.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "[\"one\"]").unwrap();
+        let there = file.clone();
+        let pc = home.pc.clone().answers(move |cmd| match cmd {
+            ["clipman", "clear", "--all"] => {
+                std::fs::write(&there, "[]").unwrap();
+                Some((0, String::new()))
+            }
+            ["clipman", ..] | ["cliphist"] => Some((0, String::new())),
+            ["cliphist", "list"] => Some((0, "12\tone".into())),
+            _ => None,
+        });
+        keep::save(&pc, &[keep::folder(&pc.home.join(".cache/cliphist"))]).unwrap();
+        let mut said = vec![];
+        assert_eq!(clear()(&pc, &mut said).code, ended::PARTLY, "{said:?}");
+        assert_eq!(std::fs::read_to_string(file).unwrap(), "[]");
+        // the next time there is nothing left to clear
+        assert_eq!(clear()(&pc, &mut said).code, ended::KEPT, "{said:?}");
     }
 
     #[test]

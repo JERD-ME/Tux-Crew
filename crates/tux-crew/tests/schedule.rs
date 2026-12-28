@@ -107,6 +107,13 @@ impl Bench {
         self.rig.asks("Save this schedule?");
         self.rig.answer("y");
     }
+    /// With a step in it that deletes for good.
+    fn save_for_good(&mut self) {
+        self.save();
+        self.rig.asks("Delete them for good on every run?");
+        self.rig.answer("y");
+        self.rig.idle();
+    }
 }
 
 /// Root's part, as the admin helper would have left it.
@@ -137,6 +144,53 @@ fn nothing_is_on_until_the_user_turns_it_on() {
     assert!(!b.did(" enable ") && !b.did("restart"), "{:?}", b.systemd.lock().unwrap().asked);
     assert!(b.rig.sees("Old kernels are removed without asking.") && b.rig.sees("Needs care") && b.rig.sees("Permanent loss"));
     assert!(schedule::whole_plan(&b.rig.pc).often.is_empty());
+    // root's part can stay behind after an update
+    assert!(!b.rig.sees("couldn't be renewed"));
+    *b.rig.helper.old_copy.lock().unwrap() = "No space left (code 1)".into();
+    b.rig.frames(2);
+    assert!(b.rig.sees("the admin part of the schedule couldn't be renewed") && b.rig.sees("No space left (code 1)"));
+}
+
+fn papers(pc: &Pc) -> crew::copies::Backup {
+    crew::copies::Backup {
+        id: "1".into(),
+        name: "Papers".into(),
+        from: pc.home.join("Documents"),
+        to: crew::copies::Place::Folder(pc.path("/media/usb")),
+        gone: crew::copies::Gone::Follows,
+        skip: vec![],
+        no_caches: true,
+        last: None,
+        good: None,
+        marked: false,
+        through: false,
+        clean: false,
+    }
+}
+
+/// It is on the plan, but there was no backup for a while.
+#[test]
+fn a_step_that_comes_back_keeps_how_often_it_runs() {
+    let often = |all: &[(&str, Often)]| all.iter().map(|(id, often)| (id.to_string(), *often)).collect();
+    let mut b = bench_with(|pc| {
+        let plan = schedule::Plan { often: often(&[("trash", Often::Weekly), ("backups", Often::Daily)]), ..schedule::Plan::default() };
+        schedule::save(&pc, &plan).unwrap();
+        pc
+    });
+    b.ready();
+    assert!(!b.rig.sees("Make your backups"));
+    crew::copies::put(&b.rig.pc, papers(&b.rig.pc)).unwrap();
+    b.look_again();
+    b.until_sees("Make your backups");
+    b.save_for_good();
+    assert_eq!(schedule::my_plan(&b.rig.pc).often, often(&[("trash", Often::Weekly), ("backups", Often::Daily)]), "{}", b.rig.output());
+    // saved somewhere else meanwhile: that is what counts, and not what the page had before
+    schedule::save(&b.rig.pc, &schedule::Plan { often: often(&[("trash", Often::Monthly)]), ..schedule::Plan::default() }).unwrap();
+    b.look_again();
+    b.until_sees("Make your backups");
+    b.rig.frames(5);
+    b.save_for_good();
+    assert_eq!(schedule::my_plan(&b.rig.pc).often, often(&[("trash", Often::Monthly)]), "{}", b.rig.output());
 }
 
 /// The page Backups sends people here. The app doesn't have to be started again for that.
@@ -147,22 +201,7 @@ fn a_backup_that_is_new_since_the_last_time() {
     b.rig.press("Empty the Trash");
     b.choose("Time", "13:00");
     assert!(!b.rig.sees("Make your backups"));
-    let folder = b.rig.pc.home.join("Documents");
-    let backup = crew::copies::Backup {
-        id: "1".into(),
-        name: "Papers".into(),
-        from: folder,
-        to: crew::copies::Place::Folder(b.rig.pc.path("/media/usb")),
-        gone: crew::copies::Gone::Follows,
-        skip: vec![],
-        no_caches: true,
-        last: None,
-        good: None,
-        marked: false,
-        through: false,
-        clean: false,
-    };
-    crew::copies::put(&b.rig.pc, backup).unwrap();
+    crew::copies::put(&b.rig.pc, papers(&b.rig.pc)).unwrap();
     b.look_again();
     b.until_sees("Make your backups");
     assert!(b.rig.sees("replaced or deleted in the copy too, for good and without a question: Papers."));
@@ -298,6 +337,42 @@ fn the_whole_group_can_have_the_same_time() {
     b.rig.idle();
     let plan = schedule::whole_plan(&b.rig.pc);
     assert!(plan.often.len() >= 3 && plan.often.values().all(|o| *o == Often::Monthly), "{plan:?}");
+}
+
+/// One list at the top sets it for everything, and the days are only asked for where something runs on them.
+#[test]
+fn one_list_says_how_often_all_of_it_runs() {
+    const ALL: &str = "How often does it run?";
+    let mut b = bench();
+    b.ready();
+    let has = |b: &Bench, name: &str| b.rig.lines().iter().any(|line| line == name) || b.rig.sees(name);
+    assert!(has(&b, "Weekly on") && !has(&b, "Monthly on day"));
+    b.rig.press("Check-up");
+    b.choose(ALL, "Daily");
+    assert!(!has(&b, "Weekly on") && !has(&b, "Monthly on day"));
+    // what is ticked after that follows
+    b.rig.press("Security check");
+    assert!(b.rig.sees("For everything that you tick below."));
+    b.rig.picture("schedule-daily");
+    // one of them has a rhythm of its own
+    b.choose("How often: Security check", "Monthly");
+    assert!(has(&b, "Monthly on day") && b.rig.sees("Not everything that is ticked runs equally often."));
+    b.choose("Monthly on day", "15");
+    b.rig.picture("schedule-mixed");
+    b.save();
+    b.rig.idle();
+    let plan = schedule::whole_plan(&b.rig.pc);
+    assert_eq!((plan.often["check-up"], plan.often["security"], plan.monthday), (Often::Daily, Often::Monthly, 15), "{}", b.rig.output());
+    // and back to one for all
+    b.choose(ALL, "Monthly");
+    b.save();
+    b.rig.idle();
+    let plan = schedule::whole_plan(&b.rig.pc);
+    assert!(plan.often.len() == 2 && plan.often.values().all(|o| *o == Often::Monthly), "{plan:?}");
+    assert!(!has(&b, "Weekly on"));
+    // what isn't ticked when the page opens follows as well
+    b.rig.press("Crash report");
+    assert!(b.rig.sees("For everything that you tick below."));
 }
 
 #[test]

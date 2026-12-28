@@ -82,6 +82,7 @@ impl Helper {
         let words: Vec<&str> = what.split_whitespace().collect();
         let built = if let [module, version, kernel] = words[..] { Built::new(module, version, kernel) } else { None };
         if let Some(b) = built
+            && self.pc.exists(format!("/lib/modules/{}", b.kernel)) // a kernel that is gone needs none
             && self.pc.exists(format!("/usr/src/{}-{}", b.module, b.version))
             && !self.ask(&b.dkms(&["status"])).text().contains("installed")
         {

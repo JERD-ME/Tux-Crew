@@ -388,11 +388,27 @@ fn listed(pc: &Pc, mine: bool) -> BTreeMap<String, String> {
 
 /// The files of systemd for one kind of unit, and their states. None: it didn't answer, or not in a way that can be read.
 pub fn unit_files(pc: &Pc, parts: &'static [&'static str], whose: &str, kind: &str) -> Option<BTreeMap<String, String>> {
-    let kind = format!("--type={kind}");
-    let cmd = ["systemctl", whose, "list-unit-files", &kind, "--no-pager", "--output=json"];
-    let rows = odd::json(pc, parts, 20.0, &cmd, |said| odd::rows_with(said, "unit_file"))?;
+    let only = format!("--type={kind}");
+    let cmd = ["systemctl", whose, "list-unit-files", &only, "--no-pager", "--output=json"];
     let word = |row: &Value, name: &str| row.get(name).and_then(Value::as_str).map(String::from);
-    Some(rows.as_array()?.iter().filter_map(|row| Some((word(row, "unit_file")?, word(row, "state").unwrap_or_default()))).collect())
+    odd::ask(pc, parts, 20.0, &cmd, |said| match serde_json::from_str::<Value>(said) {
+        Ok(rows) if odd::rows_with(&rows, "unit_file") => {
+            Some(rows.as_array()?.iter().filter_map(|row| Some((word(row, "unit_file")?, word(row, "state").unwrap_or_default()))).collect())
+        }
+        Ok(_) => None,
+        Err(_) => as_table(said, kind),
+    })
+}
+
+/// What a systemd says that doesn't know JSON for this: a line for each, with its name and its state first.
+fn as_table(said: &str, kind: &str) -> Option<BTreeMap<String, String>> {
+    let row = |line: &str| {
+        let mut words = line.split_whitespace();
+        let name = words.next().filter(|name| name.rsplit_once('.').is_some_and(|(_, end)| end == kind))?;
+        Some((name.to_string(), words.next().filter(|state| state.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'))?.to_string()))
+    };
+    let found: BTreeMap<String, String> = said.lines().filter_map(row).collect();
+    (!found.is_empty()).then_some(found)
 }
 
 /// Its last lines since the PC started. Nothing if there are none, or if this account may not read them.
@@ -599,6 +615,22 @@ mod tests {
     use crate::pc::Clock;
     use std::sync::{Arc, Mutex};
     use tempfile::TempDir;
+
+    /// Systemd 239 of RHEL 8 has no JSON for its list, and prints this instead.
+    #[test]
+    fn a_list_of_an_old_systemd() {
+        let folder = tempfile::tempdir().unwrap();
+        let ask = |out: &str| {
+            let pc = Pc::pretend(folder.path()).programs(&[("systemctl", 0, out)]);
+            unit_files(&pc, &["STARTUP"], "--user", "service")
+        };
+        let table =
+            "UNIT FILE                 STATE   \npipewire.service          disabled\napp@.service              static  \n\n2 unit files listed.\n";
+        let wanted = [("app@.service", "static"), ("pipewire.service", "disabled")].map(|(unit, state)| (unit.to_string(), state.to_string()));
+        assert_eq!(ask(table), Some(wanted.into()));
+        assert_eq!(ask(r#"[{"unit_file":"a.service","state":"enabled"}]"#), Some([("a.service".into(), "enabled".into())].into()));
+        assert_eq!((ask("[]"), ask("what?"), ask("a.service what's this?")), (Some(BTreeMap::new()), None, None));
+    }
 
     fn block(unit: &str, active: &str, sub: &str, more: &[(&str, &str)]) -> String {
         let (about, file) = (format!("About {unit}"), format!("/usr/lib/systemd/system/{unit}"));

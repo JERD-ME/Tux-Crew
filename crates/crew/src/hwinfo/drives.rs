@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::memory::chosen;
 use super::*;
+use crate::drives::{is_busy, places_of};
 use crate::odd;
 
 /// Is this a part of another drive, or no drive at all?
@@ -141,12 +142,30 @@ const OF_INSTALLERS: [&str; 24] = [
     "microsoft reserved partition",
 ];
 
+/// With btrfs, one partition can be at a dozen places. The first one is that of the system, if it holds it.
+const PLACES: usize = 4;
+
+/// Does Linux run from here? None: that can't be said, such as with ZFS, or with btrfs on several drives.
+fn holds_system(pc: &Pc, parts: &[&Value]) -> Option<bool> {
+    // "/sysroot" is where the systems that are one image have it
+    if parts.iter().any(|p| places_of(p).iter().any(|place| place == "/" || place == "/sysroot")) {
+        return Some(true);
+    }
+    let unclear = |p: &&Value| {
+        let get = |key: &str| word(&p[key]).unwrap_or_default();
+        ["btrfs", "bcachefs", "zfs_member"].contains(&&get("fstype")[..]) && is_busy(pc, &get("fstype"), &get("uuid"), &places_of(p), false)
+    };
+    (!parts.iter().any(unclear)).then_some(false)
+}
+
 fn add_partition(s: &mut Section, p: &Value) {
     let Some(name) = word(&p["name"]) else { return };
     let kind = joined([word(&p["fstype"]), word(&p["fsver"])].into_iter().flatten(), " ");
     let kind = if kind.is_empty() { word(&p["type"]).unwrap_or_default() } else { kind };
     let used = whole(&p["fsused"]).map(|n| format!(", {} used", human(n))).unwrap_or_default();
-    let place = word(&p["mountpoint"]).map(|place| format!(", at {place}")).unwrap_or_default();
+    let places = places_of(p);
+    let more = if places.len() > PLACES { ", …" } else { "" };
+    let place = if places.is_empty() { String::new() } else { format!(", at {}{more}", places[..places.len().min(PLACES)].join(", ")) };
     s.add(name.as_str(), format!("{}, {kind}{used}{place}", human(whole(&p["size"]).unwrap_or(0))));
     // The label is a name that people gave. That of the partition mostly comes from the installer
     match (word(&p["label"]), word(&p["partlabel"])) {
@@ -176,9 +195,13 @@ fn kind_of(b: &Path, name: &str) -> &'static str {
 
 /// root: what the admin helper found out about their health.
 pub fn drive_pages(pc: &Pc, root: Option<&Root>) -> Vec<Page> {
-    let wanted = "NAME,TYPE,SIZE,FSTYPE,FSVER,LABEL,UUID,PARTLABEL,FSUSED,FSSIZE,MOUNTPOINT";
     let fits = |said: &Value| said.get("blockdevices").is_some_and(|rows| odd::rows_with(rows, "name"));
-    let listed = odd::json(pc, &["SYSTEM INFO"], 20.0, &["lsblk", "-J", "-b", "-o", wanted], fits).unwrap_or_default();
+    // lsblk before 2.37 only knows one place for each, and before 2.33 not how much is in use. It refuses a question with a name it doesn't know
+    let more = ["FSVER,FSUSED,FSSIZE,MOUNTPOINTS", "FSVER,FSUSED,FSSIZE,MOUNTPOINT", "MOUNTPOINT"];
+    let knows = |names: &&str| pc.run_for(20.0, ["lsblk", "-J", "-o", names]).0 == 0;
+    let more = more.iter().find(|names| knows(names)).unwrap_or(&more[2]);
+    let wanted = &format!("NAME,TYPE,SIZE,FSTYPE,LABEL,UUID,PARTLABEL,{more}")[..];
+    let listed = odd::json(pc, &["SYSTEM INFO"], 20.0, &["lsblk", "-J", "-b", "-o", wanted], fits);
     let mut pages = vec![];
     for b in folder(&pc.path("/sys/block")) {
         let (name, size) = (name_of(&b), sectors(&b).saturating_mul(512));
@@ -220,9 +243,11 @@ pub fn drive_pages(pc: &Pc, root: Option<&Root>) -> Vec<Page> {
             page.section("Health (SMART)").add("Wear, hours and errors", why);
         }
         page.sections.extend(found);
-        let parts = page.section("Partitions");
-        for part in parts_of(&name, &listed["blockdevices"]) {
-            add_partition(parts, part);
+        if let Some(listed) = &listed {
+            let on_it = parts_of(&name, &listed["blockdevices"]);
+            page.sections[0].add("Holds the system", holds_system(pc, &on_it).map(yes));
+            let parts = page.section("Partitions");
+            on_it.into_iter().for_each(|part| add_partition(parts, part));
         }
         pages.push(page);
     }
@@ -232,6 +257,36 @@ pub fn drive_pages(pc: &Pc, root: Option<&Root>) -> Vec<Page> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As Fedora and openSUSE set it up: one partition is at many places, and lsblk names the last one first.
+    #[test]
+    fn where_the_system_is() {
+        let top = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(top.path());
+        pc.put("/sys/fs/btrfs/ab-12/label", "");
+        let holds = |parts: &str| {
+            let parts: Value = serde_json::from_str(parts).unwrap();
+            holds_system(&pc, &parts.as_array().unwrap().iter().collect::<Vec<_>>())
+        };
+        assert_eq!(holds(r#"[{"fstype": "vfat", "mountpoints": ["/boot/efi"]}, {"fstype": "btrfs", "mountpoints": ["/home", "/"]}]"#), Some(true));
+        assert_eq!(holds(r#"[{"fstype": "xfs", "mountpoints": ["/var", "/sysroot", "/etc"]}]"#), Some(true));
+        assert_eq!(holds(r#"[{"fstype": "ext4", "mountpoint": "/"}]"#), Some(true)); // an older lsblk
+        assert_eq!(holds(r#"[{"fstype": "ext4", "mountpoints": ["/home"]}, {"fstype": "ntfs", "mountpoints": [null]}]"#), Some(false));
+        // the second drive of a file system that is mounted, and one that isn't
+        assert_eq!(holds(r#"[{"fstype": "btrfs", "uuid": "ab-12", "mountpoints": [null]}]"#), None);
+        assert_eq!(holds(r#"[{"fstype": "btrfs", "uuid": "cd-34", "mountpoints": [null]}]"#), Some(false));
+        assert_eq!(holds(r#"[{"fstype": "zfs_member", "mountpoints": [null]}]"#), None);
+        let row = |places: &str| {
+            let mut s = Section::new("Partitions");
+            add_partition(
+                &mut s,
+                &serde_json::from_str(&format!(r#"{{"name": "sda2", "size": 1024, "fstype": "btrfs", "mountpoints": {places}}}"#)).unwrap(),
+            );
+            s.value("sda2").unwrap().to_string()
+        };
+        assert_eq!(row(r#"["/home", "/"]"#), "1 KB, btrfs, at /, /home");
+        assert!(row(r#"["/var", "/home", "/.snapshots", "/", "/srv", "/opt"]"#).ends_with(", at /, /.snapshots, /home, /opt, …"));
+    }
 
     #[test]
     fn a_hard_disk() {

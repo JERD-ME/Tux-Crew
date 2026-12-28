@@ -16,7 +16,7 @@ use crate::checks::{self, Check, smart_result};
 use crate::diary::{Diary, Log};
 use crate::fixes::file_report;
 use crate::keep::Unreadable;
-use crate::live::{self, KEEPS_ALL, Record, Step, Summary, needs_you, package_changes, uptime};
+use crate::live::{self, Record, Step, Summary, needs_you, package_changes, uptime};
 use crate::names::NAME;
 use crate::pc::{Emit, Pc, Stopper};
 use crate::schednote::{Outcome, Password, Stage, end_words, notify, remember, start_words};
@@ -28,7 +28,7 @@ use crate::settings::Settings;
 use crate::step::{Ended, Fix, Mark, ended};
 use crate::system::{System, on_battery, online};
 use crate::text::{clean_line, reason};
-use crate::{changes, copies, crashes, health, instance, restore, security, tr, trn};
+use crate::{changes, copies, crashes, health, instance, restore, saves, security, tr, trn};
 
 /// Held by a scheduled run, from its beginning to its end.
 const RUN_LOCK: &str = "tux-crew-run.lock";
@@ -37,7 +37,7 @@ pub const WORK_LOCK: &str = "tux-crew-work.lock";
 
 /// How long to wait for a window that changes something, in seconds.
 const HALF_HOUR: f64 = 1800.0;
-/// For the work of one run, without the time that it waits for the password.
+/// For the work of one run, without the time that it waits for the password, and without the admin steps after that.
 const LIMIT: u32 = 12 * 3600;
 /// What can be stopped is stopped so long before that, to have its end told and the steps after it done.
 const REST: f64 = 600.0;
@@ -204,7 +204,7 @@ fn wait_turn(pc: &Pc, pause: &mut dyn FnMut(f64)) -> Option<File> {
 /// Runs one step of the user's own.
 fn do_step(pc: &Pc, item: &Item, fix: &Fix, log: &mut Log) -> Step {
     let begun = pc.steady();
-    if ["flatpak-update", copies::STEP].contains(&item.id.as_str()) && on_battery(pc) {
+    if ["flatpak-update", copies::STEP, saves::STEP].contains(&item.id.as_str()) && on_battery(pc) {
         return Step::new(&item.title, Mark::Skip, skipped("battery"), 0.0);
     }
     let mut out = Output { log, last: String::new() };
@@ -392,12 +392,17 @@ fn once(pc: &Pc, tools: &mut Tools, password: &mut Password) -> bool {
     });
     known.push(Item::of(restore::fix(pc)));
     // what isn't known is only counted, too: it is called by its id then, and that can name a privacy item
-    let unknown = todo.iter().filter(|id| !known.iter().any(|i| i.id == **id)).cloned();
-    let private = known.iter().filter(|i| matches!(i.group, Group::Privacy(_))).map(|i| i.title.clone()).chain(unknown).collect();
-    let titles = |which: &dyn Fn(&str) -> bool| known.iter().filter(|i| which(&i.id)).map(|i| i.title.clone()).collect::<Vec<_>>();
+    let root = root_plan(pc).often;
+    let all: BTreeSet<&String> = todo.iter().chain(&asks).chain(root.keys()).collect();
+    let unknown: Vec<String> = all.into_iter().filter(|id| !known.iter().any(|i| i.id == **id)).cloned().collect();
+    let private = known.iter().filter(|i| matches!(i.group, Group::Privacy(_))).map(|i| i.title.clone()).chain(unknown.iter().cloned()).collect();
+    let titles = |which: &dyn Fn(&str) -> bool| {
+        let known = known.iter().filter(|i| which(&i.id)).map(|i| i.title.clone());
+        // the user's own steps that nobody knows don't run
+        known.chain(unknown.iter().filter(|id| !todo.contains(*id) && which(id)).cloned()).collect::<Vec<_>>()
+    };
     // who pressed "Run now" knows
     if !manual {
-        let root = root_plan(pc).often;
         let own = titles(&|id| todo.contains(id) || busy && root.get(id).is_some_and(|often| due.contains(often)));
         let asked = titles(&|id| asks.contains(id));
         if !(own.is_empty() && asked.is_empty()) {
@@ -559,7 +564,7 @@ impl Round<'_> {
         self.summary.packages.add(package_changes(&versions(&done.went), &versions(&done.came)));
         let last = lines.iter().map(|line| line.trim()).rfind(|line| !line.is_empty()).unwrap_or_default();
         let why = if kind == Mark::Fail { last.chars().take(200).collect() } else { String::new() };
-        Step { why, holds: !KEEPS_ALL.contains(&done.id.as_str()), ..Step::new(title, kind, words, done.seconds) }
+        Step { why, holds: !live::keeps_all(&done.id), ..Step::new(title, kind, words, done.seconds) }
     }
 
     fn report(&mut self, done: &Done) {
@@ -653,7 +658,7 @@ impl Round<'_> {
             let steps: Vec<Step> = asks.iter().map(|id| Step::new(self.title(id), Mark::Skip, &words, 0.0)).collect();
             self.summary.steps.extend(steps);
         } else if !asks.is_empty() {
-            self.unattended(password, &asks);
+            self.unattended(tools, password, &asks);
             for (name, said) in std::mem::take(&mut self.warned) {
                 if !said.is_empty() {
                     // perhaps that was just taken care of
@@ -668,7 +673,7 @@ impl Round<'_> {
     }
 
     /// One after the other, in the order of the admin helper: the schedule can be turned off or changed while this works.
-    fn unattended(&mut self, password: &Password, asks: &BTreeSet<String>) {
+    fn unattended(&mut self, tools: &Tools, password: &Password, asks: &BTreeSet<String>) {
         let mut point = restore::wanted(self.pc, &self.system, &Settings::of(self.pc), asks);
         let mut broken = false;
         for id in ADMIN.into_iter().filter(|id| asks.contains(*id)) {
@@ -683,10 +688,14 @@ impl Round<'_> {
                 words.push(restore::ID); // the helper makes it first
             }
             let mut said = Raw::default();
+            // the look at a large disk can take longer than all the rest may, and it goes on by itself when this process ends
+            (tools.limit)(0);
             if !broken && let Err(e) = password.helper.act(self.pc, &words.join(" "), &mut said, &mut |_, _| {}) {
                 self.summary.attention.push(e.to_string());
                 broken = true; // the next one would ask for the password again
             }
+            (tools.limit)(LIMIT);
+            self.since = self.pc.steady();
             let found = parse(&said.0);
             found.iter().for_each(|done| self.report(done));
             if !found.iter().any(|done| done.id == id) {
@@ -724,12 +733,14 @@ impl Round<'_> {
         self.own_steps(tools, &todo, &asks, turn);
 
         let mut waited = 0.0;
-        while root_busy(pc, due, now, self.manual) && waited < LONGEST {
+        while root_busy(pc, due, now, self.manual) {
+            // also before the limit of the whole run ends this without a word
+            if waited >= LONGEST || self.pc.steady() - self.since >= f64::from(LIMIT) - REST {
+                self.summary.attention.push(tr!("The admin steps are still running. The next run tells you what they did."));
+                break;
+            }
             (tools.pause)(5.0);
             waited += 5.0;
-        }
-        if waited >= LONGEST {
-            self.summary.attention.push(tr!("The admin steps are still running. The next run tells you what they did."));
         }
         let told = seen;
         for (number, path) in results(pc).into_iter().filter(|(number, _)| *number > told) {

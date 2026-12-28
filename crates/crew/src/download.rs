@@ -112,8 +112,16 @@ impl Download {
     }
 }
 
-/// Fetches a file whose size is known. got: hears how many bytes are there.
-pub fn fetch(pc: &Pc, address: &str, whole: u64, to: &mut dyn Write, got: &mut dyn FnMut(u64), stop: &dyn Fn() -> bool) -> Result<(), String> {
+/// What is known about the size of a file before it is here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Size {
+    Exactly(u64),
+    /// Nobody says it. More than this isn't taken.
+    AtMost(u64),
+}
+
+/// Fetches a file. got: hears how many bytes are there.
+pub fn fetch(pc: &Pc, address: &str, size: Size, to: &mut dyn Write, got: &mut dyn FnMut(u64), stop: &dyn Fn() -> bool) -> Result<(), String> {
     let address = address.to_string();
     let agent =
         web::agent(pc, web::host_of(&address), LONG, |config| config.https_only(address.starts_with("https:"))).map_err(|_| web::bad_proxy())?;
@@ -139,7 +147,8 @@ pub fn fetch(pc: &Pc, address: &str, whole: u64, to: &mut dyn Write, got: &mut d
         }
     });
     let failed = |e: io::Error| tr!("The download failed: {error}", error = reason(&e));
-    let (mut size, mut last) = (0, Instant::now());
+    let (Size::Exactly(most) | Size::AtMost(most)) = size;
+    let (mut now, mut last) = (0, Instant::now());
     loop {
         if stop() {
             return Err(tr!("Stopped by you"));
@@ -147,12 +156,12 @@ pub fn fetch(pc: &Pc, address: &str, whole: u64, to: &mut dyn Write, got: &mut d
         match hear.recv_timeout(Duration::from_millis(250)) {
             Ok(Ok(piece)) if piece.is_empty() => break,
             Ok(Ok(piece)) => {
-                (size, last) = (size + piece.len() as u64, Instant::now());
-                if size > whole {
+                (now, last) = (now + piece.len() as u64, Instant::now());
+                if now > most {
                     break;
                 }
                 to.write_all(&piece).map_err(failed)?;
-                got(size);
+                got(now);
             }
             Ok(Err(e)) => return Err(failed(e)),
             Err(RecvTimeoutError::Timeout) if last.elapsed() < STALLED => {}
@@ -160,10 +169,13 @@ pub fn fetch(pc: &Pc, address: &str, whole: u64, to: &mut dyn Write, got: &mut d
             Err(RecvTimeoutError::Disconnected) => return Err(tr!("The download failed: it ended too early.")),
         }
     }
-    if size != whole {
-        return Err(tr!("The download isn't complete, or it isn't the file of this release: it should have {size}.", size = human(whole)));
+    match size {
+        Size::Exactly(whole) if now != whole => {
+            Err(tr!("The download isn't complete, or it isn't the file of this release: it should have {size}.", size = human(whole)))
+        }
+        Size::AtMost(most) if now > most => Err(tr!("The file is larger than {size}, so it isn't what it should be.", size = human(most))),
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 /// Says in plain words what a line about a download means. Once for each mirror.

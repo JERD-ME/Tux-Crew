@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use crew_base::stick::COMES_AND_GOES;
 use serde_json::Value;
 
 use crate::odd;
@@ -11,9 +12,6 @@ use crate::pc::{Emit, Pc, Stopper};
 use crate::step::{Job, ended, job};
 use crate::text::{capital, human};
 use crate::tr;
-
-/// Where drives are mounted that come and go. What is mounted elsewhere belongs to the system.
-const COMES_AND_GOES: [&str; 3] = ["/run/media/", "/media/", "/mnt/"];
 
 /// A drive, or a part of one.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -98,8 +96,19 @@ impl Block {
     }
 }
 
+/// Where it is mounted. lsblk before 2.37 only names the last place.
+pub(crate) fn places_of(row: &Value) -> Vec<String> {
+    let one = |place: &Value| place.as_str().map(|place| place.trim().to_string());
+    let listed = row.get("mountpoints").and_then(Value::as_array).map(|all| all.iter().filter_map(one).collect());
+    let mut places: Vec<String> = listed.unwrap_or_else(|| row.get("mountpoint").and_then(one).into_iter().collect());
+    places.retain(|place| !place.is_empty());
+    places.sort();
+    places.dedup();
+    places
+}
+
 /// Does something work with it, although no place is named? inside: something lies on it, such as an active RAID.
-fn is_busy(pc: &Pc, holds: &str, uuid: &str, places: &[String], inside: bool) -> bool {
+pub(crate) fn is_busy(pc: &Pc, holds: &str, uuid: &str, places: &[String], inside: bool) -> bool {
     match holds {
         // the kernel has a folder for each file system that is mounted, and lsblk only names the place for one of its disks
         "btrfs" | "bcachefs" => places.is_empty() && !uuid.is_empty() && pc.exists(format!("/sys/fs/{holds}/{uuid}")),
@@ -118,11 +127,7 @@ fn block(pc: &Pc, row: &Value, plugged: bool) -> Option<Block> {
         return None; // empty ones are always there
     }
     let plugged = plugged || kind == "disk" && (yes("hotplug") || yes("rm") || word("tran") == "usb");
-    let listed = row.get("mountpoints").and_then(Value::as_array).map(|all| all.iter().filter_map(Value::as_str).map(String::from).collect());
-    let mut places: Vec<String> = listed.unwrap_or_else(|| vec![word("mountpoint")]);
-    places.retain(|place| !place.is_empty());
-    places.sort();
-    places.dedup();
+    let places = places_of(row);
     let inside: Vec<Block> =
         row.get("children").and_then(Value::as_array).map(|all| all.iter().filter_map(|row| block(pc, row, plugged)).collect()).unwrap_or_default();
     // that of the whole file system, which can be on several disks
@@ -148,12 +153,13 @@ fn block(pc: &Pc, row: &Value, plugged: bool) -> Option<Block> {
 
 /// None: lsblk doesn't answer.
 pub fn read(pc: &Pc) -> Option<Vec<Block>> {
-    // lsblk before 2.37 only knows one place for each, and before 2.33 neither the path nor how much is in use
+    // Only with the column NAME does it say what is inside of what. lsblk before 2.37 only knows one place for each, and before 2.33 neither the path
+    // nor how much is in use
     let ask = |columns: &str| {
         let columns = format!("{columns},TYPE,SIZE,FSTYPE,UUID,LABEL,PARTLABEL,VENDOR,MODEL,HOTPLUG,RM,RO,TRAN");
         Some(pc.run_for(20.0, ["lsblk", "--json", "-b", "-p", "-o", &columns])).filter(|(code, _)| *code == 0)
     };
-    let (_, text) = ask("PATH,MOUNTPOINTS,FSUSED").or_else(|| ask("PATH,MOUNTPOINT,FSUSED")).or_else(|| ask("NAME,MOUNTPOINT"))?;
+    let (_, text) = ask("NAME,PATH,MOUNTPOINTS,FSUSED").or_else(|| ask("NAME,PATH,MOUNTPOINT,FSUSED")).or_else(|| ask("NAME,MOUNTPOINT"))?;
     let fits = |said: &Value| said.get("blockdevices").is_some_and(|rows| odd::rows_with(rows, "path") || odd::rows_with(rows, "name"));
     let all: Option<Value> = serde_json::from_str(&text).ok().filter(fits);
     odd::note(pc, &["DRIVES"], &["lsblk", "--json"], &text, all.is_some());

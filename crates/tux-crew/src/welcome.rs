@@ -79,9 +79,7 @@ fn first(ui: &mut Ui, bridge: &mut Bridge) {
             (tr!("It isn't a backup"), tr!("What is deleted is gone, there is no undo. Make a backup of what you can't lose before you start.")),
             (
                 tr!("It stays on your PC"),
-                tr!(
-                    "Tux Crew collects nothing about you or your PC. It only goes online to look for updates, and for checks that you start yourself."
-                ),
+                tr!("Tux Crew collects nothing about you or your PC. It only goes online for what you start yourself, and to look for updates."),
             ),
         ],
     );
@@ -118,7 +116,7 @@ fn places(ui: &mut Ui) {
 fn extras(ui: &mut Ui, bridge: &mut Bridge) -> Option<&'static str> {
     let look = worn(ui);
     choices::check_up_choice(ui, bridge);
-    kit::dim(ui, tr!("Your package manager and firmware service go online then to look for updates."));
+    kit::dim(ui, tr!("Your package manager can go online then to look for updates."));
     choices::news_choice(ui, bridge);
     kit::dim(ui, tr!("For this app and the tools it works with. Nothing is installed before you say so."));
     ui.add_space(8.0);

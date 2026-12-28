@@ -13,7 +13,7 @@ use sha2::{Digest, Sha512};
 use tar::{Builder, EntryType, Header};
 
 use super::appinfo::{NEW, OLD, PLAY};
-use super::proton::RELEASES;
+use crate::gametools::ask::PAGES;
 use crate::pc::Pc;
 
 /// A table as (name, value), where a value is a text, a number or another table.
@@ -80,6 +80,22 @@ pub fn appinfo(kind: u32, apps: &[(u32, Vec<(&str, Made)>)]) -> Vec<u8> {
 pub fn app<'a>(name: &'a str, kind: &'a str, systems: &'a str) -> Vec<(&'a str, Made<'a>)> {
     let common = vec![("name", Text(name)), ("type", Text(kind)), ("oslist", Text(systems)), ("review", Number(7))];
     vec![("appinfo", Table(vec![("appid", Number(1)), ("common", Table(common))]))]
+}
+
+/// A game that says where its saves are: root, path, pattern, also below. On Linux, those of the Documents are in ~/.local/share/hats.
+pub fn saved_in<'a>(name: &'a str, places: &[(&'a str, &'a str, &'a str, bool)]) -> Vec<(&'a str, Made<'a>)> {
+    let mut all = app(name, "Game", "windows,linux");
+    let one = |(root, path, pattern, deep): &(&'a str, &'a str, &'a str, bool)| {
+        let deep = if *deep { "1" } else { "0" };
+        ("0", Table(vec![("root", Text(root)), ("path", Text(path)), ("pattern", Text(pattern)), ("recursive", Text(deep))]))
+    };
+    let other = vec![("root", Text("WinMyDocuments")), ("os", Text("Linux")), ("useinstead", Text("LinuxXdgDataHome")), ("addpath", Text("hats"))];
+    let cloud =
+        vec![("quota", Number(1000)), ("savefiles", Table(places.iter().map(one).collect())), ("rootoverrides", Table(vec![("0", Table(other))]))];
+    if let Some((_, Table(info))) = all.first_mut() {
+        info.push(("ufs", Table(cloud)));
+    }
+    all
 }
 
 fn tool<'a>(id: &'a str, name: &'a str, number: u32, from: &'a str) -> (&'a str, Made<'a>) {
@@ -184,7 +200,7 @@ pub fn process(pc: &Pc, pid: i32, name: &str, line: &[&str], more: &str) {
     pc.put(&format!("/proc/{pid}/cgroup"), "0::/user.slice/app.slice/app-steam@autostart.service\n");
 }
 
-// ---------- the page of GE-Proton ----------
+// ---------- the pages of gaming tools ----------
 
 /// Something in an archive.
 pub enum Packed<'a> {
@@ -196,7 +212,14 @@ pub enum Packed<'a> {
 }
 /// An archive as it comes from GitHub. Names are written as they are, also bad ones.
 pub fn archive_of(all: &[(&str, Packed)]) -> Vec<u8> {
-    let mut builder = Builder::new(GzEncoder::new(vec![], Compression::fast()));
+    let mut packed = GzEncoder::new(vec![], Compression::fast());
+    packed.write_all(&tar_of(all)).unwrap();
+    packed.finish().unwrap()
+}
+
+/// The same without being packed.
+pub fn tar_of(all: &[(&str, Packed)]) -> Vec<u8> {
+    let mut builder = Builder::new(vec![]);
     for (name, what) in all {
         let mut head = Header::new_gnu();
         head.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
@@ -215,7 +238,7 @@ pub fn archive_of(all: &[(&str, Packed)]) -> Vec<u8> {
         head.set_cksum();
         builder.append(&head, text.as_bytes()).unwrap();
     }
-    builder.into_inner().unwrap().finish().unwrap()
+    builder.into_inner().unwrap()
 }
 
 /// What a good version of GE-Proton looks like. tag: what it calls itself.
@@ -240,7 +263,9 @@ pub fn sum(of: &[u8]) -> String {
     Sha512::digest(of).iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// A made-up GitHub on this PC. Nothing goes online.
+const GE: &str = "GloriousEggroll/proton-ge-custom";
+
+/// Made-up pages of the projects on this PC. Nothing goes online.
 pub struct GitHub {
     pub base: String,
     pub says: Arc<Mutex<HashMap<String, Vec<u8>>>>,
@@ -276,25 +301,37 @@ impl Default for GitHub {
 impl GitHub {
     /// The same PC, but it asks here.
     pub fn asked_by(&self, pc: Pc) -> Pc {
-        pc.with_env(RELEASES, &self.base).with_env("no_proxy", "*")
+        pc.with_env(PAGES, &self.base).with_env("no_proxy", "*")
     }
 
-    /// The files of one release: (name without its ending, archive).
-    pub fn release(&self, tag: &str, title: &str, files: &[(String, Vec<u8>)]) -> Json {
+    /// What this address says from now on.
+    pub fn put(&self, path: &str, bytes: impl Into<Vec<u8>>) {
+        self.says.lock().unwrap().insert(path.into(), bytes.into());
+    }
+
+    /// The files of one release of a project, with their whole names.
+    pub fn release_of(&self, project: &str, tag: &str, title: &str, files: &[(&str, Vec<u8>)]) -> Json {
         let mut assets = vec![];
-        for (stem, archive) in files {
-            let texts = [
-                (format!("{stem}.tar.gz"), archive.clone()),
-                (format!("{stem}.sha512sum"), format!("{}  {stem}.tar.gz\n", sum(archive)).into_bytes()),
-            ];
-            for (name, bytes) in texts {
-                assets.push(json!({"name": name, "size": bytes.len(), "browser_download_url": format!("{}/{tag}/{name}", self.base)}));
-                self.says.lock().unwrap().insert(format!("/{tag}/{name}"), bytes);
-            }
+        for (name, bytes) in files {
+            let path = format!("/{project}/releases/download/{tag}/{name}");
+            assets.push(json!({"name": name, "size": bytes.len(), "browser_download_url": format!("{}{path}", self.base)}));
+            self.put(&path, bytes.clone());
         }
         json!({"tag_name": tag, "name": title, "published_at": "2026-12-20T10:00:00Z", "draft": false, "prerelease": false, "assets": assets})
     }
+
+    /// One release of GE-Proton, each file with its checksum: (name without its ending, archive).
+    pub fn release(&self, tag: &str, title: &str, files: &[(String, Vec<u8>)]) -> Json {
+        let of = |(stem, archive): &(String, Vec<u8>)| {
+            let list = format!("{}  {stem}.tar.gz\n", sum(archive)).into_bytes();
+            [(format!("{stem}.tar.gz"), archive.clone()), (format!("{stem}.sha512sum"), list)]
+        };
+        let all: Vec<(String, Vec<u8>)> = files.iter().flat_map(of).collect();
+        self.release_of(GE, tag, title, &all.iter().map(|(name, bytes)| (&name[..], bytes.clone())).collect::<Vec<_>>())
+    }
+
+    /// The releases of GE-Proton.
     pub fn publish(&self, releases: Vec<Json>) {
-        self.says.lock().unwrap().insert("/releases".into(), Json::Array(releases).to_string().into_bytes());
+        self.put(&format!("/repos/{GE}/releases?per_page=15"), Json::Array(releases).to_string());
     }
 }

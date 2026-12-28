@@ -8,12 +8,12 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crew_base::goback::{self, State};
 use crew_base::pc::Pc;
 use crew_base::{base64, ended, files, text};
 use nix::fcntl::{AtFlags, OFlag};
 use nix::sys::stat::{Mode, SFlag, fstat, fstatat};
 
+use crate::goback;
 use crate::helper::{Helper, Step, WRONG};
 use crate::own::{Own, reach};
 use crate::pattern::is_number;
@@ -215,20 +215,9 @@ fn tidy(pc: &Pc) {
 }
 
 /// restore-point <auto|hand>
-/// The system that comes with the next start has its own list already.
-fn here_to_stay(h: &Helper) -> Step {
-    match goback::state(&h.pc) {
-        State::Waiting(_) => h.end(
-            ended::HELD,
-            "Nothing was changed. The next start of the PC takes another system, which has its restore points already. Restart the PC first, or call the change off.",
-        ),
-        _ => Ok(()),
-    }
-}
-
 pub fn restore_point(h: &mut Helper, words: &[&str]) -> Step {
     h.alone()?;
-    here_to_stay(h)?;
+    goback::lasts(h, "restore points")?;
     match words {
         [kind @ ("auto" | "hand")] => make(h, kind),
         _ => h.end(WRONG, "Unknown action."),
@@ -348,7 +337,7 @@ fn delete(h: &Helper, point: &Point) -> Step {
 
 /// restore-delete <id>
 pub fn restore_delete(h: &mut Helper, words: &[&str]) -> Step {
-    here_to_stay(h)?;
+    goback::lasts(h, "restore points")?;
     let found = match words {
         [id] => point(&h.pc, id),
         _ => None,

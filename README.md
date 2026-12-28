@@ -6,7 +6,7 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops. One window
 
 It looks at your PC, tells you what it found, and offers steps with a tick box each. Before it deletes, removes or installs anything, it shows what will happen and asks `y` or `n`. Simple switches, such as the ones for apps that start by themselves, work at once and can be switched back. The live output shows every command it runs and what came back, like a terminal, and you can copy all of it.
 
-**This is version 1.0, the first release.** [Release notes](RELEASE-NOTES.md)
+**This is version 1.1.** [Release notes](RELEASE-NOTES.md)
 
 **Contents:** [Read this first](#read-this-first) · [Start it](#start-it) · [The crew](#the-crew) · [Programs it can use](#programs-it-can-use) · [Your data](#your-data) · [Where it runs](#where-it-runs) · [More](#more) · [License](#license)
 
@@ -15,7 +15,7 @@ It looks at your PC, tells you what it found, and offers steps with a tick box e
 **This app deletes files, removes packages and changes system settings.** Make a backup of what you can't lose before you use it.
 
 - **It is new.** It was tested almost only by automatic tests, in copies of the distros listed below and with throwaway data. Few people have used it on their own PC. The whole source was reviewed, but not by anybody from outside the project. [What was tested and what wasn't](docs/manual.md#what-was-tested)
-- **What is deleted is gone.** There is no undo, except for old installers, broken links, duplicates and photos, which go into the Trash. Restore points hold system files only, not your own.
+- **What is deleted is gone.** There is no undo, except for old installers, broken links, duplicates and photos, which go into the Trash. Restore points are for system files. Your own are only in them where `/home` isn't kept apart, and the page says so.
 - **Read the list** that you see before each deletion. The app can't know which of your files matter to you.
 - "Permanent loss" on the Privacy page holds things like passwords, bookmarks and settings. Those boxes are never ticked for you, except by a profile that you saved with them, and you are always asked again.
 - **The Schedule doesn't ask each time.** What you put on it, deletions included, runs later without showing a list and without a question. You confirm it once, when you save it. Nothing is scheduled until you do that.
@@ -42,50 +42,49 @@ Each section of the menu has its own penguin.
 | Doctor | finds out what's wrong, and fixes it |
 |---|---|
 | **Check-up** | How the PC is doing, one line for each area with a button to the page that knows more: disk space, disk health, failed services, errors, updates, drivers, protection, temperatures, start time, backups, how long your system still gets security updates, and what changed since last time. Then the steps that would help: updates, unused packages, old kernels, caches, old logs, Trash, SSD trim, the power profile and more |
-| **Fix something** | **What's wrong?** asks what the trouble is, such as no sound or a slow PC, looks at what can cause it and leads to the repair. **Repairs** restarts the panel, sound or network, rebuilds the boot image or the NVIDIA driver and repairs Flatpak apps. **Help report** writes a text for a forum, without private data. **Undo an update** brings back the versions from before. **Restore points** on btrfs systems, and the way back to one with the whole system where the disk is set up like Fedora's installer does it |
+| **Fix something** | **What's wrong?** asks what the trouble is, such as no sound, a slow PC or videos that don't play, looks at what can cause it and leads to the repair, missing video codecs included. **Repairs** restarts the panel, sound or network, rebuilds the boot image or the NVIDIA driver and repairs Flatpak apps. **Help report** writes a text for a forum, and takes private data out as far as it finds it. **Undo an update** brings back the versions from before. **Restore points** on btrfs systems, and the way back to one with the whole system where the disk is set up like Fedora's installer does it |
 | **Crashes and logs** | Which programs crashed, with facts and guesses kept apart. What the system, its services and the kernel wrote down, by time, importance and words. Both can be deleted |
 
 | Janitor | cleans up |
 |---|---|
 | **Privacy** | Deletes traces: histories, recent files, browser data, caches, logs, leftover data of removed Flatpak apps. Clears what the clipboard manager remembers. Shows what photos tell about you, such as the place, and takes it out |
 | **Files** | The largest files and folders, as a list or as a map of the disk. Files that are there more than once. Old installers in Downloads, and links and menu entries that lead nowhere. What Docker, Podman and Distrobox keep, and what build tools have downloaded and built |
-| **Apps** | All apps from packages, Flatpak and Snap, with the space they take. Removes one and, if you want, what it left in your home folder. Goes back to an older version of a Flatpak or Snap app, holds its updates, and sets what it may do |
+| **Apps & Sources** | All apps from packages, Flatpak and Snap, with the space they take. Removes one and, if you want, what it left in your home folder. Goes back to an older version of a Flatpak or Snap app, holds its updates, and sets what it may do. **Get new apps** finds and installs Flatpak and Snap apps, and says before who made one and how large it is. **Software sources** shows where programs and updates come from, and which of those sources nobody checks, and turns them off or removes them. **Move to a new PC** saves a list of your apps and sources, and installs there what is missing |
 
 | Guard | keeps strangers out |
 |---|---|
-| **Security** | A check of the firewall, updates, encryption, remote access, screen lock and start-up programs. Virus scan with ClamAV, with a quarantine. What SELinux or AppArmor blocked, why, and the smallest change that helps. What uses the camera and the microphone, what each Flatpak app may reach, and what the extensions of your browsers may do |
+| **Security** | A check of the firewall, updates, encryption, remote access, screen lock and start-up programs. Virus scan with ClamAV, with a quarantine, and a check whether a download is what its maker has put online. What SELinux or AppArmor blocked, why, and the smallest change that helps. What uses the camera and the microphone, what each Flatpak app may reach, and what the extensions of your browsers may do |
 | **Firewall** | What may come into this PC and leave it. The page finds out whether firewalld, ufw, nftables or iptables is in charge, and has the controls that fit |
 | **Accounts** | Users, groups, administrators, SSH keys and failed sign-ins. Looks up whether a password is in a known leak, without sending it |
-| **Software sources** | Where programs and updates come from, and which of those sources nobody checks. Turns them off or removes them |
 | **Never touch** | Folders, apps and browsers that this app never deletes or removes |
 
 | Watchman | shows what the PC is doing |
 |---|---|
-| **Task Manager** | Graphs for the processor, memory, graphics card, disks, network, fans and battery, and everything that runs, services included, with the real names of apps and games. Closes, stops, force stops or restarts what you choose |
+| **Task Manager** | Graphs for the processor, memory, graphics card, disks, network, swap space, fans and battery, and everything that runs, services included, with the real names of apps and games. Closes, stops, force stops or restarts what you choose |
 | **System info** | Every part of the PC in detail, with live sensors, and the sound with its device, sample rate and delay. Can be saved as text, without serial numbers and addresses. How the PC starts, and which kernels it has. For an NVIDIA card, everything that `nvidia-smi` says. **Health over time** draws disk space, wear of the drives, temperatures and start times over weeks and months |
 | **Alerts** | Tells you when a disk is nearly full or starts to fail, or something stays too hot. Off until you turn it on |
 
 | Mechanic | sets up the machine |
 |---|---|
 | **Startup** | How long the last start took, a switch for each app that starts by itself, what runs at set times, with systemd or cron, and which app opens links, pictures, videos and documents |
-| **Gaming** | The installed games of Steam. Changes the launch options and the version of Proton for one, several or all of them at once, and gets the latest GE-Proton. Only there if you have Steam |
+| **Gaming** | The installed games of Steam. Changes the launch options and the compatibility tool, such as the version of Proton, for one, several or all of them at once. A menu gets the latest GE-Proton and [13 other tools](docs/manual.md#compatibility-tools) for Steam, Lutris, Heroic and Bottles. **Game saves** copies them to another drive and brings them back. **Leftover game data** shows what removed games have left. Only there if you have one of these programs |
 | **Power** | Power profile, batteries and where charging stops, TLP, and what keeps the PC awake |
-| **Drives** | Connects, unlocks and takes away drives, and starts the self-test that they have built in. Shows fstab, RAID and LVM |
+| **Drives** | Connects, unlocks and takes away drives, and starts the self-test that they have built in. Shows fstab, RAID and LVM. **Write a USB stick** puts the image of a Linux system on a stick and compares it afterwards |
 
 | Operator | keeps you connected |
 |---|---|
 | **Connections** | Wi-Fi, saved connections, VPN, encrypted DNS and a made-up Wi-Fi address. **Network check** finds out where the internet fails: this PC, the router, the provider or the names. Bluetooth devices. Printers and what is stuck in them |
-| **Date and time** | Time zone, and who sets the clock |
+| **Date & Time** | Time zone, and who sets the clock |
 
 | Butler | takes care of things on time |
 |---|---|
-| **Schedule** | Runs the steps you choose daily, weekly or monthly. Off until you turn it on. Profiles run a set of steps that you saved under a name |
+| **Schedule** | Runs the steps you choose daily, weekly or monthly, copies of your game saves and backups included. Off until you turn it on. Profiles run a set of steps that you saved under a name |
 | **Backups** | Copies folders to another drive, another computer or a cloud storage, with rsync or rclone, and brings them back |
 | **History** | Every past run: what it did, its log, and how much space it freed |
 
 **Settings** has the retro look, eight screen colors, text size and language. It also updates the app, looks whether the tools it works with have updates, and saves your settings into a file for another PC.
 
-Without the retro look, the app takes over your desktop's colors and fonts, the penguins go, and the sections have ordinary names: Health, Cleanup, Security, Monitoring, System, Network and time, Automation.
+Without the retro look, the app takes over your desktop's colors and fonts, the penguin at the top is black, white and yellow, and the sections have ordinary names: Health, Cleanup, Security, Monitoring, System, Network and time, Automation.
 
 Every page lists only what this PC has, and fits screens that stand upright. The box above the menu (Ctrl+F) finds any setting, fix or check. The arrow in the middle of the menu's edge (or F9) folds the menu away.
 
@@ -94,10 +93,13 @@ Every page lists only what this PC has, and fits screens that stand upright. The
 | ![What's wrong?, a part of the page Fix something](docs/pictures/whats-wrong.png)<br>What's wrong?, in Fix something | ![The disk map, a part of the page Files](docs/pictures/disk-map.png)<br>The disk map, in Files |
 | ![A question in the live output](docs/pictures/question.png)<br>Every question is asked in the live output | ![The page Task Manager](docs/pictures/tasks.png)<br>Task Manager |
 | ![The page Privacy](docs/pictures/privacy.png)<br>Privacy | ![The page System info](docs/pictures/system-info.png)<br>System info |
-| ![The page Connections](docs/pictures/network.png)<br>Connections | ![The page Software sources](docs/pictures/software-sources.png)<br>Software sources |
+| ![The page Connections](docs/pictures/network.png)<br>Connections | ![Software sources, a part of the page Apps & Sources](docs/pictures/software-sources.png)<br>Software sources, in Apps & Sources |
 | ![The page Firewall](docs/pictures/firewall.png)<br>Firewall | ![Undo an update, a part of the page Fix something](docs/pictures/undo-update.png)<br>Undo an update, in Fix something |
 | ![The page Gaming](docs/pictures/gaming.png)<br>Gaming | ![The page Startup](docs/pictures/startup.png)<br>Startup |
-| ![A graphics card on the page System info](docs/pictures/graphics-card.png)<br>A graphics card, in System info | ![The page Task Manager without the retro look](docs/pictures/system-look.png)<br>With the retro look turned off |
+| ![Get new apps, a part of the page Apps & Sources](docs/pictures/new-apps.png)<br>Get new apps, in Apps & Sources | ![A graphics card on the page System info](docs/pictures/graphics-card.png)<br>A graphics card, in System info |
+| ![Game saves, a part of the page Gaming](docs/pictures/game-saves.png)<br>Game saves, in Gaming | ![Write a USB stick, a part of the page Drives](docs/pictures/usb-stick.png)<br>Write a USB stick, in Drives |
+| ![Move to a new PC, a part of the page Apps & Sources](docs/pictures/new-pc.png)<br>Move to a new PC, in Apps & Sources | ![The page Schedule](docs/pictures/schedule.png)<br>Schedule |
+| ![The Check-up page in a dark theme, without the retro look](docs/pictures/system-look-dark.png)<br>With the retro look turned off, in a dark theme | ![The page Task Manager without the retro look](docs/pictures/system-look.png)<br>With the retro look turned off |
 
 All pictures show made-up data.
 
@@ -115,9 +117,11 @@ The self-test of a drive needs smartmontools (`smartctl`). If an answer of one o
 
 No telemetry, no uploads, no account.
 
-- The app asks GitHub for the newest release when you press "Check for updates" and, only if you turn that on, once a day. It downloads one only after you said yes. At the same time, it asks your package manager, Flatpak and Snap whether the tools it works with have updates.
-- The page Gaming asks GitHub for the latest GE-Proton, only when you press the button, and downloads it after you said yes.
-- The network check asks two public DNS servers, github.com and a test page of GNOME whether they answer, only when you start it.
+- The app asks GitHub for the newest release when you press "Check for updates" and, only if you turn that on, once a day. It downloads one only after you said yes. At the same time, it asks your package manager and Snap whether the tools it works with have updates.
+- "Get new apps" sends the words that you look for to Snap's store if you have Snap, only when you press the button. Flatpak looks for them in a list on this PC, which it downloads from its stores. What you install comes from there.
+- The page Gaming asks the project of a compatibility tool, on GitHub, Codeberg or GitLab, for its newest version, only when you press the button, and downloads it after you said yes.
+- Missing video codecs can come from RPM Fusion on Fedora and from Packman on openSUSE. The app asks before it sets up such a source.
+- The network check asks two public DNS servers, github.com and a test page of GNOME whether they answer, only when you start it or choose "No internet, or a bad one" or "Updates don't work" under "What's wrong?".
 - "Leaked passwords" asks "Have I Been Pwned" (api.pwnedpasswords.com), only when you press the button. It gets the first 5 of the 40 characters of a checksum of the password, never the password or the whole checksum.
 - None of that says anything about your PC.
 - It starts tools of your system that go online, such as your package manager for updates, ClamAV for its list of viruses, and rclone for a backup that you set up. [The whole list](docs/manual.md#network-use)

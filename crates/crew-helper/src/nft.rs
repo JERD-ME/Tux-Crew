@@ -8,14 +8,16 @@ use std::fmt::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use crew_base::iptables::SHOWN;
+use crew_base::iptables::{Rule as Line, SHOWN};
 use crew_base::nft::{self, Chain, Table};
+use crew_base::pc::Pc;
 use crew_base::{base64, ended, system};
 use nix::sched::{CloneFlags, unshare};
 
 use crate::firewall::{Way, What, Wish, mark, rival, two};
 use crate::helper::{Helper, List, Step, WRONG};
 use crate::input::Heard;
+use crate::iptables;
 use crate::own::Own;
 use crate::pattern::is_name;
 use crate::run::How;
@@ -106,7 +108,7 @@ pub fn path_in(command: &str) -> Option<String> {
 
 /// All of a table, in the place of what is there under its name.
 fn anew(table: &Table) -> String {
-    format!("{}{}\n", gone(table), table.text)
+    format!("{}{}", gone(table), table.with(&table.collected))
 }
 
 /// Also when it isn't there.
@@ -134,7 +136,10 @@ fn texts(family: &str, wish: &Wish) -> Option<Vec<New>> {
     let mut matches = vec![];
     if let What::Ports(all) = &wish.what {
         for protocol in ["tcp", "udp"] {
-            let ports: Vec<&str> = all.iter().filter(|p| p.protocol == protocol).map(|p| p.ports).collect();
+            let mut ports: Vec<&str> = all.iter().filter(|p| p.protocol == protocol).map(|p| p.ports).collect();
+            // as nft lists them
+            ports.sort_by_key(|port| port.split('-').next().and_then(|first| first.parse::<u16>().ok()));
+            ports.dedup();
             match ports[..] {
                 [] => {}
                 [one] => matches.push(format!("{protocol} dport {one} ")),
@@ -202,6 +207,11 @@ impl Start {
         let empties = self.text.as_ref().is_some_and(|t| t.lines().any(|line| line.trim().trim_end_matches(';') == "flush ruleset"));
         empties || !self.tables.is_empty() || !self.others.is_empty() || !self.wrong.is_empty()
     }
+
+    /// It has nft read other files as well.
+    fn brings_others(&self) -> bool {
+        self.text.as_ref().is_some_and(|text| text.lines().any(|line| line.trim_start().starts_with("include ")))
+    }
 }
 
 impl Helper {
@@ -228,11 +238,16 @@ impl Helper {
         Some(start)
     }
 
+    /// For `apart`: Helper has parts that only one thread may use. These commands aren't told. Typed in a terminal, they would change the network
+    /// that this PC really has.
+    pub fn pc_apart(&self) -> Pc {
+        self.pc.clone().typing(None)
+    }
+
     /// What comes out of a file with rules.
     fn nft_loaded(&self, path: &str) -> Result<Vec<Table>, String> {
         let cards: Vec<String> = self.pc.list("/sys/class/net").iter().filter_map(|p| p.file_name()?.to_str().map(String::from)).collect();
-        // Helper has parts that only one thread may use
-        let (pc, path) = (self.pc.clone(), self.pc.path(path).display().to_string());
+        let (pc, path) = (self.pc_apart(), self.pc.path(path).display().to_string());
         let ran = apart(move || {
             // a rule can name a card, and nft wants to see it
             for card in cards.iter().filter(|c| *c != "lo") {
@@ -286,7 +301,7 @@ pub fn look(h: &Helper, start: Option<&Start>) -> Step {
     if let Some(start) = start {
         let live = nft::read(&text);
         let own: Vec<&Table> = live.iter().filter(|t| !t.taken && find(&start.tables, t).is_some()).collect();
-        let same = own.len() == start.tables.len() && own.iter().all(|t| find(&start.tables, t).is_some_and(|f| f.text == t.text));
+        let same = own.len() == start.tables.len() && own.iter().all(|t| find(&start.tables, t).is_some_and(|f| differs(Some(f), t).is_empty()));
         let state = match () {
             () if start.text.is_none() => "none",
             () if !start.wrong.is_empty() => "wrong",
@@ -409,11 +424,11 @@ fn wish(h: &Helper, own: &[Table], wish: &Wish) -> Result<(String, Vec<String>),
     let hook = if wish.way == Way::Out { "output" } else { "input" };
     let (mut script, mut lines) = (String::new(), vec![]);
     let lets = ["allow", "limit"].contains(&wish.how);
-    let mut there = false;
+    let mut sees = vec![]; // for which kind of address something decides here
     for table in own.iter().filter(|t| IP.contains(&t.family.as_str())) {
         let Some(texts) = texts(&table.family, wish) else { continue };
         for chain in table.filters(hook) {
-            there = true;
+            sees.push(table.family.as_str());
             // one that blocks too many tries is no rule that lets something in
             let is_let = |text: &str| lets && text.ends_with("accept");
             let who = wish.who.map(|(network, _)| network);
@@ -432,10 +447,11 @@ fn wish(h: &Helper, own: &[Table], wish: &Wish) -> Result<(String, Vec<String>),
         }
     }
     let first = own.iter().filter(|t| IP.contains(&t.family.as_str())).find_map(|t| Some((t, texts(&t.family, wish)?)));
-    if !there && first.is_none() {
+    if sees.is_empty() && first.is_none() {
         return h.end(ended::FAILED, "None of your tables can hold this rule: they are for another kind of address.");
     }
-    if let (false, Some((table, new))) = (there, first) {
+    if let (true, Some((table, new))) = (sees.is_empty(), first) {
+        sees.push(&table.family);
         let (chain, name) = new_chain(table, hook, false);
         script += &chain;
         lines.push(place(table, &name));
@@ -447,6 +463,9 @@ fn wish(h: &Helper, own: &[Table], wish: &Wish) -> Result<(String, Vec<String>),
     }
     if script.is_empty() {
         return h.end(ended::FAILED, "This rule is there already.");
+    }
+    if !lets && wish.who.is_none() && !sees.contains(&"inet") {
+        lines.extend(["ip", "ip6"].iter().filter(|family| !sees.contains(family)).map(|family| format!("! {family}")));
     }
     Ok((script, lines))
 }
@@ -512,6 +531,52 @@ fn usual(h: &Helper, own: &[Table], words: &[&str]) -> Result<(String, Vec<Strin
     Ok((script, lines))
 }
 
+/// The parts of a table by the words with which they begin, such as "chain input" or "set blocked", and the lines in each. "" is for what stands in
+/// none of them.
+fn parts(table: &Table) -> Vec<(&str, Vec<Line>)> {
+    let mut found = vec![("", vec![])];
+    let mut inside = false;
+    for line in table.text.lines().skip(1).filter(|line| !line.is_empty() && *line != "}") {
+        let head = line.strip_prefix('\t').filter(|rest| !inside && !rest.starts_with('\t')).and_then(|rest| rest.strip_suffix('{'));
+        if let Some(head) = head {
+            found.push((head.trim(), vec![]));
+            inside = true;
+        } else if line == "\t}" {
+            inside = false;
+        } else {
+            let at = if inside { found.len() - 1 } else { 0 };
+            found[at].1.push(Line { text: line.trim().into(), taken: false });
+        }
+    }
+    found
+}
+
+/// What has to change so that a table becomes this one, in lines for the user. Rules in another order are another firewall.
+fn differs(old: Option<&Table>, new: &Table) -> Vec<String> {
+    fn lines<'a>(all: &'a [(&str, Vec<Line>)], name: &str) -> Option<&'a [Line]> {
+        all.iter().find(|(one, _)| *one == name).map(|(_, lines)| &lines[..])
+    }
+    let (a, b) = (old.map_or(vec![], parts), parts(new));
+    let gone = a.iter().map(|(name, _)| *name).filter(|name| lines(&b, name).is_none());
+    let mut found = vec![];
+    for name in b.iter().map(|(name, _)| *name).chain(gone) {
+        let (x, y) = (lines(&a, name), lines(&b, name));
+        let what = if name.is_empty() { "table" } else { name };
+        // a part with something in it is seen by that
+        let mut all: Vec<String> = match (x, y) {
+            (None, Some([])) if !name.is_empty() || b.len() == 1 => vec![format!("+ {what}")],
+            (Some([]), None) => vec![format!("- {what}")],
+            _ => vec![],
+        };
+        all.extend(iptables::changed(x.unwrap_or_default(), y.unwrap_or_default()));
+        if !all.is_empty() {
+            found.push(place(new, name.strip_prefix("chain ").unwrap_or(name)).trim_end().to_string());
+            found.extend(all);
+        }
+    }
+    found
+}
+
 /// All tables of the user as they are in this list, and no others.
 fn exchange(own: &[Table], new: &[Table]) -> (String, Vec<String>) {
     let mut script: String = own.iter().filter(|t| find(new, t).is_none()).map(gone).collect();
@@ -520,17 +585,7 @@ fn exchange(own: &[Table], new: &[Table]) -> (String, Vec<String>) {
     for table in own.iter().filter(|t| find(new, t).is_none()) {
         lines.extend([format!("@ {} {}", table.family, table.name), "- table".into()]);
     }
-    for table in new {
-        let (before, now): (Vec<&str>, Vec<&str>) =
-            (find(own, table).map_or(vec![], |t| t.text.lines().map(str::trim).collect()), table.text.lines().map(str::trim).collect());
-        let odd = |line: &&&str| !line.is_empty() && **line != "}";
-        let out: Vec<String> = before.iter().filter(odd).filter(|l| !now.contains(l)).map(|l| format!("- {l}")).collect();
-        let come: Vec<String> = now.iter().filter(odd).filter(|l| !before.contains(l)).map(|l| format!("+ {l}")).collect();
-        if !out.is_empty() || !come.is_empty() {
-            lines.push(format!("@ {} {}", table.family, table.name));
-            lines.extend(out.into_iter().chain(come));
-        }
-    }
+    lines.extend(new.iter().flat_map(|table| differs(find(own, table), table)));
     (script, lines)
 }
 
@@ -551,6 +606,11 @@ fn change(h: &Helper, start: &Start, words: &[&str], asked: Option<&Wish>) -> Re
         return h.end(ended::FAILED, only_others(start));
     }
     let own = h.nft_own(start)?;
+    // one that isn't the user's would be lost, also when the rules from before come back
+    let taken = |new: &[Table]| match h.nft_rules().is_ok_and(|all| new.iter().any(|t| find(&all, t).is_some() && find(&own, t).is_none())) {
+        true => h.end(ended::FAILED, "Another program has a table of this name."),
+        false => Ok(()),
+    };
     let (words, kept) = match words {
         [rest @ .., "now"] => (rest, false),
         [rest @ .., "kept"] => (rest, true),
@@ -614,6 +674,7 @@ fn change(h: &Helper, start: &Start, words: &[&str], asked: Option<&Wish>) -> Re
                 Ok(tables) => tables.into_iter().filter(|t| !t.taken).collect::<Vec<_>>(),
                 Err(why) => return h.end(ended::FAILED, why),
             };
+            taken(&tables)?;
             then = Then::Put(text);
             back.extend(tables.iter().filter(|t| find(&own, t).is_none()).map(gone));
             exchange(&own, &tables)
@@ -628,9 +689,7 @@ fn change(h: &Helper, start: &Start, words: &[&str], asked: Option<&Wish>) -> Re
             }
             then = Then::TurnOn;
             let new = if start.tables.is_empty() { nft::read(SIMPLE) } else { start.tables.clone() };
-            if h.nft_rules().is_ok_and(|all| new.iter().any(|t| find(&all, t).is_some() && find(&own, t).is_none())) {
-                return h.end(ended::FAILED, "Another program has a table of this name.");
-            }
+            taken(&new)?;
             back.extend(new.iter().filter(|t| find(&own, t).is_none()).map(gone));
             let (script, mut lines) = exchange(&own, &new);
             let script = if lines.is_empty() { String::new() } else { script }; // they are at work already
@@ -653,6 +712,8 @@ fn change(h: &Helper, start: &Start, words: &[&str], asked: Option<&Wish>) -> Re
         let (_, more) = exchange(&start.tables, &own);
         lines.extend((!more.is_empty()).then(|| "! file".into()).into_iter().chain(more));
     }
+    let anew = then == Then::Save || then == Then::TurnOn && start.tables.is_empty();
+    lines.extend((anew && start.brings_others()).then(|| "! includes".into()));
     lines.extend(careful);
     Ok(Change { script, back, lines, then })
 }
@@ -754,8 +815,11 @@ fn save(h: &Helper, start: &Start, text: Option<Vec<u8>>, names: &[Table]) -> St
             let empties = start.text.as_ref().is_some_and(|t| t.lines().any(|line| line.trim().trim_end_matches(';') == "flush ruleset"));
             let mut text = format!("#!/usr/sbin/nft -f\n# Written by {}. The files from before are in {ROOM}/{KEPT}.\n\n", crew_base::names::NAME);
             text += if empties { "flush ruleset\n\n" } else { "" };
+            // of the sets that rules fill, the file keeps what it had in them
+            let laid = |t: &&Table| format!("{}{}\n", gone(t), t.with(find(names, t).map_or(&[], |t| &t.collected)));
+            text.extend(own.iter().map(laid));
             // what the file made besides, such as a table with the names of iptables, stays in it
-            text.extend(own.into_iter().chain(&start.others).map(|t| anew(t) + "\n"));
+            text.extend(start.others.iter().map(|t| anew(t) + "\n"));
             h.nft_checked(&text)?;
             if !start.others.is_empty() {
                 let names = start.others.iter().map(|t| format!("{} {}", t.family, t.name)).collect::<Vec<_>>().join(", ");
@@ -866,7 +930,7 @@ mod tests {
         let b = Bench::new();
         std::fs::create_dir_all(b.pc.path("/run/systemd/system")).unwrap();
         b.pc.put("/var/lib/here", "");
-        b.pc.put(FILE, "#!/usr/sbin/nft -f\nflush ruleset\n# my own\ninclude \"rest\"\n");
+        b.pc.put(FILE, "#!/usr/sbin/nft -f\nflush ruleset\n# my own\n");
         for (name, text) in [("live", live), ("file", RULES)] {
             b.pc.put(&format!("/t/{name}"), text);
         }
@@ -923,6 +987,20 @@ mod tests {
         ] {
             assert_eq!(path_in(command).as_deref(), path, "{command}");
         }
+    }
+
+    #[test]
+    fn a_table_for_one_kind_of_address() {
+        let four = RULES.replace("table inet", "table ip");
+        let b = bench(&four);
+        b.pc.put("/t/file", &four);
+        let place = "@ ip filter input\n";
+        let list = |words: &str| tries(&b, &format!("rule {words}"), "stay").0;
+        // what is blocked still comes in over the other one
+        assert_eq!(list("deny in tcp:23 any any now"), format!("{place}+ tcp dport 23 drop\n! ip6\n"));
+        assert!(!list("deny in tcp:23 192.0.2.7 any now").contains('!') && !list("allow in tcp:23 any any now").contains('!'));
+        // the numbers stand as nft lists them, or the same rule would come once more
+        assert_eq!(list("allow in tcp:443,tcp:80,tcp:80 any any now"), format!("{place}+ tcp dport {{ 80, 443 }} accept\n"));
     }
 
     #[test]
@@ -1222,10 +1300,7 @@ mod tests {
     fn what_else_the_file_gets() {
         let b = bench(&RULES.replace("22 accept", "23 accept"));
         let (list, end, ..) = tries(&b, "rule allow in tcp:80 any any kept", "stay");
-        assert_eq!(
-            (list, end),
-            (format!("{PLACE}+ tcp dport 80 accept\n! file\n@ inet filter\n- tcp dport 22 accept\n+ tcp dport 23 accept\n"), Ok(()))
-        );
+        assert_eq!((list, end), (format!("{PLACE}+ tcp dport 80 accept\n! file\n{PLACE}- tcp dport 22 accept\n+ tcp dport 23 accept\n"), Ok(())));
         assert!(!tries(&b, "rule allow in tcp:81 any any now", "").0.contains("! file"));
         // these stand in no file, so there is a copy
         let (_, end, said, _) = tries(&b, "off", "");
@@ -1236,6 +1311,68 @@ mod tests {
         std::fs::set_permissions(b.pc.path(FILE), std::os::unix::fs::PermissionsExt::from_mode(0o666)).unwrap();
         let (_, end, said, scripts) = tries(&b, "rule allow in tcp:80 any any kept", "stay");
         assert!(end == Err(ended::FAILED) && said.contains("can't be written safely") && scripts.is_empty(), "{said}");
+    }
+
+    /// The same rules in another order are another firewall.
+    #[test]
+    fn rules_in_another_order() {
+        let live = RULES
+            .replace("\t\ttcp dport 22 accept # handle 8\n\t\treject # handle 9\n", "\t\treject # handle 9\n\t\ttcp dport 22 accept # handle 8\n");
+        let b = bench(&live);
+        let lines = "v reject\n  tcp dport 22 accept\n";
+        assert_eq!(tries(&b, "nft on", "").0, format!("{PLACE}{lines}@ {UNIT}\n+ enabled\n"));
+        assert!((b.helper().act("look-firewall"), b.said()).1.contains(&format!("@@ start {FILE} other ")));
+        let list = tries(&b, "rule allow in tcp:80 any any kept", "").0;
+        assert!(list.contains("! file\n") && list.ends_with("v tcp dport 22 accept\n  reject\n"), "{list}");
+    }
+
+    /// A line can also go into another chain, and into a set.
+    #[test]
+    fn what_a_table_has_besides_rules() {
+        let of = |text: &str| nft::read(&format!("table inet mine {{ # handle 1\n{text}}}\n")).remove(0);
+        let chain = |name: &str, rules: &str| format!("\tchain {name} {{ # handle 2\n{rules}\t}}\n");
+        let set = |of: &str| format!("\tset blocked {{ # handle 3\n\t\ttype ipv4_addr\n\t\telements = {{ {of} }}\n\t}}\n\n");
+        let drop = "\t\ttcp dport 5 drop # handle 9\n";
+        let old = of(&(set("192.0.2.1") + &chain("one", drop) + &chain("two", "")));
+        let new = of(&(set("192.0.2.2") + &chain("one", "") + &chain("two", drop) + &chain("three", "")));
+        assert_eq!(
+            differs(Some(&old), &new).join("\n"),
+            "@ inet mine set blocked\n- elements = { 192.0.2.1 }\n+ elements = { 192.0.2.2 }\n@ inet mine one\n- tcp dport 5 drop\n\
+             @ inet mine two\n+ tcp dport 5 drop\n@ inet mine three\n+ chain three"
+        );
+        assert!(differs(Some(&new), &old).ends_with(&["@ inet mine three".into(), "- chain three".into()]));
+        assert_eq!((differs(None, &of("")), differs(Some(&of("")), &of(""))), (vec!["@ inet mine".into(), "+ table".into()], vec![]));
+        assert_eq!(differs(Some(&of("")), &of("\tflags dormant\n")), ["@ inet mine", "+ flags dormant"]);
+    }
+
+    #[test]
+    fn files_that_the_file_brings_in() {
+        let b = bench(RULES);
+        b.pc.put(FILE, "flush ruleset\n include \"/etc/nftables/main.nft\"\n");
+        let add = format!("{PLACE}+ tcp dport 80 accept\n");
+        assert_eq!(tries(&b, "rule allow in tcp:80 any any kept", "no").0, format!("{add}! includes\n"));
+        assert_eq!(tries(&b, "rule allow in tcp:80 any any now", "no").0, add);
+        b.pc.put(FILE, "flush ruleset\n#include \"/etc/nftables/main.nft\"\n");
+        assert_eq!(tries(&b, "rule allow in tcp:80 any any kept", "no").0, add);
+    }
+
+    /// What rules put into a set is neither shown as a change nor written into the file, and what the file had in it stays.
+    #[test]
+    fn a_set_that_a_rule_fills() {
+        let with = |who: &str| {
+            let set = format!("\tset guess {{\n\t\ttype ipv4_addr\n\t\tflags dynamic\n\t\telements = {{ {who} }}\n\t}}\n\n");
+            RULES.replace("\tchain input", &format!("{set}\tchain input"))
+        };
+        let b = bench(&with("203.0.113.9"));
+        b.pc.put("/t/file", with("192.0.2.1"));
+        assert!((b.helper().act("look-firewall"), b.said()).1.contains(&format!("@@ start {FILE} same ")));
+        let (list, end, _, scripts) = tries(&b, "rule allow in tcp:80 any any kept", "stay");
+        assert_eq!((list, end), (format!("{PLACE}+ tcp dport 80 accept\n"), Ok(())));
+        assert!(b.pc.word(FILE).contains("{ 192.0.2.1 }") && !b.pc.word(FILE).contains("203.0.113.9"));
+        assert_eq!(scripts.len(), 1);
+        // and with the rules from before, the addresses at work come back
+        let scripts = tries(&b, "rule allow in tcp:80 any any now", "no").3;
+        assert!(scripts[1].contains("{ 203.0.113.9 }"), "{scripts:?}");
     }
 
     #[test]
@@ -1256,10 +1393,10 @@ mod tests {
         let b = bench(RULES);
         b.pc.put("/t/file", RULES.replace("22", "23"));
         let (list, end, said, scripts) = tries(&b, "nft save", "");
-        assert_eq!((list.as_str(), end, scripts.len()), ("@ inet filter\n- tcp dport 23 accept\n+ tcp dport 22 accept\n", Ok(()), 0));
+        assert_eq!((list.as_str(), end, scripts.len()), ("@ inet filter input\n- tcp dport 23 accept\n+ tcp dport 22 accept\n", Ok(()), 0));
         assert!(said.ends_with(&format!("The rules are in {FILE}.\n")) && b.pc.word(FILE).contains("tcp dport 22"));
         let (list, end, said, scripts) = tries(&b, "nft back nftables.conf", "stay");
-        assert_eq!((list.as_str(), end), ("@ inet filter\n- tcp dport 22 accept\n+ tcp dport 23 accept\n", Ok(())));
+        assert_eq!((list.as_str(), end), ("@ inet filter input\n- tcp dport 22 accept\n+ tcp dport 23 accept\n", Ok(())));
         assert!(scripts[0].starts_with("table inet filter\ndelete table inet filter\ntable inet filter {") && scripts[0].contains("dport 23"));
         assert!(said.contains("nftables.conf.2") && b.pc.word(FILE).contains("# my own"), "{said}");
         assert!(tries(&b, "nft back x", "stay").1.is_err());
@@ -1269,13 +1406,22 @@ mod tests {
         b.pc.put("/etc/other", "x");
         assert_eq!(tries(&b, "nft save", "").1, Err(ended::FAILED));
         assert_eq!(b.pc.word("/etc/other"), "x");
+        // a program has made one of this name since then
+        b.pc.put("/t/live", RULES.replace("filter {", "vpn {"));
+        b.pc.put("/t/file", RULES.replace("filter {", "vpn {"));
+        b.program("systemctl", "case \"$*\" in show*) echo 'argv[]=/usr/sbin/nft -f /etc/other.conf ;' ;; is-*) exit 3 ;; esac");
+        let (said, end, _, scripts) = tries(&b, "nft back nftables.conf", "stay");
+        assert_eq!((said.as_str(), end, scripts.len()), ("Another program has a table of this name.\n", Err(ended::FAILED), 0));
     }
 
     #[test]
     fn on_and_off() {
         let b = bench(DOCKER);
         let (list, end, said, scripts) = tries(&b, "nft on", "stay");
-        assert!(list.starts_with("@ inet filter\n+ table inet filter {\n+ chain input {\n") && scripts.len() == 1, "{list}");
+        assert!(
+            list.starts_with(&format!("{PLACE}+ type filter hook input priority filter; policy accept;\n+ ct state")) && scripts.len() == 1,
+            "{list}"
+        );
         assert_eq!(
             (end, said.as_str()),
             (Ok(()), "The new rules are at work.\nDID enable nftables.service\nThey are loaded at every start of the PC.\n")

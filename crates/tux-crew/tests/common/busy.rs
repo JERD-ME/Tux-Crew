@@ -86,7 +86,7 @@ pub fn make(pc: &Pc) {
     fill(pc, "/proc", &[("loadavg", "1.50 1.20 0.90 2/1843 5678"), ("sys/fs/file-nr", "15240\t0\t9223372036854775807")]);
     let memory = "MemTotal: 32768000 kB\nMemFree: 5600000 kB\nMemAvailable: 20000000 kB\nBuffers: 1000 kB\nCached: 14000000 kB\nDirty: 200000 kB\n\
                   SwapTotal: 8388608 kB\nSwapFree: 8088608 kB\nCommitted_AS: 22000000 kB";
-    fill(pc, "/proc", &[("meminfo", memory), ("swaps", "Filename Type Size Used Priority\n/dev/zram0 partition 8388604 0 100")]);
+    fill(pc, "/proc", &[("meminfo", memory), ("swaps", "Filename Type Size Used Priority\n/dev/zram0 partition 8388608 300000 100")]);
     // a graphics card
     let base = format!("/sys/bus/pci/devices/{CARD}");
     fill(
@@ -163,5 +163,7 @@ pub fn turn(pc: &Pc, n: u64) {
     let (read, written) = (n * 90_000, n * 40_000);
     whole(pc, "/sys/block/nvme0n1/stat", format!("{n} 0 {read} {} {n} 0 {written} 0 0 {} 0\n", n * 5, n * 600));
     whole(pc, "/proc/diskstats", format!("259 0 nvme0n1 {n} 0 {read} {} {n} 0 {written} 0 0 {} 0\n", n * 5, n * 600));
-    fill(pc, "/sys/class/net/enp5s0", &[("statistics/rx_bytes", &(n * 6_000_000).to_string()), ("statistics/tx_bytes", &(n * 600_000).to_string())]);
+    for (way, bytes) in [("rx", 6_000_000), ("tx", 600_000)] {
+        whole(pc, &format!("/sys/class/net/enp5s0/statistics/{way}_bytes"), format!("{}\n", n * bytes));
+    }
 }

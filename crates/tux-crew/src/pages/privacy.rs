@@ -52,6 +52,7 @@ impl Privacy {
             Ok(fixes) => fixes,
             Err(error) => {
                 self.about = tr!("The list couldn't be read: {error}", error);
+                self.panel.renew();
                 self.panel.list.fill(vec![], vec![], &BTreeSet::new());
                 return;
             }

@@ -149,6 +149,13 @@ impl<'a> Menu<'a> {
         Ok(())
     }
 
+    /// Is there something in it that only another system can use, or is something put aside that this one can? The power went then before two systems
+    /// changed their places. other: that one, if it is known.
+    pub fn is_for_another(&self, system: &Path, other: Option<&Path>) -> bool {
+        let its = |e: &Entry| !e.fits(self.h, system) && other.is_none_or(|other| e.fits(self.h, other));
+        self.entries(ASIDE).iter().any(|e| e.fits(self.h, system)) || self.entries(END).iter().any(its)
+    }
+
     /// Puts the menu back in order when the power went before the names were changed: there is only one system then, the one that was there before.
     pub fn tidy(&self, system: &Path, part: &str) {
         let way = self.folder.read(&format!("{WAY_BACK}{END}")).ok();

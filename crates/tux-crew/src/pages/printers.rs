@@ -55,8 +55,10 @@ fn printer(p: &Printer) -> Thing<Desk> {
     if !p.says.is_empty() {
         about.push(tr!("It says: {text}", text = p.says));
     }
-    if matches!(p.state, State::Stopped | State::Refuses) {
-        about.push(tr!("What is sent to it waits until it is started again."));
+    match p.state {
+        State::Stopped => about.push(tr!("What is sent to it waits until it is started again.")),
+        State::Refuses => about.push(tr!("It turns away what is sent to it until it is started again.")),
+        _ => {}
     }
     let facts = [p.way_words(), p.place.clone(), tr!("Name for programs: {name}", name = p.name)];
     about.push(facts.into_iter().filter(|fact| !fact.is_empty()).collect::<Vec<_>>().join(", "));

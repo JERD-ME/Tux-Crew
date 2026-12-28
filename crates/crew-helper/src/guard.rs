@@ -54,6 +54,10 @@ impl Never {
         self.folders.iter().any(|f| path.starts_with(f) || f.starts_with(path))
     }
 
+    pub fn folders(&self) -> impl Iterator<Item = &Path> {
+        self.folders.iter().map(PathBuf::as_path)
+    }
+
     pub fn has_package(&self, name: &str) -> bool {
         self.packages.contains(name)
     }

@@ -60,7 +60,7 @@ impl Terminal {
     /// job: the lines belong to the running step.
     fn put(&self, state: &State, lines: Vec<Line>, job: bool) {
         match &state.screen {
-            Some(screen) => lines.iter().for_each(|(text, kind)| screen.typed(text, job && *kind != Kind::Plain)),
+            Some(screen) => lines.iter().for_each(|(text, kind)| screen.typed(text, kind.style(), job && *kind != Kind::Plain)),
             None if lines.is_empty() => {}
             None => self.hand.act(|app| app.bridge.typed(lines)),
         }
@@ -105,6 +105,11 @@ impl Shell {
         lock(&self.mine).title = text.into();
     }
 
+    /// What it runs belongs to the job, not to a page.
+    pub fn is_job(&self) -> bool {
+        self.job
+    }
+
     /// How many commands there were.
     pub fn count(&self) -> usize {
         lock(&self.mine).count
@@ -141,7 +146,7 @@ impl Typist for Shell {
         if let (false, true, false, Some(screen)) = (asks, taken, self.job, &state.screen) {
             // the running step may be drawing, and goes on after this
             there = true;
-            screen.aside(command);
+            screen.aside(command, Kind::Typed.style());
         } else if !asks || state.open.is_none() && !mine.known.contains_key(command) {
             // what changes something prints by itself, so it can't wait
             there = true;

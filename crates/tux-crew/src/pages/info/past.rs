@@ -42,7 +42,7 @@ pub struct Past {
     busy: bool,
     said: String,
     /// Today's values were added since the app was started.
-    noted: bool,
+    noted: String,
 }
 
 fn page(app: &mut App) -> &mut Past {
@@ -113,8 +113,9 @@ fn graphs(lines: &[Line], today: &str, span: i64) -> Vec<Graph> {
 impl Past {
     /// Comes into view.
     pub fn opened(&mut self, bridge: &mut Bridge) {
-        let first = !std::mem::replace(&mut self.noted, true);
-        // today's values belong to it, but writing them down happens only once each time the app is open
+        // today's values belong to it, but writing them down happens only once a day
+        let today = health::day_of(bridge.pc.now());
+        let first = std::mem::replace(&mut self.noted, today.clone()) != today;
         self.change(
             bridge,
             move |pc| if first { health::note(pc, true) } else { Ok(()) },
@@ -152,7 +153,7 @@ impl Past {
         let name = tr!("Health over time");
         kit::scroll(ui, &name, |ui| {
             let look = worn(ui);
-            kit::text(ui, tr!("One value a day, from each check-up and each time you open this page. They stay on this PC."));
+            kit::text(ui, tr!("One value a day, from each check-up and when you open this page. They stay on this PC."));
             let Some(found) = &self.found else {
                 kit::dim(ui, if self.said.is_empty() { tr!("Looking…") } else { self.said.clone() });
                 return;

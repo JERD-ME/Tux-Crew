@@ -9,7 +9,9 @@
 mod bench;
 mod bluez;
 mod booted;
+mod codecs;
 mod distro;
+mod downloads;
 mod earlier;
 mod finished;
 mod firewalls;
@@ -17,12 +19,15 @@ mod goback;
 mod helper;
 mod kernels;
 mod looks;
+mod moving;
 mod points;
 mod repairs;
 mod schedule;
 mod scheduled;
 mod session;
 mod sources;
+mod sticks;
+mod stores;
 mod tools;
 mod topgrade;
 mod units;
@@ -45,6 +50,8 @@ const TESTS: &[(&str, Who, fn(&mut Bench))] = &[
     ("earlier", Who::Root, earlier::run),
     ("scheduled", Who::Root, scheduled::run_all),
     ("sources", Who::Root, sources::run),
+    ("downloads", Who::Root, downloads::run),
+    ("downloads-user", Who::User, downloads::as_user),
     ("topgrade", Who::Root, topgrade::run),
     ("topgrade-user", Who::User, topgrade::as_user),
     // on btrfs
@@ -60,6 +67,11 @@ const TESTS: &[(&str, Who, fn(&mut Bench))] = &[
     ("session", Who::User, session::run),
     // with the programs that some pages use
     ("firewalls", Who::Root, firewalls::run),
+    ("codecs", Who::Root, codecs::run),  // needs the internet
+    ("moving", Who::Root, moving::run),  // the same
+    ("sticks", Who::Root, sticks::run),  // needs an emulated PC with a USB stick
+    ("stores", Who::Root, stores::run),  // needs the internet
+    ("snaps", Who::Root, stores::snaps), // the same
     ("tools", Who::User, tools::run),
     ("bluez", Who::Root, bluez::run), // not a test: it stands in for the Bluetooth service in the one above
 ];

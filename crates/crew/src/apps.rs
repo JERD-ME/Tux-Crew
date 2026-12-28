@@ -286,6 +286,16 @@ pub fn every_package(pc: &Pc, pm: Pm) -> BTreeSet<String> {
     if code == 0 { out.split_whitespace().map(String::from).collect() } else { BTreeSet::new() }
 }
 
+/// The same without those of which only the settings are left, which dpkg names, too.
+pub fn installed_packages(pc: &Pc, pm: Pm) -> BTreeSet<String> {
+    if pm != Pm::Apt {
+        return every_package(pc, pm);
+    }
+    let (code, out) = pc.run(["dpkg-query", "-W", "-f", "${db:Status-Abbrev}\\t${Package}\\n"]);
+    let name = |line: &str| line.split_once('\t').filter(|(state, _)| state.as_bytes().get(1) == Some(&b'i')).map(|(_, name)| name.trim().into());
+    if code == 0 { out.lines().filter_map(name).collect() } else { BTreeSet::new() }
+}
+
 /// The packages and the snap of one of `browsers::find_all`, found by its programs and its entries in the menu.
 pub fn of_browser(pc: &Pc, browser: &Browser, pm: Pm) -> Vec<String> {
     let names = browsers::names(browser);

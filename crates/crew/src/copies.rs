@@ -5,6 +5,7 @@
 //! The copy of a folder stands under its own name in the place that was chosen, as normal files. What a run replaces or removes there goes into
 //! a folder beside it, one for each run.
 
+use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -176,6 +177,16 @@ pub fn put(pc: &Pc, new: Backup) -> Result<(), String> {
     save(pc, &all)
 }
 
+/// Takes over what somebody can change of one that is there. When it last ran and what is known about its copy stay as they are in the file, as it can
+/// have run since the list was read.
+pub fn change(pc: &Pc, new: &Backup) -> Result<(), String> {
+    let mut all = load(pc)?;
+    let Some(b) = all.iter_mut().find(|b| b.id == new.id) else { return Err(tr!("It isn't on the list any more.")) };
+    (b.name, b.gone, b.skip, b.no_caches) = (new.name.clone(), new.gone, new.skip.clone(), new.no_caches);
+    b.clean &= b.gone != Gone::Stays; // while deleted files stay there, other files can have come
+    save(pc, &all)
+}
+
 /// Forgets one. Its copies stay where they are.
 pub fn forget(pc: &Pc, id: &str) -> Result<(), String> {
     let mut all = load(pc)?;
@@ -289,7 +300,11 @@ impl Backup {
     }
 
     /// Why it can't be made like this, if so.
-    pub fn problem(&self, others: &[Backup]) -> Option<String> {
+    /// saves: the folder with the copies of game saves, if there is one.
+    pub fn problem(&self, others: &[Backup], saves: Option<&Path>) -> Option<String> {
+        if saves.is_some_and(|saves| self.takes(saves)) {
+            return Some(tr!("The copies of your game saves are in that folder, and a backup there would take them away. Choose another place."));
+        }
         let (from, leaf) = (real_path(&self.from), self.leaf());
         let text = |path: &Path| path.to_str().is_some_and(is_plain);
         let name = self.name.trim();
@@ -352,9 +367,15 @@ impl Backup {
         others.iter().find(within).map(|b| tr!("One copy would be inside the other one of \"{name}\". Choose another place.", name = b.name))
     }
 
+    /// Is this folder in its copy, or in the older versions? The next run could take it away from there.
+    pub fn takes(&self, folder: &Path) -> bool {
+        let Place::Folder(to) = &self.to else { return false };
+        let (to, folder) = (real_path(to), low(real_path(folder)));
+        [self.leaf(), self.older()].iter().any(|name| folder.starts_with(low(to.join(name))))
+    }
+
     /// Would the copies of the other one stand in the copy of this one, or in its older versions?
     fn holds(&self, other: &Backup) -> bool {
-        let low = |path: PathBuf| PathBuf::from(path.to_string_lossy().to_lowercase());
         let there = |b: &Backup, name: &str| match &b.to {
             Place::Folder(to) => low(real_path(to).join(name)),
             Place::Computer(..) | Place::Cloud(..) => low(b.there(name).into()),
@@ -417,15 +438,19 @@ impl Backup {
         }
         if self.no_caches {
             all.push(".Trash-[0-9]*".into());
-            if let Ok(home) = real_path(&pc.home).strip_prefix(real_path(&self.from)) {
+            let (home, from) = (real_path(&pc.home), real_path(&self.from));
+            let caches = [".cache", ".var/app/*/cache", ".local/share/Trash", ".thumbnails"];
+            if let Ok(home) = home.strip_prefix(&from) {
                 let home = Path::new("/").join(home);
-                let caches = [".cache", ".var/app/*/cache", ".local/share/Trash", ".thumbnails"];
                 all.extend(caches.map(|part| {
                     let whole = home.join(part).to_string_lossy().into_owned();
                     let start = whole.len() - part.len();
                     // one of them has a pattern in it, and then rsync reads the rest as one, too
                     if cloud || part.contains('*') { literal(&whole[..start], true) + part } else { literal(&whole, false) }
                 }));
+            } else if let Ok(inside) = from.strip_prefix(&home) {
+                // such as ~/.local/share, which has the Trash in it
+                all.extend(caches.iter().filter_map(|part| below(inside, part)));
             }
         }
         all.extend(elsewhere(&self.from, &files::mount_table(pc)).iter().map(|path| literal(path, cloud)));
@@ -514,6 +539,14 @@ impl Backup {
     }
 }
 
+/// What of this place in the home folder is inside this folder of it, as a path from there on. None: nothing, or the folder is the place itself.
+fn below(folder: &Path, place: &str) -> Option<String> {
+    let mut rest = place.split('/');
+    let fits = folder.iter().all(|name| rest.next().is_some_and(|part| part == "*" || *part == *name));
+    let rest: Vec<&str> = rest.collect();
+    (fits && !rest.is_empty()).then(|| format!("/{}", rest.join("/")))
+}
+
 /// A path for a list of patterns, so that it only means itself. rsync takes a backslash for one as long as there is no pattern, so for it
 /// `always` is false.
 fn literal(path: &str, always: bool) -> String {
@@ -540,6 +573,8 @@ pub struct Plan {
     pub changed: usize,
     /// Not in the folder any more, but still in the copy.
     pub gone: usize,
+    /// The same for folders. rsync counts them, too.
+    pub folders: usize,
     /// What has to be copied.
     pub bytes: u64,
     /// Files in the folder.
@@ -613,7 +648,9 @@ impl Plan {
         let mut chars = what.chars();
         let (how, kind) = (chars.next().unwrap_or(' '), chars.next().unwrap_or(' '));
         if what.starts_with("*deleting") {
-            if !name.ends_with('/') {
+            if name.ends_with('/') {
+                self.folders += 1;
+            } else {
                 self.gone += 1;
                 self.line("-", name);
             }
@@ -782,6 +819,11 @@ pub fn gaps(plan: &Plan) -> Vec<String> {
     all
 }
 
+/// Many drives and storages don't tell capital letters from small ones.
+fn low(path: PathBuf) -> PathBuf {
+    PathBuf::from(path.to_string_lossy().to_lowercase())
+}
+
 fn same_disk(b: &Backup, to: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     b.from.metadata().is_ok_and(|a| to.metadata().is_ok_and(|b| a.dev() == b.dev()))
@@ -823,23 +865,30 @@ fn see(b: &Backup, emit: &dyn Emit) -> &'static [&'static str] {
 
 /// Did it work? Files that went away in the meantime don't count. gaps: the comparison couldn't read everything.
 fn judge(b: &Backup, code: i32, gaps: bool, stopper: &Stopper) -> Ended {
+    let more = || {
+        let words = tr!("More files are gone here than the question said, so some of them are still in the copy. Start it again to see them.");
+        Ended::with(ended::PARTLY, words)
+    };
     match (&b.to, code) {
         _ if stopper.stopped() => ended::STOPPED.into(),
         (_, 0) => ended::DONE.into(),
         (Place::Folder(_) | Place::Computer(..), 24) => ended::DONE.into(),
+        (Place::Folder(_) | Place::Computer(..), 25) | (Place::Cloud(..), 7) if b.gone == Gone::Follows => more(),
         (Place::Folder(_) | Place::Computer(..), 23) => Ended::with(ended::PARTLY, tr!("Some files couldn't be saved. The output says which.")),
         (Place::Cloud(..), 1) if gaps => Ended::with(ended::PARTLY, tr!("Some files couldn't be saved. The output says which.")),
         _ => ended::FAILED.into(),
     }
 }
 
-/// plan: what the comparison before it has found, and what was asked about.
-pub fn run(pc: &Pc, b: &Backup, plan: &Plan, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
+/// plan: what the comparison before it has found, and what was asked about. most: no more than that is deleted for good, as nobody has seen more.
+pub fn run(pc: &Pc, b: &Backup, plan: &Plan, most: Option<usize>, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
     if let Some(why) = b.why_not(pc) {
         emit.line(&why);
         return ended::FAILED.into();
     }
-    let code = pc.stream_with(&b.forward(pc, see(b, emit)), emit, None, stopper);
+    let most = most.filter(|_| b.gone == Gone::Follows).map(|n| format!("--max-delete={n}"));
+    let more: Vec<&str> = see(b, emit).iter().copied().chain(most.as_deref()).collect();
+    let code = pc.stream_with(&b.forward(pc, &more), emit, None, stopper);
     let end = judge(b, code, !plan.trouble.is_empty(), stopper);
     if let Some(hint) = let_in(b).filter(|_| code == NOT_IN) {
         emit.line(&hint);
@@ -849,11 +898,21 @@ pub fn run(pc: &Pc, b: &Backup, plan: &Plan, emit: &mut dyn Emit, stopper: &Stop
     end
 }
 
+/// How much of each backup would be deleted for good, by its id: what somebody has seen before the "yes".
+pub type Seen = HashMap<String, usize>;
+
+impl Plan {
+    /// Files and folders that would be taken out of the copy.
+    pub fn going(&self) -> usize {
+        self.gone + self.folders
+    }
+}
+
 /// So long can a backup wait for its drive before it is worth a word.
 const LONG: f64 = 30.0 * 86400.0;
 
-/// All of them, with nobody watching. What can't run now is only said.
-pub fn run_all(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
+/// All of them. What can't run now is only said. seen: what stood in the question, if there was one.
+pub fn run_all(pc: &Pc, seen: Option<&Seen>, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
     let all = match load(pc) {
         Ok(all) => all,
         Err(why) => return Ended::with(ended::FAILED, why),
@@ -872,6 +931,13 @@ pub fn run_all(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
             }
             continue;
         }
+        let most = seen.map(|seen| seen.get(&b.id).copied());
+        if most == Some(None) {
+            emit.line(&tr!("It couldn't be compared before the question, so it waits for you."));
+            asks += 1;
+            continue;
+        }
+        let most = most.flatten();
         match plan(pc, b, stopper) {
             Err(why) => {
                 emit.line(&why);
@@ -884,7 +950,7 @@ pub fn run_all(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
                     asks += 1;
                     continue;
                 }
-                match run(pc, b, &plan, emit, stopper).code {
+                match run(pc, b, &plan, most, emit, stopper).code {
                     ended::DONE => done += 1,
                     _ => failed += 1,
                 }
@@ -916,7 +982,7 @@ pub fn run_all(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
 }
 
 /// What `run_all` would do, for the question before it.
-pub fn look_at_all(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
+pub fn look_at_all(pc: &Pc, seen: &mut Seen, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
     let all = match load(pc) {
         Ok(all) => all,
         Err(why) => return Ended::with(ended::FAILED, why),
@@ -928,10 +994,13 @@ pub fn look_at_all(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
         emit.line(&format!("{}: {} > {}", b.name, crate::cleanup::shown(pc, &b.from), b.place(pc)));
         let said = match b.absent(pc).map_or_else(|| plan(pc, b, stopper), Err) {
             Err(why) => vec![why],
-            Ok(plan) => match waits(b, &plan) {
-                Some(why) => vec![plan.words(b.gone), why],
-                None => [vec![plan.words(b.gone)], cautions(pc, b, &plan)].concat(),
-            },
+            Ok(plan) => {
+                seen.insert(b.id.clone(), plan.going());
+                match waits(b, &plan) {
+                    Some(why) => vec![plan.words(b.gone), why],
+                    None => [vec![plan.words(b.gone)], cautions(pc, b, &plan)].concat(),
+                }
+            }
         };
         said.iter().flat_map(|text| text.lines()).for_each(|line| emit.line(&format!("  {line}")));
     }
@@ -952,6 +1021,11 @@ pub fn risk(pc: &Pc) -> Option<String> {
 
 /// All of them as one step, for the schedule and for profiles. None: there are none.
 pub fn step(pc: &Pc) -> Option<Fix> {
+    step_after(pc, None)
+}
+
+/// The same after a question that said what would happen to each.
+pub fn step_after(pc: &Pc, seen: Option<Seen>) -> Option<Fix> {
     let names = match load(pc) {
         Ok(all) if all.is_empty() => return None,
         Ok(all) => all.iter().map(|b| b.name.as_str()).collect::<Vec<_>>().join(", "),
@@ -961,7 +1035,7 @@ pub fn step(pc: &Pc) -> Option<Fix> {
     let stopper = Stopper::default();
     let stop = Some(stopper.clone());
     let note = tr!("All of the page Backups whose drive is connected: {names}", names) + &risk(pc).map_or(String::new(), |risk| format!(". {risk}"));
-    let work: Job = std::sync::Arc::new(move |pc, emit| run_all(pc, emit, &stopper));
+    let work: Job = std::sync::Arc::new(move |pc, emit| run_all(pc, seen.as_ref(), emit, &stopper));
     Some(Fix { stop, ..Fix::own(STEP, title, note, work) })
 }
 
@@ -1116,11 +1190,11 @@ mod tests {
         let home = Home::new();
         let (good, drive) = ready(&home);
         let pc = &home.pc;
-        assert_eq!(good.problem(&[]), None);
+        assert_eq!(good.problem(&[], None), None);
         let docs = pc.home.join("Documents");
         std::fs::create_dir_all(docs.join("in")).unwrap();
         std::os::unix::fs::symlink(docs.join("in"), pc.home.join("link")).unwrap();
-        let to = |to: Place| Backup { to, ..good.clone() }.problem(&[]);
+        let to = |to: Place| Backup { to, ..good.clone() }.problem(&[], None);
         for place in [docs.clone(), docs.join("in"), pc.home.join("link"), pc.home.clone()] {
             assert!(to(Place::Folder(place.clone())).is_some_and(|why| why.contains("inside")), "{place:?}");
         }
@@ -1129,10 +1203,10 @@ mod tests {
         }
         assert_eq!(to(Place::Computer("me@nas.local".into(), "backup".into())), None);
         assert!(to(Place::Cloud("-x".into(), "x".into())).is_some() && to(Place::Cloud("x".into(), " ".into())).is_some());
-        assert!(Backup { from: "/".into(), ..good.clone() }.problem(&[]).is_some());
+        assert!(Backup { from: "/".into(), ..good.clone() }.problem(&[], None).is_some());
         let other = Backup { id: "2".into(), name: "Other".into(), from: "/srv/Documents".into(), ..good.clone() };
-        assert!(other.problem(std::slice::from_ref(&good)).is_some_and(|why| why.contains("Papers")), "both would be in the same folder");
-        assert_eq!(Backup { to: Place::Folder(drive.join("x")), ..other }.problem(&[good]), None);
+        assert!(other.problem(std::slice::from_ref(&good), None).is_some_and(|why| why.contains("Papers")), "both would be in the same folder");
+        assert_eq!(Backup { to: Place::Folder(drive.join("x")), ..other }.problem(&[good], None), None);
     }
 
     #[test]
@@ -1144,11 +1218,11 @@ mod tests {
         // a file that can't be read doesn't change that it is the right drive
         put(&pc, b.clone()).unwrap();
         let some = home.pc.clone().programs(&[("rsync", 23, "")]);
-        assert_eq!(run(&some, &b, &Plan::default(), &mut vec![], &Stopper::default()).code, ended::PARTLY);
+        assert_eq!(run(&some, &b, &Plan::default(), None, &mut vec![], &Stopper::default()).code, ended::PARTLY);
         let b = load(&pc).unwrap().remove(0);
         assert_eq!((b.marked, b.through, b.clean, b.good), (true, true, false, None), "nothing was taken away yet");
         let asked = Plan { gone: 1, ..Plan::default() };
-        assert_eq!(run(&some, &b, &asked, &mut vec![], &Stopper::default()).code, ended::PARTLY);
+        assert_eq!(run(&some, &b, &asked, None, &mut vec![], &Stopper::default()).code, ended::PARTLY);
         assert!(load(&pc).unwrap()[0].clean, "somebody said that they may go");
         assert_eq!(b.why_not(&pc), None, "the mark is there");
         std::fs::remove_file(drive.join(MARK)).unwrap();
@@ -1171,7 +1245,7 @@ mod tests {
         assert!(b.marked && !b.through && drive.join(MARK).exists() && b.why_not(&pc).is_none());
         std::fs::remove_file(drive.join(MARK)).unwrap();
         assert!(b.why_not(&pc).unwrap().contains("connected"));
-        let end = run_all(&pc, &mut vec![], &Stopper::default());
+        let end = run_all(&pc, None, &mut vec![], &Stopper::default());
         assert_eq!((end.code, drive.join(MARK).exists(), drive.join("Documents").exists()), (ended::HELD, false, false));
         // a place that holds no mark is taken as it is
         std::fs::remove_dir_all(&drive).unwrap();
@@ -1186,14 +1260,19 @@ mod tests {
         let pictures =
             |to: PathBuf| Backup { id: "2".into(), name: "Pictures".into(), from: "/srv/Pictures".into(), to: Place::Folder(to), ..papers.clone() };
         for to in [drive.join("Documents"), drive.join("documents/old"), drive.join("Documents, older versions")] {
-            let why = pictures(to.clone()).problem(std::slice::from_ref(&papers));
+            let why = pictures(to.clone()).problem(std::slice::from_ref(&papers), None);
             assert!(why.is_some_and(|why| why.contains("Papers")), "{to:?}");
         }
-        assert_eq!(pictures(drive.clone()).problem(std::slice::from_ref(&papers)), None);
-        assert_eq!(pictures(drive.join("Documents 2")).problem(std::slice::from_ref(&papers)), None);
+        assert_eq!(pictures(drive.clone()).problem(std::slice::from_ref(&papers), None), None);
+        assert_eq!(pictures(drive.join("Documents 2")).problem(std::slice::from_ref(&papers), None), None);
+        // the copies of game saves would go with the next run, too
+        let of_games = |folder: &str| drive.join(folder).join("Tux Crew game saves");
+        assert!(papers.takes(&of_games("Documents")) && papers.takes(&of_games("documents/deep")) && !papers.takes(&of_games("")));
+        assert!(papers.problem(&[], Some(&of_games("Documents"))).is_some_and(|why| why.contains("game saves")));
+        assert_eq!(papers.problem(&[], Some(&of_games("Documents 2"))), None);
         // the other way round
         let below = Backup { to: Place::Folder(drive.join("Pictures/x")), ..papers.clone() };
-        assert!(pictures(drive.clone()).problem(&[below]).is_some());
+        assert!(pictures(drive.clone()).problem(&[below], None).is_some());
         let far = |id: &str, from: &str, folder: &str| Backup {
             id: id.into(),
             name: id.into(),
@@ -1201,8 +1280,8 @@ mod tests {
             to: Place::Computer("me@nas".into(), folder.into()),
             ..papers.clone()
         };
-        assert!(far("a", "/x/Pictures", "~/b/Documents").problem(&[far("b", "/x/Documents", "b/")]).is_some());
-        assert_eq!(far("a", "/x/Pictures", "b").problem(&[far("b", "/x/Documents", "b")]), None);
+        assert!(far("a", "/x/Pictures", "~/b/Documents").problem(&[far("b", "/x/Documents", "b/")], None).is_some());
+        assert_eq!(far("a", "/x/Pictures", "b").problem(&[far("b", "/x/Documents", "b")], None), None);
     }
 
     #[test]
@@ -1369,19 +1448,19 @@ mod tests {
                 .answers(move |cmd| (cmd[0] == "rsync").then(|| (0, if cmd.contains(&"--dry-run") { lines(gone) } else { "copied".into() })))
         };
         let mut said: Vec<String> = vec![];
-        let end = run_all(&tool(3), &mut said, &Stopper::default());
+        let end = run_all(&tool(3), None, &mut said, &Stopper::default());
         assert_eq!((end.code, end.words.unwrap().as_str()), (0, "1 backup is up to date, 1 waits for its drive"));
         assert!(said.iter().any(|l| l == "copied"));
         // after a month, that is no good news any more
         for good in [None, Some(home.pc.now() - 31.0 * 86400.0)] {
             put(&home.pc, Backup { good, ..away.clone() }).unwrap();
-            let end = run_all(&tool(3), &mut vec![], &Stopper::default());
+            let end = run_all(&tool(3), None, &mut vec![], &Stopper::default());
             let words = "1 backup is up to date, 1 waits for its drive, not made for more than 30 days: Away";
             assert_eq!((end.code, end.words.unwrap().as_str()), (ended::HELD, words));
         }
         put(&home.pc, away).unwrap();
         let mut said: Vec<String> = vec![];
-        let end = run_all(&tool(200), &mut said, &Stopper::default());
+        let end = run_all(&tool(200), None, &mut said, &Stopper::default());
         assert_eq!((end.code, end.words.unwrap().as_str()), (ended::HELD, "0 backups are up to date, 1 needs you, 1 waits for its drive"));
         assert!(!said.iter().any(|l| l == "copied"), "{said:?}");
         // where the old ones are lost, or somebody else's files could be there, a few are too many already
@@ -1396,10 +1475,79 @@ mod tests {
         ] {
             put(&home.pc, b).unwrap();
             let mut said: Vec<String> = vec![];
-            assert_eq!(look_at_all(&tool(gone), &mut said, &Stopper::default()).code, 0);
+            assert_eq!(look_at_all(&tool(gone), &mut Seen::new(), &mut said, &Stopper::default()).code, 0);
             assert!(said.iter().any(|l| l.contains("waits for you")) != ran && !said.contains(&"copied".into()), "{gone}: {said:?}");
-            let end = run_all(&tool(gone), &mut vec![], &Stopper::default());
+            let end = run_all(&tool(gone), None, &mut vec![], &Stopper::default());
             assert_eq!(end.code == 0, ran, "{gone}: {:?}", end.words);
+        }
+    }
+
+    /// A drive can be connected, and more can be deleted, while the question stands there.
+    #[test]
+    fn no_more_goes_than_the_question_said() {
+        let home = Home::new();
+        let (b, drive) = ready(&home);
+        let b = Backup { gone: Gone::Follows, good: Some(1.0), marked: true, through: true, clean: true, ..b };
+        std::fs::write(drive.join(MARK), "x").unwrap();
+        put(&home.pc, b.clone()).unwrap();
+        let ran: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+        let tool = |code: i32| {
+            let ran = ran.clone();
+            home.pc.clone().answers(move |cmd| {
+                (cmd[0] == "rsync").then(|| match cmd.contains(&"--dry-run") {
+                    true => (0, "*deleting  |0|x/\n*deleting  |0|x/a\n*deleting  |0|b\nNumber of files: 9 (reg: 8, dir: 1)\n".into()),
+                    false => {
+                        ran.lock().unwrap().extend(cmd.iter().filter(|word| word.starts_with("--max-delete")).map(|word| word.to_string()));
+                        (code, String::new())
+                    }
+                })
+            })
+        };
+        let (mut seen, mut said) = (Seen::new(), Vec::<String>::new());
+        look_at_all(&tool(0), &mut seen, &mut said, &Stopper::default());
+        assert_eq!(seen, Seen::from([("1".to_string(), 3)]));
+        assert_eq!(run_all(&tool(0), Some(&seen), &mut said, &Stopper::default()).code, 0);
+        let end = run(&tool(25), &b, &Plan::default(), Some(2), &mut said, &Stopper::default());
+        assert!(end.code == ended::PARTLY && end.words.unwrap().starts_with("More files are gone here than the question said"));
+        assert_eq!(run_all(&tool(0), None, &mut said, &Stopper::default()).code, 0); // on a schedule, nobody was asked
+        assert_eq!(*ran.lock().unwrap(), ["--max-delete=3", "--max-delete=2"]);
+        let end = run_all(&tool(0), Some(&Seen::new()), &mut said, &Stopper::default());
+        assert_eq!((end.code, end.words.unwrap().as_str()), (ended::HELD, "0 backups are up to date, 1 needs you"));
+        assert!(said.last().unwrap().starts_with("It couldn't be compared before the question"), "{said:?}");
+    }
+
+    /// It can have run since the list was read.
+    #[test]
+    fn a_change_leaves_what_is_known_about_the_copy() {
+        let home = Home::new();
+        let (b, _drive) = ready(&home);
+        let old = Backup { gone: Gone::Kept, ..b };
+        let ran = Backup { last: Some(Last { at: 5.0, worked: true }), good: Some(5.0), marked: true, through: true, clean: true, ..old.clone() };
+        put(&home.pc, ran.clone()).unwrap();
+        let new = Backup { name: "New".into(), skip: vec!["x".into()], no_caches: !old.no_caches, ..old.clone() };
+        change(&home.pc, &new).unwrap();
+        let wanted = Backup { name: "New".into(), skip: new.skip.clone(), no_caches: new.no_caches, ..ran };
+        assert_eq!(load(&home.pc).unwrap(), std::slice::from_ref(&wanted));
+        change(&home.pc, &Backup { gone: Gone::Stays, ..new.clone() }).unwrap();
+        assert_eq!(load(&home.pc).unwrap(), [Backup { gone: Gone::Stays, clean: false, ..wanted }]);
+        assert!(change(&home.pc, &Backup { id: "other".into(), ..new }).is_err());
+    }
+
+    #[test]
+    fn caches_inside_a_folder_of_the_home_folder() {
+        let home = Home::new();
+        let (b, _drive) = ready(&home);
+        let left = |folder: &str| {
+            let from = home.pc.home.join(folder);
+            std::fs::create_dir_all(&from).unwrap();
+            Backup { from, no_caches: true, skip: vec![], ..b.clone() }.left_out(&home.pc).split_off(1)
+        };
+        assert_eq!(left(".local"), ["/share/Trash"]);
+        assert_eq!(left(".local/share"), ["/Trash"]);
+        assert_eq!(left(".var"), ["/app/*/cache"]);
+        assert_eq!(left(".var/app/org.example.App"), ["/cache"]);
+        for folder in [".local/share/Trash", ".cache", ".cache/x", "Documents", ".var/app/org.example.App/data"] {
+            assert_eq!(left(folder), Vec::<String>::new(), "{folder}");
         }
     }
 
@@ -1448,7 +1596,7 @@ mod tests {
         for gone in [Gone::Kept, Gone::Follows, Gone::Stays] {
             b.gone = gone;
             put(&pc, b.clone()).unwrap();
-            assert_eq!(run(&pc, &b, &Plan::default(), &mut vec![], &Stopper::default()).code, 0);
+            assert_eq!(run(&pc, &b, &Plan::default(), None, &mut vec![], &Stopper::default()).code, 0);
             home.put("Documents/1", format!("changed {gone:?}"));
             home.put("Documents/new", format!("new {gone:?}"));
             let found = ask(&b);
@@ -1466,7 +1614,7 @@ mod tests {
         }
         let found = ask(&b);
         assert_eq!((found.gone, found.all), (10, 3));
-        let end = run_all(&pc, &mut vec![], &Stopper::default());
+        let end = run_all(&pc, None, &mut vec![], &Stopper::default());
         assert_eq!((end.code, crate::pc::in_folder(&home.path("box/pc/Documents")).len()), (ended::HELD, 13));
     }
 }

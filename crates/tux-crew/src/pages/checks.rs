@@ -8,7 +8,7 @@ use crew::diary::Log;
 use crew::live::Record;
 use crew::looks::{self, Look, Verdict};
 use crew::report::{Go, Report};
-use crew::step::{Fix, Mark};
+use crew::step::Fix;
 use crew::text::date;
 use crew::tr;
 use egui::Ui;
@@ -43,7 +43,7 @@ pub fn look(work: &Work, look: Look, log: &mut Log) -> Vec<Report> {
     let Look { name, run } = look;
     let found = whole(|| run(&work.pc, &work.system)).unwrap_or_else(|e| {
         let name = name.split(" (").next().unwrap_or(&name);
-        vec![Report::new(name, Mark::Info, tr!("This check didn't work here: {e}", e))]
+        vec![Report::unknown(name, tr!("This check didn't work here: {e}", e))]
     });
     found.iter().for_each(|report| log.write(&report.record()));
     found

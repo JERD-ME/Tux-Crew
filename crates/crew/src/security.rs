@@ -14,13 +14,13 @@ use regex::Regex;
 use crate::checks::Check;
 use crate::cleanup::{quoted, running};
 use crate::odd;
-use crate::packages::ask_dnf;
+use crate::packages::{ZYPPER_SKIPPED, ask_dnf};
 use crate::pc::{MISSING, Pc, TOO_SLOW, in_folder};
 use crate::report::Report;
 use crate::step::Mark;
 use crate::system::{Pm, System, has_systemd, os_release};
 use crate::text::printable;
-use crate::{apps, confine, drivers, files, preview, repairs, startup, tr, trn, units};
+use crate::{apps, confine, drivers, files, preview, repairs, startup, tools, tr, trn, units};
 
 macro_rules! pattern {
     ($name:ident, $text:expr) => {
@@ -78,18 +78,25 @@ fn no_answer(title: String) -> Report {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Rules {
     Loaded,
+    /// They were loaded, but the next start of the PC doesn't do that any more: whoever turned that off may have taken the rules away, too.
+    Unsure,
     /// Such as after a typing mistake in the file with the rules. Then none of them hold.
     Failed,
     Off,
 }
 
-/// Its rules are loaded at the start of the PC. On some systems the service is over once that is done.
-pub(crate) fn nftables(pc: &Pc) -> Result<Rules, NoAnswer> {
-    let unit = "nftables.service";
-    Ok(match &activity(pc, unit)?[..] {
-        "active" => Rules::Loaded,
-        "failed" => Rules::Failed,
-        _ if pc.run_for(10.0, ["systemctl", "is-enabled", unit]).1 == "enabled" => Rules::Loaded,
+/// Does this service, such as "nftables", load its rules at the start of the PC? On some systems it is over once that is done, and somebody can have
+/// turned that on or off since then, without starting or stopping the service.
+pub(crate) fn loads(pc: &Pc, name: &str) -> Result<Rules, NoAnswer> {
+    let unit = &format!("{name}.service");
+    let state = activity(pc, unit)?;
+    if state == "failed" {
+        return Ok(Rules::Failed);
+    }
+    let comes = pc.run_for(10.0, ["systemctl", "is-enabled", unit]).1;
+    Ok(match (state == "active", &comes[..]) {
+        (true, "disabled") => Rules::Unsure,
+        (true, _) | (_, "enabled") => Rules::Loaded,
         _ => Rules::Off,
     })
 }
@@ -129,16 +136,23 @@ fn firewall(pc: &Pc) -> Result<Report, NoAnswer> {
         let r = report(Mark::Warn, tr!("ufw is set up, but it doesn't start with the PC"), details);
         return Ok(Report { fix: repairs::firewall(pc), ..r });
     }
-    let nft = nftables(pc)?;
+    let mut all = vec![];
     for name in ["nftables"].into_iter().chain(units::OWN_RULES) {
-        if if name == "nftables" { nft == Rules::Loaded } else { active(pc, &format!("{name}.service"))? } {
-            let summary = tr!("The service \"{name}\" is on, but the app can't see whether its rules block anything", name);
-            let command = if ["nftables", units::SHOREWALL].contains(&name) { "sudo nft list ruleset" } else { "sudo iptables -S" };
+        all.push((name, loads(pc, name)?));
+    }
+    for sort in [Rules::Loaded, Rules::Unsure] {
+        if let Some((name, _)) = all.iter().find(|(_, rules)| *rules == sort) {
+            let summary = if sort == Rules::Loaded {
+                tr!("The service \"{name}\" is on, but the app can't see whether its rules block anything", name)
+            } else {
+                tr!("The service \"{name}\" isn't on for the next start of the PC. The app can't see whether its rules are still at work", name)
+            };
+            let command = if ["nftables", units::SHOREWALL].contains(name) { "sudo nft list ruleset" } else { "sudo iptables -S" };
             let details = tr!("Which rules it has can't be read without a password. To see them: {command}", command);
             return Ok(Report::unknown(tr!("Firewall"), summary).details(details));
         }
     }
-    if nft == Rules::Failed {
+    if all[0].1 == Rules::Failed {
         let summary = tr!("nftables couldn't load its rules, so nothing may be blocked");
         return Ok(report(Mark::Warn, summary, tr!("To see why: {command}", command = "journalctl -b -u nftables")));
     }
@@ -348,12 +362,13 @@ pub fn check_updates(pc: &Pc, system: &System) -> Option<Report> {
                 let cells: Vec<&str> = line.split('|').collect();
                 (cells.len() > 4 && cells[2].contains("security")).then(|| cells[1].trim().to_string())
             };
-            ((code == 0).then(|| out.lines().filter_map(patch).collect()), preview::zypper_looked(pc))
+            lacks = code == ZYPPER_SKIPPED;
+            ((code == 0 || lacks).then(|| out.lines().filter_map(patch).collect()), preview::zypper_looked(pc))
         }
         Pm::Pacman | Pm::None => return None,
     };
     let Some(found) = found else {
-        let why = if system.pm == Pm::Zypper { preview::never() } else { tr!("Couldn't look for them. Is the PC online?") };
+        let why = if system.pm == Pm::Zypper { tools::silence(pc, system.pm).0 } else { tr!("Couldn't look for them. Is the PC online?") };
         return Some(Report::unknown(title, why));
     };
     if !found.is_empty() {
@@ -842,14 +857,30 @@ mod tests {
     /// A typing mistake in its file: it is turned on, but no rule was loaded.
     #[test]
     fn rules_that_could_not_be_loaded() {
-        let said =
-            [("systemctl is-active", 3, "inactive"), ("systemctl is-active nftables.service", 3, "failed"), ("systemctl is-enabled", 0, "enabled")];
+        let said = [
+            ("systemctl is-active", 3, "inactive"),
+            ("systemctl is-active nftables.service", 3, "failed"),
+            ("systemctl is-enabled nftables.service", 0, "enabled"),
+        ];
         let r = check_firewall(&with(&said).pc);
         assert_eq!((r.status, &r.summary[..]), (Mark::Warn, "nftables couldn't load its rules, so nothing may be blocked"));
         assert!(r.details.contains("journalctl -b -u nftables"));
         // another one can still be at work
         let more = [&said[..], &[("systemctl is-active iptables.service", 0, "active")]].concat();
         assert!(check_firewall(&with(&more).pc).summary.contains("\"iptables\" is on"));
+        // the rules of iptables can be at work since they were turned on, and gone since they were turned off, while the service is as before
+        for (service, enabled, words) in
+            [("inactive", "enabled", "\"iptables\" is on"), ("active", "disabled", "\"iptables\" isn't on for the next start")]
+        {
+            let said = [
+                ("systemctl is-active", 3, "inactive"),
+                ("systemctl is-active iptables.service", 0, service),
+                ("systemctl is-enabled", 1, "disabled"),
+                ("systemctl is-enabled iptables.service", 0, enabled),
+            ];
+            let r = check_firewall(&with(&said).pc);
+            assert!(r.unknown && r.summary.contains(words), "{}", r.summary);
+        }
         let done = [said[0], said[2]];
         assert!(check_firewall(&with(&done).pc).unknown, "its work is done, and the service is over");
     }
@@ -1054,6 +1085,9 @@ mod tests {
         let table = "Repository | Name | Category | Severity | Interactive\n---+---\nmain | patch-1 | security | important | ---";
         assert_eq!(look(Pm::Zypper, "opensuse-leap", "zypper", 0, table).unwrap().1.split('/').next_back(), Some("patch-1"));
         assert_eq!(look(Pm::Zypper, "opensuse-leap", "zypper", 6, "").unwrap(), (Mark::Info, preview::never() + "/"));
+        // a source that couldn't be read
+        assert_eq!(look(Pm::Zypper, "opensuse-leap", "zypper", 106, table).unwrap().1.split('/').next_back(), Some("patch-1"));
+        assert_eq!(look(Pm::Zypper, "opensuse-leap", "zypper", 106, "").unwrap(), (Mark::Info, preview::some_sources() + "/"));
     }
 
     // ---- encryption ----

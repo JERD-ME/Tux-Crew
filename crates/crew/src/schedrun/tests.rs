@@ -931,7 +931,8 @@ fn waiting_has_no_end() {
     let rig = Rig::asking([Reply::Closed]);
     let mut seen = 0;
     rig.wait(&mut [&mut || seen = rig.limits.borrow().len(), &mut || rig.answer(Answer::Go)]);
-    assert_eq!(rig.limits.take(), [LIMIT, 0, LIMIT, 0]); // but the work itself has a limit, before and after
+    // but the work itself has a limit, before and after, and only an admin step has none, as it goes on by itself
+    assert_eq!(rig.limits.take(), [LIMIT, 0, LIMIT, 0, LIMIT, 0]);
     assert_eq!(seen, 2);
 }
 

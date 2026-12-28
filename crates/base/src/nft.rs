@@ -30,8 +30,10 @@ pub struct Table {
     pub family: String,
     pub name: String,
     pub chains: Vec<Chain>,
-    /// All of it, as nft writes it, without the numbers.
+    /// All of it, as nft writes it, without the numbers and without what is in `collected`.
     pub text: String,
+    /// What rules put into sets while they are at work: the line with which the set begins, and the lines of what is in it.
+    pub collected: Vec<(String, String)>,
     /// iptables or a program that is running has it in its hands.
     pub taken: bool,
 }
@@ -70,6 +72,26 @@ impl Table {
     /// Chains that decide what may pass there.
     pub fn filters<'a>(&'a self, hook: &'a str) -> impl Iterator<Item = &'a Chain> {
         self.chains.iter().filter(move |c| c.base.as_ref().is_some_and(|b| b.kind == "filter" && b.hook == hook))
+    }
+
+    /// All of it for nft, with this in the sets that rules put something into.
+    pub fn with(&self, collected: &[(String, String)]) -> String {
+        const HOLDS: &str = "\n\t\telements = {";
+        let mut text = String::new();
+        let mut set = None;
+        for line in self.text.lines() {
+            if line == "\t}"
+                && let Some((from, lines)) = set.take()
+                && !text[from..].contains(HOLDS)
+            {
+                text += lines;
+                text.push('\n');
+            }
+            set = collected.iter().find(|(head, _)| head == line).map(|(_, lines)| (text.len(), lines.as_str())).or(set);
+            text += line;
+            text.push('\n');
+        }
+        text
     }
 }
 
@@ -115,8 +137,8 @@ pub fn read(text: &str) -> Vec<Table> {
     let mut tables: Vec<Table> = vec![];
     // where the lines are that come now: in a table, and there in a chain
     let (mut inside, mut in_chain, mut warned) = (false, false, false);
-    // in one of the app's own sets, and there in the addresses that are counted at the moment: those are no part of the rules
-    let (mut counts, mut counted) = (false, false);
+    // in a set that rules put addresses into, and there in those addresses: they are no part of the rules. The app's own ones only count for a while.
+    let (mut set, mut counts, mut counted) = (String::new(), false, false);
     for line in text.lines() {
         let (bare, handle) = numbered(line);
         if !inside {
@@ -129,13 +151,21 @@ pub fn read(text: &str) -> Vec<Table> {
             continue;
         }
         let Some(table) = tables.last_mut() else { continue };
-        if bare.starts_with("\tset ") {
-            counts = bare.starts_with(&format!("\tset {COUNTS}"));
+        let ours = |set: &str| set.starts_with(&format!("\tset {COUNTS}"));
+        if !in_chain && (bare.starts_with("\tset ") || bare.starts_with("\tmap ")) {
+            set = bare.into();
+            counts = ours(&set);
         }
+        counts |= !in_chain && bare.starts_with("\t\tflags ") && bare.contains("dynamic");
         counts &= bare != "\t}";
         counted |= counts && bare.starts_with("\t\telements = {");
         if counted {
             counted = !bare.ends_with('}');
+            match table.collected.last_mut().filter(|(head, _)| *head == set) {
+                _ if ours(&set) => {}
+                Some((_, lines)) => *lines += &format!("\n{bare}"),
+                None => table.collected.push((set.clone(), bare.into())),
+            }
             continue;
         }
         table.text += "\n";
@@ -189,18 +219,24 @@ fn is_basic(text: &str) -> bool {
     lo || (text.starts_with("ct state") && !words(text).iter().any(|word| begins.contains(word)))
 }
 
+/// About new connections: they are named, or a "!=" is about all others.
+fn is_about_new(words: &[&str]) -> bool {
+    let not = words.windows(2).any(|w| w == ["state", "!="]);
+    words.contains(&"new") != not
+}
+
 /// Something can end here that would be let in further down. Not what is about broken connections or about an address. who: but if that is one of
 /// these.
 fn may_stop(text: &str, who: Option<&str>) -> bool {
     let words = words(text);
     let has = |word: &str| words.contains(&word);
-    let narrow = is_about_others(&words, who) || (has("ct") && has("state") && !has("new")) || text.contains("limit rate over");
+    let narrow = is_about_others(&words, who) || (has("ct") && has("state") && !is_about_new(&words)) || text.contains("limit rate over");
     ["drop", "reject", "goto", "queue"].into_iter().any(has) && !has("vmap") && !narrow
 }
 
-/// Only about some addresses, and not about these.
+/// Only about some addresses, and not about these. With a "!=" it is about all but a few.
 fn is_about_others(words: &[&str], who: Option<&str>) -> bool {
-    let named = words.contains(&"saddr") || words.contains(&"daddr");
+    let named = words.windows(2).any(|w| ["saddr", "daddr"].contains(&w[0]) && w[1] != "!=");
     named && !who.is_some_and(|who| words.iter().any(|word| meet(word, who)))
 }
 
@@ -208,7 +244,8 @@ fn is_about_others(words: &[&str], who: Option<&str>) -> bool {
 fn may_end(table: &Table, text: &str, who: Option<&str>, deep: usize) -> bool {
     let words = words(text);
     let to = words.windows(2).find(|w| w[0] == "jump").map(|w| w[1]);
-    let narrow = is_about_others(&words, who);
+    let state = words.contains(&"ct") && words.contains(&"state");
+    let narrow = is_about_others(&words, who) || state && !is_about_new(&words);
     let ends = |name: &str| table.chains.iter().any(|c| c.name == name && c.rules.iter().any(|r| may_end(table, &r.text, who, deep + 1)));
     may_stop(text, who) || !narrow && deep < 8 && to.is_some_and(ends)
 }
@@ -237,9 +274,58 @@ fn is_let_in(table: &Table, chain: &Chain, fits: impl Fn(&str) -> bool) -> bool 
     lets(chain) || table.chains.iter().any(|to| leads(to) && lets(to))
 }
 
-/// Are the answers to the PC's own questions let in, here or in a chain that this one leads to?
+/// Is all kept out that no rule lets in? By the policy, or by a rule that is about everything.
+pub fn shuts(table: &Table, chain: &Chain) -> bool {
+    fn ends(table: &Table, chain: &Chain, deep: usize) -> bool {
+        chain.rules.iter().any(|r| {
+            let words = words(&r.text);
+            let mut left = &words[..];
+            if let ["log", "prefix", _, rest @ ..] | ["log", rest @ ..] = left {
+                left = rest;
+            }
+            if let ["counter", "packets", _, "bytes", _, rest @ ..] | ["counter", rest @ ..] = left {
+                left = rest;
+            }
+            match left {
+                ["drop" | "reject", ..] => true,
+                ["jump" | "goto", to, ..] => deep < 8 && table.chains.iter().any(|c| c.name == *to && ends(table, c, deep + 1)),
+                _ => false,
+            }
+        })
+    }
+    chain.base.as_ref().is_some_and(|b| b.drops) || ends(table, chain, 0)
+}
+
+/// Are the answers to the PC's own questions let in, here or in a chain that this one leads to? A rule for one port doesn't do that.
 pub fn lets_answers_in(table: &Table, chain: &Chain) -> bool {
-    is_let_in(table, chain, |text| text.contains("established"))
+    const MAY: [&str; 16] = [
+        "ct",
+        "state",
+        "established",
+        "related",
+        "new",
+        "untracked",
+        "invalid",
+        "vmap",
+        "{",
+        "}",
+        ":",
+        "accept",
+        "drop",
+        "counter",
+        "comment",
+        "\"\"",
+    ];
+    let bare = |word: &&str| MAY.contains(word) || ["packets", "bytes"].contains(word) || word.bytes().all(|b| b.is_ascii_digit());
+    is_let_in(table, chain, |text| text.starts_with("ct state ") && text.contains("established") && words(text).iter().all(bare))
+}
+
+/// Do the messages come through with which computers and the router find each other over IPv6? A rule can also let in nothing but ping.
+fn lets_neighbours_in(table: &Table, chain: &Chain, out: bool) -> bool {
+    let all = ["nd-neighbor-solicit", "nd-neighbor-advert", "nd-router-advert"];
+    let about = |text: &str| ["ipv6-icmp", "icmpv6 "].iter().any(|name| text.contains(name)) && !["saddr", "daddr"].iter().any(|w| text.contains(w));
+    let named = |text: &str| text.contains("icmpv6 type") || text.contains("icmpv6 code");
+    all[..if out { 2 } else { 3 }].iter().all(|kind| is_let_in(table, chain, |text| about(text) && (!named(text) || words(text).contains(kind))))
 }
 
 /// What has to be let through where all else is dropped, and isn't yet: answers, what the PC says to itself, and for IPv6 the messages with which
@@ -253,7 +339,7 @@ pub fn basics(table: &Table, chain: &Chain, out: bool) -> Vec<&'static str> {
     if !is_let_in(table, chain, |text| cards.iter().any(|card| text.contains(card))) {
         found.push(if out { "oif \"lo\" accept" } else { "iif \"lo\" accept" });
     }
-    if table.family != "ip" && !is_let_in(table, chain, |text| text.contains("ipv6-icmp") || text.contains("icmpv6 ")) {
+    if table.family != "ip" && !lets_neighbours_in(table, chain, out) {
         found.push("meta l4proto ipv6-icmp accept");
     }
     found
@@ -262,6 +348,105 @@ pub fn basics(table: &Table, chain: &Chain, out: bool) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A table with these rules in the chain for what comes in, which lets all else through.
+    fn with(rules: &[&str]) -> Table {
+        let rules: String = rules.iter().enumerate().map(|(n, rule)| format!("\t\t{rule} # handle {}\n", n + 10)).collect();
+        let head = "table inet filter { # handle 1\n\tchain input { # handle 1\n\t\ttype filter hook input priority filter; policy accept;\n";
+        read(&format!("{head}{rules}\t}}\n}}\n")).remove(0)
+    }
+
+    #[test]
+    fn a_narrow_rule_is_no_rule_for_all() {
+        let answers = "ct state established,related accept";
+        let (lo, find) = ("iif \"lo\" accept", "meta l4proto ipv6-icmp accept");
+        let needs = |rules: &[&str]| {
+            let table = with(rules);
+            basics(&table, &table.chains[0], false)
+        };
+        assert_eq!(needs(&["tcp dport 22 ct state new,established accept", "ct state established tcp sport 443 accept"]), [answers, lo, find]);
+        assert_eq!(needs(&["ct state { established, related } counter packets 5 bytes 9 accept comment \"x y\"", lo]), [find]);
+        assert_eq!(needs(&["ct state vmap { established : accept, related : accept, invalid : drop }", lo]), [find]);
+        for (rule, enough) in [
+            ("icmpv6 type echo-request accept", false),
+            ("icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert } accept", false),
+            ("icmpv6 type { nd-neighbor-solicit, nd-router-advert, nd-neighbor-advert } accept", true),
+            ("ip6 nexthdr ipv6-icmp accept", true),
+            ("meta l4proto { icmp, ipv6-icmp } accept", true),
+            ("ip6 saddr fe80::/10 ip6 nexthdr ipv6-icmp accept", false),
+        ] {
+            assert_eq!(needs(&[answers, lo, rule]).is_empty(), enough, "{rule}");
+        }
+        let three = ["icmpv6 type nd-neighbor-solicit accept", "icmpv6 type nd-neighbor-advert accept", "icmpv6 type nd-router-advert accept"];
+        assert!(needs(&[&[answers, lo], &three[..]].concat()).is_empty());
+    }
+
+    #[test]
+    fn rules_about_all_but_a_few() {
+        for (rule, stops) in [
+            ("ip saddr != 192.168.1.0/24 drop", true),
+            ("ip saddr 192.0.2.7 drop", false),
+            ("ip saddr 192.0.2.7 tcp dport != 22 drop", false),
+            ("ct state != { established, related } drop", true),
+            ("ct state != new drop", false),
+            ("ct state invalid drop", false),
+            ("ct state new drop", true),
+        ] {
+            let table = with(&[rule]);
+            assert_eq!(before_the_end(&table, &table.chains[0], None).is_some(), stops, "{rule}");
+        }
+    }
+
+    #[test]
+    fn what_shuts_a_chain() {
+        for (rule, shut) in [
+            ("drop", true),
+            ("counter packets 1 bytes 2 drop comment \"the rest\"", true),
+            ("log prefix \"x: \" drop", true),
+            ("reject with icmpx port-unreachable", true),
+            ("tcp dport 22 drop", false),
+            ("ct state invalid drop", false),
+            ("accept", false),
+        ] {
+            let table = with(&["tcp dport 80 accept", rule]);
+            assert_eq!(shuts(&table, &table.chains[0]), shut, "{rule}");
+        }
+    }
+
+    /// What a rule does to broken connections doesn't stop a new one.
+    #[test]
+    fn a_chain_for_broken_connections() {
+        for (rule, stops) in [("ct state invalid jump bad", false), ("ct state != established jump bad", true), ("jump bad", true)] {
+            let mut table = with(&[rule]);
+            table.chains.push(Chain { name: "bad".into(), base: None, rules: vec![Rule { text: "drop".into(), handle: 40 }] });
+            assert_eq!(before_the_end(&table, &table.chains[0], None).is_some(), stops, "{rule}");
+        }
+    }
+
+    /// Addresses that a rule has put into a set aren't a change of the rules, and still they aren't lost.
+    #[test]
+    fn a_set_that_a_rule_fills() {
+        let with = |elements: &str| {
+            format!(
+                "table inet filter {{ # handle 1\n\tset guess {{ # handle 2\n\t\ttype ipv4_addr\n\t\tflags dynamic,timeout\n\t\ttimeout 5m\n{elements}\t}}\n\n\
+                 \tset mine {{ # handle 3\n\t\ttype ipv4_addr\n\t\telements = {{ 192.0.2.1 }}\n\t}}\n\n\
+                 \tset crew-4-1 {{ # handle 4\n\t\ttype ipv4_addr\n\t\tflags dynamic,timeout\n\t\telements = {{ 192.0.2.9 }}\n\t}}\n}}\n"
+            )
+        };
+        let two = "\t\telements = { 203.0.113.9 timeout 5m,\n\t\t\t     203.0.113.10 timeout 5m }\n";
+        let (full, empty) = (&read(&with(two))[0], &read(&with(""))[0]);
+        assert_eq!(full.text, empty.text);
+        assert!(full.text.contains("{ 192.0.2.1 }") && !full.text.contains("203.0.113") && !full.text.contains("192.0.2.9"));
+        assert_eq!(full.collected, [("\tset guess {".to_string(), two.trim_end().to_string())]);
+        assert_eq!(
+            empty.with(&full.collected),
+            with(two).replace("\t\telements = { 192.0.2.9 }\n", "").lines().map(|l| numbered(l).0.to_string() + "\n").collect::<String>()
+        );
+        assert_eq!(empty.with(&[]), empty.text.clone() + "\n");
+        // a set of this name that somebody fills by hand by now
+        let by_hand = [("\tset mine {".to_string(), "\t\telements = { 192.0.2.2 }".to_string())];
+        assert_eq!(empty.with(&by_hand), empty.text.clone() + "\n");
+    }
 
     const RULES: &str = "table inet filter { # handle 1
 \tset blocked { # handle 3

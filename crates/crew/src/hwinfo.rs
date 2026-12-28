@@ -34,7 +34,7 @@ pub use export::{HIDDEN, Scrubber, report, scrub};
 pub use graphics::{drawing_page, graphics_pages, has_sleeping_card, is_asleep};
 pub use kernel::kernel_pages;
 pub use machine::{board_pages, cpu_pages, start_page, system_pages};
-pub use memory::{Slot, filled, meminfo, memory_pages, memory_slots};
+pub use memory::{Slot, SwapPlace, filled, meminfo, memory_pages, memory_slots, swap_places};
 pub use screens::{display_pages, read_edid};
 pub use sensors::{Sensor, Sensors, missing_sensors};
 

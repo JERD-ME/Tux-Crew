@@ -12,7 +12,7 @@ use crate::step::Mark;
 use crate::system::{Pm, System, own_battery};
 use crate::tasks::{self, Names, Reader};
 use crate::text::human;
-use crate::{checks, clock, confine, crashes, drivers, energy, live, netcheck, overview, power, sound, startup, tr};
+use crate::{checks, clock, codecs, confine, crashes, drivers, energy, live, netcheck, overview, power, sound, startup, tr};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Trouble {
@@ -24,6 +24,7 @@ pub enum Trouble {
     Bluetooth,
     DiskFull,
     Crashes,
+    Videos,
     Graphics,
     Updates,
     Hot,
@@ -32,6 +33,8 @@ pub enum Trouble {
 
 /// Percent of the whole processor from which on a program is worth a word, and of the memory.
 const BUSY: f64 = 15.0;
+/// The same of one of its threads. Something that is stuck in a loop never needs more than one.
+const BUSY_ONE: f64 = 85.0;
 const LARGE: f64 = 0.25;
 /// Share of time (percent) in which programs waited for memory or for a disk.
 const WAITED: f64 = 10.0;
@@ -44,6 +47,7 @@ pub fn troubles(pc: &Pc) -> Vec<Trouble> {
         T::NoInternet,
         T::NoSound,
         T::NoMicrophone,
+        T::Videos,
         T::Crashes,
         T::DiskFull,
         T::Updates,
@@ -72,6 +76,7 @@ impl Trouble {
             Trouble::Bluetooth => tr!("Bluetooth doesn't connect"),
             Trouble::DiskFull => tr!("The disk is full"),
             Trouble::Crashes => tr!("A program crashes or doesn't start"),
+            Trouble::Videos => tr!("Videos don't play"),
             Trouble::Graphics => tr!("The screen flickers, or games are slow"),
             Trouble::Updates => tr!("Updates don't work"),
             Trouble::Hot => tr!("It gets hot or loud"),
@@ -111,12 +116,13 @@ impl Trouble {
                 one(tr!("Memory"), |pc, _| memory(pc)),
                 drivers(),
             ],
+            Trouble::Videos => vec![Look::new(tr!("Video codecs"), codecs::look), drivers()],
             Trouble::Graphics => vec![drivers(), one(tr!("Desktop"), |pc, _| session(pc)), busy(), heat(), profile()],
             Trouble::Updates => vec![
                 one(tr!("Updates and packages (can take a minute)"), |pc, system| Some(checks::check_packages(pc, system))),
                 one(tr!("Other package managers"), in_use),
                 disk(),
-                one(tr!("Date and time"), |pc, _| Some(time(pc))),
+                one(tr!("Date & Time"), |pc, _| Some(time(pc))),
                 Look::new(tr!("Network"), |pc, system| {
                     let (looks, verdict) = netcheck::looks();
                     let found: Vec<Report> = looks.into_iter().flat_map(|look| (look.run)(pc, system)).collect();
@@ -139,10 +145,13 @@ fn verdict(trouble: Trouble, found: &[Report]) -> Option<Report> {
         [_] if found.len() == 1 => return None,
         [] => {
             let next = match trouble {
-                Trouble::NoSound => tr!(
+                Trouble::NoSound if found.iter().all(|r| !r.unknown) => tr!(
                     "The sound system looks right. If you still hear nothing, look at the cable, the switch and the volume of the loudspeakers, or choose another device below."
                 ),
                 Trouble::DiskFull if found.iter().all(|r| !r.unknown) => tr!("The disk isn't full. If a program says so, it can mean its own limit."),
+                Trouble::Videos if found.iter().all(|r| !r.unknown) => tr!(
+                    "The codecs are here. If only one website doesn't play, load it again or try another browser. Films that you pay for often need copy protection (DRM), which Firefox asks about and has a switch for in its settings."
+                ),
                 _ => tr!("Nothing here explains it. If you ask in a forum, the help report has what others need to know about your PC."),
             };
             Report::new(title, Mark::Info, next).go("HELP REPORT")
@@ -174,23 +183,37 @@ fn programs(pc: &Pc, wait: bool) -> Vec<Report> {
     names.learn(pc, running.iter().map(|t| t.unit.as_str()));
     let groups = tasks::arrange(running, &names, pc.uid);
     let whole = memory_of(pc).map_or(0, |m| m.whole);
-    vec![judge(groups.iter().map(|g| (g.title.clone(), g.cpu(), g.memory())).collect(), whole)]
+    let used =
+        |g: &tasks::Group| Used { name: g.title.clone(), cpu: g.cpu(), most: g.tasks.iter().map(|t| t.cpu).fold(0.0, f64::max), memory: g.memory() };
+    vec![judge(groups.iter().map(used).collect(), whole, tasks::cores())]
 }
 
-fn judge(mut all: Vec<(String, f64, u64)>, whole: u64) -> Report {
+struct Used {
+    name: String,
+    /// Percent of the whole processor.
+    cpu: f64,
+    /// The same, but only of the one process that needs the most.
+    most: f64,
+    memory: u64,
+}
+
+/// whole: the memory. threads: how many the processor has.
+fn judge(mut all: Vec<Used>, whole: u64, threads: f64) -> Report {
     let title = tr!("Programs");
-    all.sort_by(|a, b| b.1.total_cmp(&a.1));
+    all.sort_by(|a, b| b.cpu.total_cmp(&a.cpu));
     let mut lines = vec![tr!("What uses the processor most:")];
-    lines.extend(all.iter().take(8).map(|(name, cpu, memory)| format!("  {name}: {cpu:.0} %, {}", human(*memory))));
-    let busy: Vec<String> = all.iter().filter(|p| p.1 >= BUSY).map(|(name, cpu, _)| format!("{name} ({cpu:.0} %)")).collect();
-    all.sort_by_key(|p| std::cmp::Reverse(p.2));
+    lines.extend(all.iter().take(8).map(|p| format!("  {}: {:.0} %, {}", p.name, p.cpu, human(p.memory))));
+    let one = |p: &Used| p.most * threads >= BUSY_ONE;
+    let in_words = |p: &Used| match p.cpu >= BUSY {
+        true => format!("{} ({:.0} %)", p.name, p.cpu),
+        false => tr!("{name} (one of {n} threads all the time)", name = p.name, n = format!("{threads:.0}")),
+    };
+    let busy: Vec<String> = all.iter().filter(|p| p.cpu >= BUSY || one(p)).map(in_words).collect();
+    all.sort_by_key(|p| std::cmp::Reverse(p.memory));
     lines.extend([String::new(), tr!("What uses the most memory:")]);
-    lines.extend(all.iter().take(8).map(|(name, _, memory)| format!("  {name}: {}", human(*memory))));
-    let large: Vec<String> = all
-        .iter()
-        .filter(|p| whole > 0 && p.2 as f64 >= whole as f64 * LARGE)
-        .map(|(name, _, memory)| format!("{name} ({})", human(*memory)))
-        .collect();
+    lines.extend(all.iter().take(8).map(|p| format!("  {}: {}", p.name, human(p.memory))));
+    let large: Vec<String> =
+        all.iter().filter(|p| whole > 0 && p.memory as f64 >= whole as f64 * LARGE).map(|p| format!("{} ({})", p.name, human(p.memory))).collect();
     let (mark, words) = match (busy.is_empty(), large.is_empty()) {
         (true, true) => (Mark::Ok, tr!("None keeps the processor busy right now")),
         (false, _) => (Mark::Warn, tr!("These keep the processor busy: {names}", names = busy.join(", "))),
@@ -322,7 +345,7 @@ fn in_use(pc: &Pc, system: &System) -> Option<Report> {
 }
 
 fn time(pc: &Pc) -> Report {
-    let title = tr!("Date and time");
+    let title = tr!("Date & Time");
     let now = clock::read(pc);
     let report = match now.ntp {
         // updates fail then as well
@@ -331,7 +354,7 @@ fn time(pc: &Pc) -> Report {
         Some(false) => Report::new(title, Mark::Info, tr!("The clock isn't set over the network. When it is wrong, secure connections fail")),
         None => Report::new(title, Mark::Info, tr!("Not known")),
     };
-    report.go("DATE AND TIME")
+    report.go("DATE & TIME")
 }
 
 fn awake(pc: &Pc) -> Vec<Report> {
@@ -354,7 +377,7 @@ mod tests {
         let pc = Pc::pretend(top.path());
         (top, pc)
     }
-    const ALL: [Trouble; 12] = {
+    const ALL: [Trouble; 13] = {
         use Trouble as T;
         [
             T::Slow,
@@ -365,6 +388,7 @@ mod tests {
             T::Bluetooth,
             T::DiskFull,
             T::Crashes,
+            T::Videos,
             T::Graphics,
             T::Updates,
             T::Hot,
@@ -376,7 +400,7 @@ mod tests {
     fn only_troubles_that_this_pc_can_have() {
         let (_top, pc) = pc();
         let here = troubles(&pc);
-        assert!(!here.contains(&Trouble::Battery) && !here.contains(&Trouble::Bluetooth) && here.len() == 10);
+        assert!(!here.contains(&Trouble::Battery) && !here.contains(&Trouble::Bluetooth) && here.len() == 11);
         pc.put("/sys/class/power_supply/BAT0/type", "Battery\n");
         pc.put("/sys/class/power_supply/BAT0/present", "1\n");
         assert!(troubles(&pc).contains(&Trouble::Battery));
@@ -419,6 +443,9 @@ mod tests {
         let end = |r: Report| verdict(Trouble::DiskFull, &[r, Report::new("b", Mark::Ok, "")]).unwrap().summary;
         assert!(end(Report::new("a", Mark::Ok, "")).starts_with("The disk isn't full."));
         assert!(!end(Report::unknown("a", "")).starts_with("The disk isn't full."));
+        let sound = |r: Report| verdict(Trouble::NoSound, &[r, Report::new("b", Mark::Ok, "")]).unwrap().summary;
+        assert!(sound(Report::new("a", Mark::Ok, "")).starts_with("The sound system looks right."));
+        assert!(!sound(Report::unknown("a", "")).starts_with("The sound system looks right."));
         let (_top, pc) = pc();
         pc.put("/run/systemd/system/x", "");
         let say = |right: &str| {
@@ -431,12 +458,20 @@ mod tests {
     #[test]
     fn what_uses_the_pc() {
         let gb = 1u64 << 30;
-        let say = |list: &[(&str, f64, u64)]| judge(list.iter().map(|(n, c, m)| (n.to_string(), *c, *m)).collect(), 16 * gb);
+        let on = |threads: f64, list: &[(&str, f64, u64)]| {
+            // two processes each, and one of them does nearly all
+            let used = |(name, cpu, memory): &(&str, f64, u64)| Used { name: name.to_string(), cpu: *cpu, most: cpu * 0.97, memory: *memory };
+            judge(list.iter().map(used).collect(), 16 * gb, threads)
+        };
+        let say = |list: &[(&str, f64, u64)]| on(4.0, list);
         let calm = say(&[("Files", 1.0, gb), ("Browser", 8.0, 3 * gb)]);
         assert_eq!(calm.status, Mark::Ok);
         assert!(calm.details.starts_with("What uses the processor most:\n  Browser: 8 %, 3.0 GB\n  Files: 1 %"), "{}", calm.details);
         let busy = say(&[("Files", 1.0, gb), ("Game", 42.4, 3 * gb), ("Index", 15.0, gb)]);
         assert_eq!((busy.status, busy.summary), (Mark::Warn, "These keep the processor busy: Game (42 %), Index (15 %)".into()));
+        // in a loop on one thread, which isn't much of the whole
+        let stuck = on(16.0, &[("Files", 5.0, gb), ("Index", 6.2, gb)]);
+        assert_eq!((stuck.status, stuck.summary), (Mark::Warn, "These keep the processor busy: Index (one of 16 threads all the time)".into()));
         let large = say(&[("Browser", 2.0, 5 * gb)]);
         assert_eq!((large.status, large.summary), (Mark::Info, "These use a lot of memory: Browser (5.0 GB)".into()));
     }

@@ -69,11 +69,15 @@ pub(crate) fn ask_dnf(pc: &Pc, more: &[&str]) -> Option<Waiting> {
     Some(Waiting { names: dnf_answer(said.code, said.out.trim())?, lacks: GONE.is_match(&said.errors) || GONE.is_match(&said.out) })
 }
 
+/// zypper ends with this when it left out a source that it couldn't read. What it says of the others is right.
+pub(crate) const ZYPPER_SKIPPED: i32 = 106;
+
 /// Names of waiting system updates, with their new versions. None when that can't be found out without a password.
 pub fn pending_updates(pc: &Pc, pm: Pm) -> Option<Waiting> {
     if pm == Pm::Dnf {
         return ask_dnf(pc, &[]);
     }
+    let mut lacks = false;
     let names = match pm {
         Pm::Apt => {
             looked(pc)?;
@@ -97,11 +101,12 @@ pub fn pending_updates(pc: &Pc, pm: Pm) -> Option<Waiting> {
                 let cells: Vec<&str> = line.split('|').map(str::trim).collect();
                 Some(format!("{} {}", cells.get(2)?, cells.get(4)?))
             };
-            (code == 0).then(|| out.lines().filter(|line| line.starts_with("v ")).filter_map(row).collect())
+            lacks = code == ZYPPER_SKIPPED;
+            (code == 0 || lacks).then(|| out.lines().filter(|line| line.starts_with("v ")).filter_map(row).collect())
         }
         Pm::Dnf | Pm::None => None,
     };
-    Some(Waiting { names: names?, lacks: false })
+    Some(Waiting { names: names?, lacks })
 }
 
 /// What the package manager says about its own records.
@@ -213,6 +218,8 @@ mod tests {
         let zypper = pc(&[("zypper --non-interactive --no-refresh list-updates", 0, table)]).0;
         assert_eq!(pending_updates(&zypper, Pm::Zypper), all(&["bash 5.2-2"]));
         assert_eq!(pending_updates(&zypper, Pm::None), None);
+        let some = pc(&[("zypper --non-interactive --no-refresh list-updates", 106, table)]).0;
+        assert_eq!(pending_updates(&some, Pm::Zypper), Some(Waiting { names: vec!["bash 5.2-2".into()], lacks: true }));
     }
 
     #[test]

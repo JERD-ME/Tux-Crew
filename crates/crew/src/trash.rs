@@ -230,7 +230,7 @@ fn empty(pc: &Pc, items: &[Item], staying: &[PathBuf], emit: &mut dyn Emit) -> i
             emit.line(&tr!("Trash emptied."));
             ended::DONE
         }
-        Counts { opened: 0, other: 0, .. } => ended::KEPT,
+        Counts { done: 0, opened: 0, other: 0, .. } => ended::KEPT,
         Counts { done: 1.., .. } => ended::PARTLY,
         Counts { opened: 1.., .. } => ended::BLOCKED,
         _ => ended::FAILED,
@@ -481,7 +481,7 @@ mod tests {
             }
         };
         home.keep(&[&format!("{FILES}/a/deep")]);
-        assert_eq!(run().0, ended::KEPT);
+        assert_eq!(run().0, ended::PARTLY);
         assert!(stays.exists() && !goes.exists());
         home.keep(&[".local/share/Trash"]);
         home.put(&format!("{FILES}/b"), "x");

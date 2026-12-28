@@ -1,7 +1,7 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! Saved sets of choices, each with a button that runs it, and the place to make or change one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crew::history::{self, Kind};
 use crew::profiles::{self, LONGEST, Profile};
@@ -52,6 +52,12 @@ impl Card {
         panel.name.clone_from(&name);
         Card { profile, name, panel, missing: vec![], about: String::new(), open: false, off: BTreeSet::new() }
     }
+
+    fn rename(&mut self, name: String) {
+        self.name = plain(&name);
+        self.panel.name.clone_from(&self.name);
+        self.profile.name = name;
+    }
 }
 
 /// What somebody wants with a card.
@@ -101,7 +107,13 @@ impl Profiles {
         };
         if !self.known || !now.iter().eq(self.cards.iter().map(|c| &c.profile)) {
             // otherwise what a profile did stays visible
+            let mut off: BTreeMap<String, BTreeSet<String>> =
+                std::mem::take(&mut self.cards).into_iter().map(|card| (card.profile.name, card.off)).collect();
             self.cards = now.into_iter().map(Card::new).collect();
+            for card in &mut self.cards {
+                card.off = off.remove(&card.profile.name).unwrap_or_default();
+                card.off.retain(|id| card.profile.steps.iter().any(|(step, _)| step == id));
+            }
         }
         (self.known, self.damaged) = (true, false);
         self.say_when(bridge);
@@ -392,9 +404,16 @@ impl Edit {
     fn save(&self, bridge: &mut Bridge, new: Profile) {
         let instead_of = (!self.old.name.is_empty()).then(|| self.old.name.clone());
         bridge.later(move |app| {
-            let name = plain(&new.name);
+            let (name, now) = (plain(&new.name), new.name.clone());
             let said = match profiles::put(&app.bridge.pc, new, instead_of.as_deref()) {
-                Ok(()) => tr!("\"{name}\" is saved.", name),
+                Ok(()) => {
+                    // the ticks that were taken away go with it to its new name
+                    let mut cards = app.pages.profiles.cards.iter_mut();
+                    if let Some(card) = cards.find(|card| Some(&card.profile.name) == instead_of.as_ref()) {
+                        card.rename(now);
+                    }
+                    tr!("\"{name}\" is saved.", name)
+                }
                 Err(x) => tr!("It couldn't be saved: {x}.", x),
             };
             app.go_to("PROFILES");

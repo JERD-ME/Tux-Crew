@@ -21,7 +21,7 @@ pub const MARK: u8 = 0x1d;
 const WHOLE: usize = 4000;
 
 /// Their answers can hold passwords, or what somebody has copied. Only the command is shown. A word stands anywhere in the command.
-const PRIVATE: [&[&str]; 17] = [
+const PRIVATE: [&[&str]; 18] = [
     &["cliphist"],
     &["gpaste-client"],
     &["copyq"],
@@ -37,6 +37,7 @@ const PRIVATE: [&[&str]; 17] = [
     &["podman", "ps", "json"],
     &["podman", "volume", "ls"],
     &["podman", "inspect", "{{json .}}"],
+    &["podman", "system", "df"],
     &["docker", "system", "df"],
     // who signed in, from where, and what somebody typed as a name by mistake
     &["journalctl", "SYSLOG_FACILITY=10"],
@@ -519,6 +520,7 @@ mod tests {
             &["busctl", "--user", "call", "org.kde.klipper", "/klipper"],
             &["/usr/bin/crontab", "-l"],
             &["dnf", "-q", "config-manager", "--dump", "*"],
+            &["podman", "system", "df", "-v"],
         ] {
             assert_eq!(Answer::of(command, &[b"RESTIC_PASSWORD=hunter2\n"]), Answer { private: true, ..Answer::default() }, "{command:?}");
         }

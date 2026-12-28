@@ -12,7 +12,7 @@ pub(super) const PLAY: u32 = 891_390;
 /// The first bytes of the kinds of this file. The newest one keeps the names apart, at the end.
 pub(super) const OLD: u32 = 0x0756_4427;
 const LATER: u32 = 0x0756_4428;
-pub(super) const NEW: u32 = 0x0756_4429;
+pub(crate) const NEW: u32 = 0x0756_4429;
 /// No app comes close to these.
 const LARGEST: u32 = 32 << 20;
 const NAMES: u64 = 64 << 20;
@@ -25,6 +25,20 @@ pub struct About {
     pub kind: String,
     /// "windows,linux"
     pub systems: String,
+    /// Where it keeps what Steam Cloud takes, for games that leave that to Steam.
+    pub saves: Vec<Saves>,
+}
+
+/// Files that belong to the player.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Saves {
+    /// The place that the path begins at, such as "gameinstall" or "LinuxXdgDataHome".
+    pub root: String,
+    pub path: String,
+    /// "*.sav"
+    pub pattern: String,
+    /// Also in the folders below.
+    pub deep: bool,
 }
 
 /// A version of Proton from Valve.
@@ -161,10 +175,32 @@ fn read_from(file: &mut (impl Read + Seek), wanted: &HashSet<u32>) -> Option<Kno
         if app == PLAY {
             known.offered = offered(info);
         } else if let Some(common) = info.at("common") {
-            let about = About { name: common.text("name"), kind: common.text("type").to_lowercase(), systems: common.text("oslist").to_lowercase() };
+            let (name, kind, systems) = (common.text("name"), common.text("type").to_lowercase(), common.text("oslist").to_lowercase());
+            let about = About { name, kind, systems, saves: info.at("ufs").map(saves).unwrap_or_default() };
             known.apps.insert(app, about);
         }
     }
+}
+
+/// Each place as it stands there, and once more as it is on Linux, where the game has another one for that.
+fn saves(cloud: &Value) -> Vec<Saves> {
+    let list = |name: &str| match cloud.at(name) {
+        Some(Value::Table(all)) => all.iter().map(|(_, one)| one).collect::<Vec<_>>(),
+        _ => vec![],
+    };
+    let mut found = vec![];
+    for file in list("savefiles") {
+        let deep = !matches!(file.text("recursive").as_str(), "" | "0");
+        let one = Saves { root: file.text("root"), path: file.text("path"), pattern: file.text("pattern"), deep };
+        for other in list("rootoverrides") {
+            let instead = other.text("useinstead");
+            if other.text("os").eq_ignore_ascii_case("linux") && other.text("root").eq_ignore_ascii_case(&one.root) && !instead.is_empty() {
+                found.push(Saves { root: instead, path: format!("{}/{}", other.text("addpath"), one.path), ..one.clone() });
+            }
+        }
+        found.push(one);
+    }
+    found
 }
 
 /// Those that run programs for Windows on Linux.
@@ -186,7 +222,7 @@ pub fn read(file: &Path, wanted: &HashSet<u32>) -> Option<Known> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::samples::{app, appinfo as made, play};
+    use super::super::samples::{app, appinfo as made, play, saved_in};
     use super::*;
 
     #[test]
@@ -203,11 +239,27 @@ mod tests {
             );
             let known = read_from(&mut std::io::Cursor::new(&file), &[440, 228_980, 77].into()).unwrap();
             assert_eq!(known.apps.len(), 2, "{kind:x}");
-            assert_eq!(known.apps[&440], About { name: "Hats".into(), kind: "game".into(), systems: "windows,linux".into() });
+            assert_eq!(known.apps[&440], About { name: "Hats".into(), kind: "game".into(), systems: "windows,linux".into(), ..About::default() });
             assert_eq!(known.apps[&228_980].kind, "tool");
             let offered: Vec<(&str, &str, u32)> = known.offered.iter().map(|o| (&o.id[..], &o.name[..], o.number)).collect();
             assert_eq!(offered, [("proton_experimental", "Proton Experimental", 1_493_710), ("proton_10", "Proton 10.0-3", 3_658_110)]);
         }
+    }
+
+    #[test]
+    fn where_the_saves_are() {
+        let file =
+            made(NEW, &[(440, saved_in("Hats", &[("WinMyDocuments", "My Games/Hats", "*.sav", true), ("gameinstall", "", "options.txt", false)]))]);
+        let known = read_from(&mut std::io::Cursor::new(&file), &[440].into()).unwrap();
+        let one = |root: &str, path: &str, pattern: &str, deep| Saves { root: root.into(), path: path.into(), pattern: pattern.into(), deep };
+        assert_eq!(
+            known.apps[&440].saves,
+            [
+                one("LinuxXdgDataHome", "hats/My Games/Hats", "*.sav", true),
+                one("WinMyDocuments", "My Games/Hats", "*.sav", true),
+                one("gameinstall", "", "options.txt", false)
+            ]
+        );
     }
 
     #[test]

@@ -78,7 +78,7 @@ fn everybody() -> String {
 }
 
 fn none_there() -> String {
-    tr!("No firewall is installed on this PC: ufw, firewalld and nftables weren't found.")
+    tr!("No firewall is installed on this PC: ufw, firewalld, nftables and iptables weren't found.")
 }
 
 fn in_zone(zone: &str) -> String {
@@ -88,7 +88,11 @@ fn in_zone(zone: &str) -> String {
 // ---------- the list ----------
 
 fn state(look: &Look) -> Thing<Rules> {
-    let on = if look.on { tr!("On") } else { tr!("Off") };
+    let on = match () {
+        () if look.unsure => tr!("Not known without your password"),
+        () if look.on => tr!("On"),
+        () => tr!("Off"),
+    };
     let start = &look.start;
     let cells = match look.kind {
         _ if !look.zone.is_empty() => [look.kind.title(), format!("{on}, {}", tr!("zone {zone}", zone = look.zone)), zone_note(&look.zone)],
@@ -101,7 +105,7 @@ fn state(look: &Look) -> Thing<Rules> {
     let more = if start.wrong.is_empty() { &look.text } else { &start.wrong };
     Thing::new("state", cells)
         .group(tr!("Now"))
-        .shade(if look.on && !look.is_open() { Shade::Plain } else { Shade::Fail })
+        .shade(if look.unsure || look.on && !look.is_open() { Shade::Plain } else { Shade::Fail })
         .more(more)
         .can(Item::State, can)
 }
@@ -246,7 +250,7 @@ fn note(look: &Look, hint: &str) -> String {
             "The file {path} only has tables with names that iptables or other programs use. This page only shows them: a change from here could break them.",
             path
         ),
-        () if !look.on => tr!("The firewall is off, so its rules don't count."),
+        () if !look.on && !look.unsure => tr!("The firewall is off, so its rules don't count."),
         () if !look.known => tr!("Its rules can only be read with your password."),
         () if list && path.is_empty() => {
             let gone = tr!("Nothing on this PC loads rules of iptables at its start, so these are gone then.");
@@ -267,6 +271,7 @@ fn offers(look: &Look) -> Vec<Act> {
     match look.kind {
         Kind::Own | Kind::None => return all,
         Kind::Nft | Kind::Iptables if !look.start.wrong.is_empty() || look.start.foreign => return all,
+        _ if look.unsure => return all,
         _ if !look.on => return vec![Act::On],
         _ if !look.known => return vec![Act::Off],
         Kind::Ufw => all.extend([Act::Open, Act::Block]),
@@ -287,14 +292,18 @@ fn offers(look: &Look) -> Vec<Act> {
 
 // ---------- changing something ----------
 
-/// Signing in from another computer goes through this rule.
+/// Signing in from another computer goes through this rule: "22/tcp", "20:30/tcp (v6)", "tcp 20-30, udp 53" or "OpenSSH".
 fn is_ssh(what: &str) -> bool {
-    let port: String = what.chars().take_while(char::is_ascii_digit).collect();
-    port == "22" || what.to_lowercase().contains("ssh")
-}
-
-fn locked_out() -> String {
-    tr!("If you are signed in from another computer right now, you may lock yourself out.")
+    let mut words = what.split([' ', ',']).filter(|word| !word.is_empty());
+    let mut before = "";
+    let among = |word: &str| {
+        let (first, last) = word.split_once(['-', ':']).unwrap_or((word, word));
+        matches!((first.parse::<u16>(), last.parse::<u16>()), (Ok(first), Ok(last)) if (first..=last).contains(&22))
+    };
+    words.any(|word| {
+        let (ports, protocol) = word.split_once('/').unwrap_or((word, std::mem::replace(&mut before, word)));
+        word.to_lowercase().contains("ssh") || among(ports) && !["udp", "sctp", "dccp"].contains(&protocol)
+    })
 }
 
 fn cut_off() -> String {
@@ -308,15 +317,6 @@ fn everybody_in() -> String {
 /// Stands out when there is something to warn of.
 fn careful(about: String, warn: &str) -> Part {
     if warn.is_empty() { about.into() } else { Part::Warn(format!("{about}\n{warn}")) }
-}
-
-/// What a zone does to a card or a network that comes into it.
-fn zone_warning(zone: &str, about: String) -> Part {
-    match zone {
-        "trusted" => Part::Warn(about), // its note says it
-        "drop" | "block" => careful(about, &locked_out()),
-        _ => about.into(),
-    }
 }
 
 fn short(text: &str) -> String {
@@ -352,6 +352,23 @@ fn anew() -> String {
 }
 
 impl Rules {
+    fn locked_out(&self) -> String {
+        let text = tr!("If you are signed in from another computer right now, you may lock yourself out.");
+        let guests = &self.near.guests;
+        if guests.is_empty() { text } else { format!("{text}\n{}", tr!("Signed in from another computer right now: {names}.", names = guests)) }
+    }
+
+    /// What a zone does to a card or a network that comes into it.
+    fn zone_warning(&self, zone: &str, about: String) -> Part {
+        let open = |one: &Zone| one.name == zone && one.target == Target::Accept;
+        let ssh = |rule: &Rule| rule.place == zone && is_ssh(&rule.what) && rule.how.is_some_and(|how| !how.blocks());
+        match zone {
+            "trusted" => Part::Warn(about), // its note says it
+            _ if self.seen.zones.iter().any(open) || self.seen.rules.iter().any(ssh) => about.into(),
+            _ => careful(about, &self.locked_out()),
+        }
+    }
+
     fn zone_names(&self) -> Names {
         same_names(&self.seen.zones.iter().map(|zone| zone.name.clone()).collect::<Vec<_>>()).collect()
     }
@@ -488,14 +505,17 @@ impl Rules {
             (None, Way::Out) => tr!("To everywhere."),
             (None, _) => tr!("From everywhere that can reach this PC. Behind a router that is usually only your own network."),
         });
+        if self.seen.kind == Kind::Firewalld && wish.verdict == Verdict::Limit {
+            about.push(tr!("Rules of the same zone that let it in without a limit go, or this one would do nothing."));
+        }
         if !kept {
             about.push(tr!("Only until the next start of the PC."));
         }
         let about = about.join("\n");
-        let shuts_ssh = block && wish.way == Way::In && (is_ssh(&asked.what) || asked.what.contains("tcp 22") || wish.about == About::Everything);
+        let shuts_ssh = block && wish.way == Way::In && (is_ssh(&asked.what) || wish.about == About::Everything);
         let cuts_off = block && wish.way == Way::Out && wish.about == About::Everything && asked.who.is_none();
         let warn = if shuts_ssh {
-            locked_out()
+            self.locked_out()
         } else if cuts_off {
             cut_off()
         } else {
@@ -598,7 +618,7 @@ impl Rules {
                 let rule = form.value("rule").trim();
                 firewall::rich(zone, rule, kept).map(|action| by_admin(action, tr!("Add this rule"), until(format!("{in_zone}\n{rule}"))))
             }
-            "card" => return Rules::put_card(zone, form.value("card")),
+            "card" => return self.put_card(zone, form.value("card")),
             "source" => {
                 let network = form.value("network").trim();
                 let about = tr!("All that comes from {network} is then up to the rules of the zone {zone}.", network, zone);
@@ -614,11 +634,11 @@ impl Rules {
         step.map_or_else(Next::Say, Next::from)
     }
 
-    fn put_card(zone: &str, card: &str) -> Next {
+    fn put_card(&self, zone: &str, card: &str) -> Next {
         let note = [zone_note(zone), tr!("All that comes in through this card is then up to the rules of this zone, also after the next start.")];
         let note = note.into_iter().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n");
         let title = tr!("Put {card} into the zone {zone}", card, zone);
-        by_admin(firewall::card(zone, card), title, zone_warning(zone, note)).into()
+        by_admin(firewall::card(zone, card), title, self.zone_warning(zone, note)).into()
     }
 
     // ---------- the chosen line ----------
@@ -652,9 +672,15 @@ impl Rules {
                     }
                     let mut all = vec![Verdict::Allow, Verdict::Deny];
                     all.extend((look.kind == Kind::Ufw).then_some(Verdict::Reject));
-                    let names = all.iter().map(|v| (capital(&How(*v, way).text()), v.word().to_string())).collect();
-                    let now = look.usual.iter().find(|u| u.way == way).map_or(Verdict::Allow, |u| u.verdict);
-                    fields.push(Field::choice(id, title, names).value(now.word()));
+                    let mut names: Names = all.iter().map(|v| (capital(&How(*v, way).text()), v.word().to_string())).collect();
+                    let mut now = look.usual.iter().filter(|u| u.way == way).map(|u| u.verdict);
+                    let first = now.next().unwrap_or(Verdict::Allow);
+                    // such as one answer for IPv4 and another one for IPv6
+                    let mixed = now.any(|other| other != first);
+                    if mixed {
+                        names.insert(0, (tr!("As it is, not everywhere the same"), String::new()));
+                    }
+                    fields.push(Field::choice(id, title, names).value(if mixed { "" } else { first.word() }));
                 }
                 if look.kind.list().is_some() && self.keeps() {
                     fields.push(keep_field());
@@ -697,7 +723,7 @@ impl Rules {
                 about.retain(|line| !line.is_empty());
                 let about = about.join("\n");
                 let title = if zone == look.zone { tr!("Change the log of the firewall") } else { tr!("Use the zone {zone}", zone) };
-                by_admin(action, title, if zone == look.zone { about.into() } else { zone_warning(zone, about) }).into()
+                by_admin(action, title, if zone == look.zone { about.into() } else { self.zone_warning(zone, about) }).into()
             }
             Item::State => match firewall::usual(look, &[], form.value("log")) {
                 Some(action) => {
@@ -720,13 +746,11 @@ impl Rules {
                 let about = tr!("All that no rule is about: {list}", list = words.collect::<Vec<_>>().join(", "));
                 let now = |way| look.usual.iter().find(|u| u.way == way).map(|u| u.verdict);
                 let new = |way| all.iter().find(|(one, _)| *one == way).map(|(_, verdict)| *verdict).filter(|v| Some(*v) != now(way));
-                let warn = match (new(Way::In), new(Way::Out)) {
-                    (Some(Verdict::Allow), _) => everybody_in(),
-                    (_, Some(Verdict::Deny | Verdict::Reject)) => cut_off(),
-                    (Some(_), _) => locked_out(),
-                    _ => String::new(),
-                };
-                by_admin(action, title, careful(about, &warn)).into()
+                let warn = [
+                    new(Way::In).map(|verdict| if verdict == Verdict::Allow { everybody_in() } else { self.locked_out() }),
+                    new(Way::Out).filter(|verdict| *verdict != Verdict::Allow).map(|_| cut_off()),
+                ];
+                by_admin(action, title, careful(about, &warn.into_iter().flatten().collect::<Vec<_>>().join("\n"))).into()
             }
             Item::Zone(zone) => {
                 let target = Target::ALL.into_iter().find(|t| t.word() == form.value("target")).unwrap_or_default();
@@ -737,12 +761,12 @@ impl Rules {
                 let title = tr!("Change what happens to all else");
                 let warn = match target {
                     Target::Accept => everybody_in(),
-                    Target::Drop | Target::Reject => locked_out(),
+                    Target::Drop | Target::Reject => self.locked_out(),
                     Target::Usual => String::new(),
                 };
                 by_admin(zone.change(target), title, careful(about, &warn)).into()
             }
-            Item::Card(_, card) => Rules::put_card(form.value("zone"), card),
+            Item::Card(_, card) => self.put_card(form.value("zone"), card),
             Item::Rule(Rule { mine: Some(mine), .. }) => match mine.replace(look.kind, form.value("rule")) {
                 Ok(action) => self.listed(action, tr!("Change this rule"), true, true),
                 Err(why) => Next::Say(why),
@@ -760,7 +784,7 @@ impl Rules {
                     return self.listed(action, title, true, true);
                 }
                 let note = if is_ssh(&rule.what) && !rule.how.is_some_and(How::blocks) {
-                    Part::Warn(locked_out())
+                    Part::Warn(self.locked_out())
                 } else if rule.how.is_some_and(How::blocks) {
                     Part::Warn(tr!("This rule blocks something. Without it, that may come through."))
                 } else {
@@ -828,6 +852,11 @@ impl Tool for Rules {
         Some(firewall::LOOK.into())
     }
 
+    /// Whether nftables or iptables is on is a matter of the rules at work. Their services neither start nor stop when they are turned on or off.
+    fn wants_rest(&self) -> bool {
+        self.seen.kind.list().is_some()
+    }
+
     fn read(&self) -> Read<Rules> {
         let all_zones = self.all_zones;
         Box::new(move |work, secret| {
@@ -841,7 +870,7 @@ impl Tool for Rules {
             let near = Near {
                 network: firewall::own_network(&work.pc).unwrap_or_default(),
                 cards: firewall::cards(&work.pc),
-                guests: if look.kind.list().is_some() { repairs::guests(&work.pc).into_iter().collect::<Vec<_>>().join(", ") } else { String::new() },
+                guests: repairs::guests(&work.pc).into_iter().collect::<Vec<_>>().join(", "),
             };
             let hint = match work.system.pm {
                 pm @ Pm::Dnf => install_hint(pm, &[(pm, "iptables-services")]),
@@ -892,8 +921,9 @@ impl Tool for Rules {
                 Some(action) => {
                     let title = if self.seen.on { tr!("Load the rules at every start") } else { tr!("Turn on the firewall") };
                     // iptables takes what is at work, and nftables what is in its file
-                    let writes = self.seen.start.empty || kind == Kind::Iptables && self.seen.is_loose();
-                    self.listed(action, title, !self.seen.on, writes.then_some(true))
+                    let others = self.seen.is_loose();
+                    let writes = self.seen.start.empty || kind == Kind::Iptables && others;
+                    self.listed(action, title, !self.seen.on || kind == Kind::Nft && others, writes.then_some(true))
                 }
                 None => Next::Later(Box::new(|pc| repairs::firewall(pc).ok_or_else(none_there))),
             },
@@ -935,6 +965,23 @@ impl Tool for Rules {
             Act::Open | Act::Block => self.new_rule(form, act == Act::Block),
             Act::More => self.more(form),
             _ => item.map_or(Next::Nothing, |item| self.change(item, form)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_ssh;
+
+    #[test]
+    fn port_22_in_a_range() {
+        for what in
+            ["22/tcp", "22", "22,80/tcp", "20:30/tcp (v6)", "192.0.2.1 1:1024/tcp on eth0", "tcp 80, tcp 20-30", "20-30/tcp", "OpenSSH", "ssh"]
+        {
+            assert!(is_ssh(what), "{what}");
+        }
+        for what in ["22/udp", "udp 22", "udp 20-30, tcp 80", "2222/tcp", "23:30/tcp", "192.168.22.22", "Everything", "", "80/tcp"] {
+            assert!(!is_ssh(what), "{what}");
         }
     }
 }

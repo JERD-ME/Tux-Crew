@@ -42,9 +42,9 @@ pub fn tlp(pc: &Pc) -> Option<Tlp> {
     Some(Tlp { on: get("State") == "enabled" && service, mode: Some(get("Mode")).filter(|mode| mode != "unknown").unwrap_or_default() })
 }
 
-/// Is the service that cools Intel processors on? None: it isn't installed.
+/// Is the service that cools Intel processors on? None: it isn't installed, or only systemd could say.
 pub fn thermald(pc: &Pc) -> Option<bool> {
-    pc.have("thermald").then(|| has_systemd(pc) && pc.run_for(10.0, ["systemctl", "is-active", "thermald.service"]).0 == 0)
+    (pc.have("thermald") && has_systemd(pc)).then(|| pc.run_for(10.0, ["systemctl", "is-active", "thermald.service"]).0 == 0)
 }
 
 /// A program that keeps the PC from sleeping or the screen from turning off.

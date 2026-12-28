@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::drm::{self, Use};
-use crate::hwinfo::{self, Page, Pci, folder, grouped, joined, name_of, number, text};
+use crate::hwinfo::{self, Page, Pci, folder, grouped, joined, name_of, number, swap_places, text};
 use crate::nvml::{self, Card};
 use crate::pc::Pc;
 use crate::tasks::Task;
@@ -35,6 +35,7 @@ pub enum Kind {
     Gpu,
     Disk,
     Network,
+    Swap,
     Fans,
     Battery,
 }
@@ -48,6 +49,7 @@ impl Kind {
             Kind::Gpu => "gpu",
             Kind::Disk => "disk",
             Kind::Network => "network",
+            Kind::Swap => "swap",
             Kind::Fans => "fans",
             Kind::Battery => "battery",
         }
@@ -56,7 +58,7 @@ impl Kind {
     /// Of a part with this key.
     pub fn of(key: &str) -> Option<Kind> {
         let word = key.split(' ').next().unwrap_or_default();
-        let all = [Kind::Cpu, Kind::Memory, Kind::Gpu, Kind::Disk, Kind::Network, Kind::Fans, Kind::Battery];
+        let all = [Kind::Cpu, Kind::Memory, Kind::Gpu, Kind::Disk, Kind::Network, Kind::Swap, Kind::Fans, Kind::Battery];
         all.into_iter().find(|kind| kind.word() == word)
     }
 }
@@ -69,7 +71,7 @@ pub struct Load {
     pub amount: f64,
     pub words: String,
     pub more: String,
-    /// 0: the graph fits itself to the highest amount.
+    /// 0: the graph fits itself to the highest amount, and to what is behind it.
     pub full: f64,
     /// The part of the amount that is drawn in another pattern, such as writing.
     pub second: f64,
@@ -78,6 +80,8 @@ pub struct Load {
     /// A graph that doesn't grow by itself, such as the last week. None in it: nothing was read then.
     pub past: Option<Vec<Option<f64>>>,
     pub behind: Option<Behind>,
+    /// Stands in the place of the graph when there is nothing to draw.
+    pub instead: String,
 }
 
 /// Another amount, which is drawn fainter behind the first one.
@@ -367,6 +371,7 @@ impl Meter {
         found.extend(self.graphics(pc, running));
         found.extend(self.disks(pc, chosen));
         found.extend(self.network(pc));
+        found.extend(swap(pc));
         let slow = match self.slow.take().filter(|(when, _)| now - when < SLOWLY) {
             Some(slow) => slow,
             None => (now, self.fans(pc).into_iter().chain(batteries(pc)).collect()),
@@ -664,15 +669,23 @@ impl Meter {
             };
             let mut part = Part::new(Kind::Network, &name, tr!("Network"), format!("{name}{kind}"));
             part.real = real;
-            let count = |way: &str| number_u64(&n.join(format!("statistics/{way}_bytes"))).unwrap_or(0);
+            let count = |way: &str| number_u64(&n.join(format!("statistics/{way}_bytes")));
             let (came, went) = (count("rx"), count("tx"));
-            let receiving = self.rate(pc, &format!("{name} in"), came as f64 / MB).unwrap_or(0.0);
-            let sending = self.rate(pc, &format!("{name} out"), went as f64 / MB).unwrap_or(0.0);
+            let mut speed = |way: &str, total: Option<u64>| {
+                let key = format!("{name} {way}");
+                // no answer isn't a 0: with the next one, everything since the start would have come at once
+                let now = match total {
+                    Some(total) => self.rate(pc, &key, total as f64 / MB),
+                    None => self.rates.get(&key).copied(),
+                };
+                now.unwrap_or(0.0)
+            };
+            let (receiving, sending) = (speed("in", came), speed("out", went));
             part.graphs.push(flow(tr!("Speed"), receiving, sending, (tr!("in {}"), tr!("out {}"))));
             part.add(tr!("Receiving"), format!("{} MB/s", pace(receiving)));
             part.add(tr!("Sending"), format!("{} MB/s", pace(sending)));
-            part.add(tr!("Received since start-up"), human(came));
-            part.add(tr!("Sent since start-up"), human(went));
+            part.add(tr!("Received since start-up"), came.map(human));
+            part.add(tr!("Sent since start-up"), went.map(human));
             parts.push(part);
         }
         parts.sort_by_key(|p| !p.real);
@@ -795,15 +808,47 @@ fn memory(pc: &Pc) -> Option<Part> {
     part.add(tr!("Cached files"), human(get("Cached") + get("Buffers") + get("SReclaimable")));
     part.add(tr!("Waits to be written to disk"), human(waiting));
     part.add(tr!("Allocated"), m.get("Committed_AS").map(|n| format!("{} ({})", human(*n), percent(share(*n, whole)))));
-    let swap = get("SwapTotal");
-    if swap > 0 {
-        let out = swap.saturating_sub(get("SwapFree"));
-        part.graphs.push(Load { more: size_of(out, swap), ..Load::share(tr!("Swap"), share(out, swap)) });
-        part.add(tr!("Swap in use"), size_of(out, swap));
+    let cached = available.saturating_sub(free).saturating_sub(waiting);
+    let rest = whole.saturating_sub(used).saturating_sub(waiting).saturating_sub(cached);
+    part.shares = vec![(tr!("In use"), used), (tr!("Changed"), waiting), (tr!("Cached"), cached), (tr!("Free"), rest)];
+    Some(part)
+}
+
+/// Where the memory goes when there isn't enough of it: how much of that place is in use, and how much there is.
+fn swap(pc: &Pc) -> Option<Part> {
+    let m = hwinfo::meminfo(pc);
+    let get = |name: &str| m.get(name).copied().unwrap_or(0);
+    let whole = *m.get("SwapTotal")?;
+    if whole == 0 {
+        let mut part = Part::new(Kind::Swap, "", tr!("Swap"), tr!("none"));
+        part.graphs.push(Load { full: 0.0, instead: tr!("This PC has no swap space."), ..Load::new(tr!("In use"), 0.0, String::new()) });
+        return Some(part);
     }
+    let used = whole.saturating_sub(get("SwapFree"));
+    let share = percent(100.0 * used as f64 / whole as f64);
+    let mut part = Part::new(Kind::Swap, "", tr!("Swap"), human(whole));
+    let behind = Behind {
+        amount: whole as f64,
+        words: tr!("allocated {size}", size = human(whole)),
+        about: tr!("The faint part is allocated swap space: all that is set up for it. It changes when swap space is turned on or off."),
+    };
+    let more = tr!("used {size}", size = human(used));
+    part.graphs.push(Load { more, full: 0.0, behind: Some(behind), ..Load::new(tr!("In use"), used as f64, share.clone()) });
+    part.add(tr!("In use"), format!("{} ({share})", human(used)));
+    part.add(tr!("Free"), human(whole - used));
+    part.add(tr!("Allocated"), human(whole));
     let (mut held, mut taken) = (get("Zswapped"), get("Zswap"));
-    for z in folder(&pc.path("/sys/block")).iter().filter(|z| name_of(z).starts_with("zram")) {
-        let stat: Vec<u64> = text(&z.join("mm_stat")).split_whitespace().map_while(|n| n.parse().ok()).collect();
+    for place in swap_places(pc) {
+        let size = size_of(place.used, place.size);
+        let zram = place.zram();
+        let words = match zram {
+            Some(_) => tr!("{size}, in the memory, but compressed", size = size),
+            None if place.file => tr!("{size}, in a file", size = size),
+            None => tr!("{size}, on a drive", size = size),
+        };
+        part.add(place.path.to_string_lossy().into_owned(), words);
+        let stat = zram.map(|name| text(&pc.path("/sys/block").join(name).join("mm_stat"))).unwrap_or_default();
+        let stat: Vec<u64> = stat.split_whitespace().map_while(|n| n.parse().ok()).collect();
         if let [original, _, used, ..] = stat[..] {
             (held, taken) = (held.saturating_add(original), taken.saturating_add(used));
         }
@@ -812,9 +857,6 @@ fn memory(pc: &Pc) -> Option<Part> {
         part.add(tr!("Compressed"), tr!("{size} in {size2}", size = human(held), size2 = human(taken)));
         part.add(tr!("Saved by that"), human(held.saturating_sub(taken)));
     }
-    let cached = available.saturating_sub(free).saturating_sub(waiting);
-    let rest = whole.saturating_sub(used).saturating_sub(waiting).saturating_sub(cached);
-    part.shares = vec![(tr!("In use"), used), (tr!("Changed"), waiting), (tr!("Cached"), cached), (tr!("Free"), rest)];
     Some(part)
 }
 
@@ -904,11 +946,11 @@ pub fn tiles(parts: &[Part]) -> Vec<Tile> {
     let mut out: Vec<Tile> = vec![];
     for part in parts {
         match part.kind {
-            Kind::Cpu | Kind::Memory | Kind::Gpu | Kind::Battery => {
+            Kind::Cpu | Kind::Memory | Kind::Gpu | Kind::Swap | Kind::Battery => {
                 let Some(first) = part.graphs.first().filter(|_| part.real) else { continue };
                 let more = if first.more.is_empty() { &part.note } else { &first.more };
                 let load = Load::new(part.title.clone(), first.amount, first.words.clone());
-                let load = Load { more: more.clone(), full: first.full, behind: first.behind.clone(), ..load };
+                let load = Load { more: more.clone(), full: first.full, behind: first.behind.clone(), instead: first.instead.clone(), ..load };
                 out.push(Tile { key: part.key.clone(), load, line: part.key.clone() });
             }
             Kind::Disk | Kind::Network if !out.iter().any(|t| t.line == part.kind.word()) => {
@@ -957,6 +999,7 @@ impl Library {
             Some(Kind::Gpu) => self.about_graphics(pc),
             Some(Kind::Disk) => about_disk(pc, name),
             Some(Kind::Network) => about_network(pc, name),
+            Some(Kind::Swap) => vec![(tr!("Swappiness"), pc.word("/proc/sys/vm/swappiness"))],
             Some(Kind::Battery) => {
                 let week = history(pc, name, 60);
                 let past = Some(week.iter().copied().map(Some).collect());
@@ -1037,17 +1080,15 @@ fn about_memory(pc: &Pc) -> Vec<(String, String)> {
 fn about_disk(pc: &Pc, name: &str) -> Vec<(String, String)> {
     let device = format!("/dev/{name}");
     let Some(page) = hwinfo::drive_pages(pc, None).into_iter().find(|p| p.value(None, "Device") == Some(&device)) else { return vec![] };
-    let wanted = ["Size", "Kind", "Firmware", "Serial number", "Device", "Removable", "PCIe link now", "PCIe link at most"];
+    let wanted = ["Size", "Kind", "Firmware", "Serial number", "Device", "Removable", "Holds the system", "PCIe link now", "PCIe link at most"];
     let first = Page { sections: page.sections.iter().take(1).cloned().collect(), ..page.clone() };
     let mut rows = some_rows(&first, |name| wanted.contains(&name));
     let place = pc.path("/sys/block").join(name);
     let wide = [place.join("wwid"), place.join("device/wwid")].iter().map(|f| text(f)).find(|t| !t.is_empty());
     rows.push((tr!("World wide name"), wide.unwrap_or_default()));
     let parts = page.sections.iter().filter(|s| s.title == "Partitions").flat_map(|s| &s.rows);
-    let parts: Vec<_> = parts.filter(|r| !r.name.ends_with(" UUID") && !r.name.ends_with(" label")).collect();
-    let system = parts.iter().any(|r| r.value.ends_with(", at /"));
-    rows.extend(parts.iter().map(|r| (r.name.clone(), r.value.clone())));
-    rows.push((tr!("Holds the system"), said(hwinfo::yes(system))));
+    let parts = parts.filter(|r| !r.name.ends_with(" UUID") && !r.name.ends_with(" label"));
+    rows.extend(parts.map(|r| (r.name.clone(), r.value.clone())));
     rows
 }
 
@@ -1693,7 +1734,7 @@ mod tests {
     }
 
     #[test]
-    fn memory_and_swap() {
+    fn memory_in_use() {
         let mut bench = Bench::whole();
         let info = "MemTotal: 1000000 kB\nMemFree: 200000 kB\nMemAvailable: 600000 kB\nBuffers: 1000 kB\nCached: 300000 kB\nDirty: 50000 kB\n\
                     SwapTotal: 400000 kB\nSwapFree: 300000 kB\nCommitted_AS: 700000 kB\nCommitLimit: 900000 kB\n";
@@ -1701,7 +1742,7 @@ mod tests {
         bench.put("/sys/block/zram0/mm_stat", "104857600 20000000 26214400 0 0 0 0 0 0");
         let found = bench.read();
         let memory = part(&found, "memory");
-        assert_eq!(words(memory), [("Utilization", "40%"), ("Swap", "25%")]);
+        assert_eq!(words(memory), [("Utilization", "40%")]);
         let first = tiles(&found).into_iter().find(|t| t.line == "memory").unwrap().load;
         for load in [&memory.graphs[0], &first] {
             let behind = load.behind.as_ref().unwrap();
@@ -1710,7 +1751,41 @@ mod tests {
         check(memory, &[("Allocated", "683.6 MB (70%)")]);
         let shares: Vec<(&str, u64)> = memory.shares.iter().map(|(name, n)| (name.as_str(), n >> 10)).collect();
         assert_eq!(shares, [("In use", 400_000), ("Changed", 50_000), ("Cached", 350_000), ("Free", 200_000)]);
-        check(memory, &[("Compressed", "100.0 MB in 25.0 MB"), ("Saved by that", "75.0 MB"), ("Swap in use", "97.7 MB of 390.6 MB")]);
+    }
+
+    /// How much there is counts, too: it changes when swap space is turned on or off.
+    #[test]
+    fn swap_in_use_and_allocated() {
+        let mut bench = Bench::whole();
+        let info = |whole: u64, free: u64| format!("MemTotal: 1000000 kB\nSwapTotal: {whole} kB\nSwapFree: {free} kB\n");
+        bench.put("/proc/meminfo", info(400_000, 300_000));
+        bench.put("/sys/block/zram0/mm_stat", "104857600 20000000 26214400 0 0 0 0 0 0");
+        bench.put("/sys/block/zram1/mm_stat", "104857600 20000000 26214400 0 0 0 0 0 0"); // holds something else
+        let table = "Filename\t\tType\tSize\tUsed\tPriority\n/dev/zram0 partition 200000 100000 100\n/dev/sda3 partition 100000 0 -2\n\
+                     /my\\040swap file 100000 0 -3\n";
+        bench.put("/proc/swaps", table);
+        let found = bench.read();
+        let swap = part(&found, "swap");
+        let first = tiles(&found).into_iter().find(|t| t.line == "swap").unwrap().load;
+        for load in [&swap.graphs[0], &first] {
+            let behind = load.behind.as_ref().unwrap();
+            assert_eq!((load.amount, behind.amount, load.full), (102_400_000.0, 409_600_000.0, 0.0));
+            assert_eq!((load.words.as_str(), load.more.as_str(), behind.words.as_str()), ("25%", "used 97.7 MB", "allocated 390.6 MB"));
+        }
+        check(swap, &[("In use", "97.7 MB (25%)"), ("Free", "293.0 MB"), ("Allocated", "390.6 MB")]);
+        check(swap, &[("Compressed", "100.0 MB in 25.0 MB"), ("Saved by that", "75.0 MB")]);
+        check(swap, &[("/dev/zram0", "97.7 MB of 195.3 MB, in the memory, but compressed"), ("/dev/sda3", "0 B of 97.7 MB, on a drive")]);
+        check(swap, &[("/my swap", "0 B of 97.7 MB, in a file")]);
+
+        bench.put("/proc/meminfo", info(800_000, 700_000));
+        assert_eq!(part(&bench.read(), "swap").graphs[0].behind.as_ref().unwrap().words, "allocated 781.2 MB");
+        bench.put("/proc/meminfo", info(0, 0));
+        let found = bench.read();
+        let swap = part(&found, "swap");
+        assert_eq!((swap.graphs.len(), swap.graphs[0].instead.as_str(), swap.figures.len()), (1, "This PC has no swap space.", 0));
+        assert_eq!(tiles(&found).into_iter().find(|t| t.line == "swap").unwrap().load.instead, "This PC has no swap space.");
+        bench.put("/proc/meminfo", "MemTotal: 1000000 kB\n");
+        assert!(!bench.read().iter().any(|p| p.kind == Kind::Swap), "nothing is known about it");
     }
 
     #[test]
@@ -1746,12 +1821,31 @@ mod tests {
         assert_eq!((tile.key.as_str(), tile.load.words.as_str()), ("network enp5s0", "2.5 MB/s")); // what goes through the tunnel isn't counted twice
     }
 
+    /// The card goes while it is read, or the kernel has no answer: that isn't a 0 from which everything since the start came at once.
+    #[test]
+    fn a_counter_without_an_answer() {
+        let mut bench = Bench::whole();
+        let speed = |found: &[Part]| words(part(found, "network enp5s0"))[0].1.to_string();
+        let count = |bench: &mut Bench, mb: u64| bench.put("/sys/class/net/enp5s0/statistics/rx_bytes", (mb * 1_000_000).to_string());
+        count(&mut bench, 5000);
+        bench.read();
+        count(&mut bench, 5004);
+        assert_eq!(speed(&bench.read()), "2.0 MB/s");
+        bench.put("/sys/class/net/enp5s0/statistics/rx_bytes", "");
+        assert_eq!(speed(&bench.read()), "2.0 MB/s", "as it was");
+        count(&mut bench, 5012);
+        assert_eq!(speed(&bench.read()), "2.0 MB/s", "8 MB in two readings");
+    }
+
     #[test]
     fn the_first_look() {
         let found = tiles(&Bench::whole().read());
         let shown: Vec<(&str, &str)> = found.iter().map(|t| (t.load.name.as_str(), t.key.as_str())).collect();
         let gpu = format!("gpu {}", fake::GPU);
-        assert_eq!(shown, [("CPU", "cpu"), ("Memory", "memory"), ("GPU", &gpu), ("Disk", "disk nvme0n1"), ("Network", "network enp5s0")]);
+        assert_eq!(
+            shown,
+            [("CPU", "cpu"), ("Memory", "memory"), ("GPU", &gpu), ("Disk", "disk nvme0n1"), ("Network", "network enp5s0"), ("Swap", "swap")]
+        );
         assert_eq!((found[2].load.words.as_str(), found[2].load.more.as_str()), ("3%", "1.5 GB of 12.0 GB, 41 °C"));
         assert_eq!(found[0].load.more, "3.48 GHz, 52 °C");
     }

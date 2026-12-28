@@ -79,7 +79,8 @@ fn used(pc: &Pc) -> Vec<(PathBuf, String)> {
     for file in own_entries(pc) {
         let Some(values) = startup::read(&file).map(|text| startup::values(&text)) else { continue };
         let name = values.get("Name").cloned().unwrap_or_default();
-        for word in ["Exec", "TryExec"].iter().filter_map(|key| values.get(*key)).flat_map(|line| words_of(line).unwrap_or_default()) {
+        let words = values.get("Exec").and_then(|line| words_of(line)).unwrap_or_default();
+        for word in words.into_iter().chain(values.get("TryExec").map(|name| name.trim().trim_matches('"').to_string())) {
             if word.starts_with('/') {
                 all.push((PathBuf::from(word), name.clone()));
             }
@@ -207,6 +208,13 @@ pub(crate) fn missing(pc: &Pc, line: &str) -> Option<String> {
     None
 }
 
+/// The same for what stands behind "TryExec": one program or its path, which can have blanks in it, and no command.
+pub(crate) fn missing_to_try(pc: &Pc, name: &str) -> Option<String> {
+    let name = name.trim();
+    let bare = name.strip_prefix('"').and_then(|rest| rest.strip_suffix('"')).unwrap_or(name);
+    (!bare.is_empty() && !pc.have(bare)).then(|| bare.to_string())
+}
+
 /// Entries whose program is gone.
 pub fn entries(pc: &Pc) -> Vec<Loose> {
     let one = |path: PathBuf| {
@@ -222,9 +230,7 @@ pub fn entries(pc: &Pc) -> Vec<Loose> {
                 .strip_prefix("file://")
                 .filter(|file| !file.contains('%') && !Path::new(file).exists() && !pc.exists(file))
                 .map(String::from),
-            "Application" | "" => {
-                Some(get("TryExec")).filter(|line| !line.is_empty()).and_then(|line| missing(pc, line)).or_else(|| missing(pc, get("Exec")))
-            }
+            "Application" | "" => missing_to_try(pc, get("TryExec")).or_else(|| missing(pc, get("Exec"))),
             _ => None,
         }?;
         let name = Some(get("Name"))
@@ -406,12 +412,15 @@ mod tests {
             ("hidden", "NoDisplay=true\nExec=nothere"),
             ("off", "Hidden=true\nExec=nothere"),
             ("tried", "TryExec=nothere\nExec=gimp"),
+            ("blank", "TryExec=/opt/my studio.AppImage\nExec=\"/opt/my studio.AppImage\" %U"),
             ("drive", "Exec=/mnt/games/start"),
             ("link", "Type=Link\nURL=file:///opt/gone.txt"),
             ("web", "Type=Link\nURL=https://example.org"),
         ] {
             fs::write(menu.join(format!("{file}.desktop")), format!("[Desktop Entry]\nName=The {file}\n{text}\n")).unwrap();
         }
+        let blank = pc.put("/opt/my studio.AppImage", "x");
+        fs::set_permissions(&blank, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         fs::write(pc.path("/usr/bin/flatpak"), "").unwrap_or_else(|_| drop(pc.put("/usr/bin/flatpak", "")));
         fs::write(start.join("old.desktop"), "[Desktop Entry]\nExec=/opt/old/run\n").unwrap();
         let found = entries(&pc);

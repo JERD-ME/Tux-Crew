@@ -3,7 +3,7 @@ members = ["crates/base", "crates/crew", "crates/crew-helper", "crates/paint", "
 resolver = "3"
 
 [workspace.package]
-version = "1.0.0"                                       # the name of it is in crates/base/src/names.rs
+version = "1.1.0"                                       # the name of it is in crates/base/src/names.rs
 edition = "2024"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/JERD-ME/Tux-Crew"
@@ -19,9 +19,11 @@ serde_json = { version = "1", features = ["preserve_order"] }
 sha1 = "0.11"
 sha2 = "0.11"
 flate2 = "1"
+lzma-rust2 = { version = "0.27", default-features = false, features = ["std", "xz"] }
+ruzstd = "0.9"
 tar = { version = "0.4", default-features = false }
 tempfile = "3"
-ureq = { version = "3", features = ["socks-proxy"] }                                              # HTTPS: newer releases, leaked passwords, GE-Proton. Each only after a button or a tick box
+ureq = { version = "3", features = ["socks-proxy"] }                                              # HTTPS: newer releases, leaked passwords, tools for games. Each only after a button or a tick box
 
 [workspace.lints.rust]
 unused_must_use = "deny"

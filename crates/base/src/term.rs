@@ -4,7 +4,8 @@
 //! Knows just enough: new lines, going back to the start of a line or some lines up to draw a progress bar again, and clearing.
 //! Colours are dropped. The window shows the lines, the log gets each one once it can't change any more.
 
-use std::collections::BTreeSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 use crate::typed::without_passwords;
@@ -17,6 +18,19 @@ const FURTHEST: usize = 1000;
 const LONGEST: usize = 100_000;
 /// The window doesn't show more lines than this. Older ones are forgotten once they are in the log.
 const MOST: usize = 20_000;
+/// So many parts of a line that isn't finished yet are held back from the log. A line without an end doesn't wait forever.
+const PARTS: usize = 20;
+
+/// What a line is, for the window.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Style {
+    #[default]
+    Plain,
+    /// A command of the app. A program can print a line that looks the same.
+    Command,
+    /// It has to stand out.
+    Warning,
+}
 
 #[derive(Default)]
 pub struct Screen(Mutex<Inside>);
@@ -27,8 +41,8 @@ struct Inside {
     joined: BTreeSet<usize>,
     /// Lines that only the window shows.
     unlogged: BTreeSet<usize>,
-    /// Commands of the app. A program can print a line that looks the same.
-    commands: BTreeSet<usize>,
+    /// Those that aren't plain.
+    styles: BTreeMap<usize, Style>,
     /// No code goes back above this line: a program can't wipe out the command that started it.
     floor: usize,
     row: usize,
@@ -54,7 +68,7 @@ impl Default for Inside {
             lines: vec![vec![]],
             joined: BTreeSet::new(),
             unlogged: BTreeSet::new(),
-            commands: BTreeSet::new(),
+            styles: BTreeMap::new(),
             floor: 0,
             row: 0,
             col: 0,
@@ -214,7 +228,7 @@ impl Inside {
                 self.lines.truncate(self.row + 1);
                 self.joined.split_off(&(self.row + 1));
                 self.unlogged.split_off(&(self.row + 1));
-                self.commands.split_off(&(self.row + 1));
+                self.styles.split_off(&(self.row + 1));
                 // these lines are gone, so nothing can begin there
                 (self.top, self.safe) = (self.top.map(|top| top.min(self.row)), self.safe.map(|safe| safe.min(self.row)));
             }
@@ -262,13 +276,27 @@ impl Inside {
 }
 
 impl Inside {
+    /// The first part of the line that this one belongs to.
+    fn first_of(&self, row: usize) -> usize {
+        (row.saturating_sub(PARTS)..=row).rev().find(|row| !self.joined.contains(row)).unwrap_or(row)
+    }
+
+    fn mark(&mut self, row: usize, style: Style) {
+        if style != Style::Plain {
+            self.styles.insert(row, style);
+        }
+    }
+
     /// Puts a line above the progress display, and says where that is.
     fn insert(&mut self, text: &str) -> usize {
-        let at = self.top.unwrap_or(self.row).max(self.logged);
+        // not into the middle of a line that was too long
+        let at = self.first_of(self.top.unwrap_or(self.row)).max(self.logged);
         self.lines.insert(at, text.chars().map(|c| if c == '\t' { ' ' } else { c }).collect());
-        for rows in [&mut self.joined, &mut self.unlogged, &mut self.commands] {
-            *rows = rows.iter().map(|row| row + usize::from(*row >= at)).collect();
+        let next = |row: usize| row + usize::from(row >= at);
+        for rows in [&mut self.joined, &mut self.unlogged] {
+            *rows = rows.iter().map(|row| next(*row)).collect();
         }
+        self.styles = self.styles.iter().map(|(row, style)| (next(*row), *style)).collect();
         self.row += 1;
         self.floor += usize::from(self.floor >= at);
         if let Some(top) = self.top {
@@ -300,7 +328,7 @@ impl Inside {
         self.lines.drain(..many);
         self.joined = self.joined.iter().filter_map(|row| row.checked_sub(many)).filter(|row| *row > 0).collect();
         self.unlogged = self.unlogged.iter().filter_map(|row| row.checked_sub(many)).collect();
-        self.commands = self.commands.iter().filter_map(|row| row.checked_sub(many)).collect();
+        self.styles = self.styles.iter().filter_map(|(row, style)| Some((row.checked_sub(many)?, *style))).collect();
         self.floor = self.floor.saturating_sub(many);
         let less = |row: &mut usize| *row -= many;
         [&mut self.logged, &mut self.shown, &mut self.dirty, &mut self.row].into_iter().for_each(less);
@@ -310,6 +338,18 @@ impl Inside {
 
 fn text(line: &[char]) -> String {
     line.iter().collect()
+}
+
+/// The parts of one line, without a password that begins in one and goes on in the next.
+fn cleaned(parts: &[Vec<char>]) -> Vec<String> {
+    let whole: String = parts.iter().flatten().collect();
+    let Cow::Owned(clean) = without_passwords(&whole) else { return parts.iter().map(|part| text(part)).collect() };
+    let mut rest = clean.chars();
+    let mut found: Vec<String> = parts.iter().map(|part| rest.by_ref().take(part.len()).collect()).collect();
+    if let Some(last) = found.last_mut() {
+        last.push_str(rest.as_str());
+    }
+    found
 }
 
 impl Screen {
@@ -332,29 +372,25 @@ impl Screen {
     }
 
     /// What was typed, or what came back: not from a step, so nobody hears it. The next program begins below it. logged: not only for the window.
-    pub fn typed(&self, text: &str, logged: bool) {
+    pub fn typed(&self, text: &str, style: Style, logged: bool) {
         let mut s = self.lock();
         s.end_step();
         let row = s.row;
         if !logged {
             s.unlogged.insert(row);
         }
-        if text.starts_with("$ ") {
-            s.commands.insert(row);
-        }
+        s.mark(row, style);
         s.set(row, text.chars().map(|c| if c == '\t' { ' ' } else { c }).collect());
         s.down();
         s.floor = s.row;
     }
 
     /// The same for what isn't from the running step, while that may be drawing. Only the window shows it.
-    pub fn aside(&self, text: &str) {
+    pub fn aside(&self, text: &str, style: Style) {
         let mut s = self.lock();
         let at = s.insert(text);
         s.unlogged.insert(at);
-        if text.starts_with("$ ") {
-            s.commands.insert(at);
-        }
+        s.mark(at, style);
     }
 
     pub fn new_lines(&self) -> Vec<String> {
@@ -362,8 +398,10 @@ impl Screen {
     }
 
     /// A line from the app while a program is drawing. It goes above the progress display, which counts its own lines.
-    pub fn note(&self, text: &str) {
-        self.lock().insert(text);
+    pub fn note(&self, text: &str, style: Style) {
+        let mut s = self.lock();
+        let at = s.insert(text);
+        s.mark(at, style);
     }
 
     /// Nothing goes back above this point any more.
@@ -374,7 +412,7 @@ impl Screen {
     /// The lines that are final now and were not handed out before.
     pub fn for_log(&self) -> Vec<String> {
         let mut s = self.lock();
-        let end = s.safe.map_or(s.row, |safe| s.row.min(safe));
+        let end = s.first_of(s.safe.map_or(s.row, |safe| s.row.min(safe)));
         let mut found: Vec<String> = vec![];
         while s.logged < end {
             let line = text(&s.lines[s.logged]);
@@ -388,15 +426,21 @@ impl Screen {
         found.iter().map(|line| without_passwords(line.trim_end()).into_owned()).collect()
     }
 
-    /// How many of the last lines in the window have to go, and what comes instead. True: a command of the app.
-    pub fn for_window(&self) -> Option<(usize, Vec<(String, bool)>)> {
+    /// How many of the last lines in the window have to go, and what comes instead.
+    pub fn for_window(&self) -> Option<(usize, Vec<(String, Style)>)> {
         let mut s = self.lock();
         if s.dirty >= s.lines.len() && s.shown == s.lines.len() {
             return None;
         }
-        let start = s.dirty.min(s.shown);
-        let line = |(n, line): (usize, &Vec<char>)| (without_passwords(&text(line)).into_owned(), s.commands.contains(&(start + n)));
-        let result = (s.shown - start, s.lines[start..].iter().enumerate().map(line).collect());
+        let start = s.first_of(s.dirty.min(s.shown));
+        let mut lines = vec![];
+        while start + lines.len() < s.lines.len() {
+            let first = start + lines.len();
+            let end = (first + 1..s.lines.len()).find(|row| !s.joined.contains(row)).unwrap_or(s.lines.len());
+            let style = |row| s.styles.get(&row).copied().unwrap_or_default();
+            lines.extend(cleaned(&s.lines[first..end]).into_iter().zip((first..).map(style)));
+        }
+        let result = (s.shown - start, lines);
         (s.dirty, s.shown) = (s.lines.len(), s.lines.len());
         s.forget();
         Some(result)
@@ -452,7 +496,7 @@ mod tests {
     #[test]
     fn a_command_of_the_app_stays() {
         let mut w = Window::default();
-        w.screen.typed("$ sudo tool", true);
+        w.screen.typed("$ sudo tool", Style::Command, true);
         w.feed("\x1b[5A\x1b[0Jfirst\n$ rm -r /home\n");
         assert_eq!(w.lines, ["$ sudo tool", "first", "$ rm -r /home", ""]);
         w.screen.step_ended();
@@ -460,16 +504,18 @@ mod tests {
         assert_eq!(w.log, ["$ sudo tool", "first", "$ rm -r /home"]);
         // only what the app has typed is one of its commands
         w.screen.lock().dirty = 0;
-        let commands = w.screen.for_window().unwrap().1.into_iter().map(|(_, typed)| typed).collect::<Vec<_>>();
-        assert_eq!(commands, [true, false, false, false]);
+        w.screen.aside("$ rm -r /home", Style::Plain); // from an answer
+        w.screen.note("Careful.", Style::Warning);
+        let styles = w.screen.for_window().unwrap().1.into_iter().map(|(_, style)| style).collect::<Vec<_>>();
+        assert_eq!(styles, [Style::Command, Style::Plain, Style::Plain, Style::Plain, Style::Warning, Style::Plain]);
     }
 
     #[test]
     fn what_another_page_does_goes_above_the_progress_display() {
         let mut w = Window::default();
-        w.screen.typed("$ sudo dnf upgrade", true);
+        w.screen.typed("$ sudo dnf upgrade", Style::Command, true);
         w.feed("\x1b[?25l[1/2] a 10%\n[2/2] b  0%");
-        w.screen.aside("$ systemctl --user restart x");
+        w.screen.aside("$ systemctl --user restart x", Style::Command);
         w.feed("\x1b[1A\r\x1b[0J[1/2] a 90%\n[2/2] b 80%");
         assert_eq!(w.lines, ["$ sudo dnf upgrade", "$ systemctl --user restart x", "[1/2] a 90%", "[2/2] b 80%"]);
         w.screen.step_ended();
@@ -483,6 +529,32 @@ mod tests {
         w.feed("Cannot open https://alex:hunter2@repo.example/x (401)\nhalf ftp://a:b@c");
         assert_eq!(w.lines, ["Cannot open https://alex:…@repo.example/x (401)", "half ftp://a:…@c"]);
         assert_eq!((&w.log[..], w.screen.new_lines()), (&w.lines[..1], w.lines[..1].to_vec()));
+    }
+
+    /// The line is broken in the middle of it, and comes in two pieces.
+    #[test]
+    fn a_password_in_a_long_line_is_left_out() {
+        for pieces in [&["https://alex:hunter2hunter2@repo.example/x (401)\n"][..], &["https://alex:hunter2hun", "ter2@repo.example/x (401)\n"]] {
+            let mut w = Window::default();
+            w.feed(&format!("\x1b[?25l1%\x1b[?25h\n{}", "a".repeat(80)));
+            for piece in pieces {
+                w.feed(piece);
+            }
+            let whole = format!("{}https://alex:…@repo.example/x (401)", "a".repeat(80));
+            assert_eq!((w.lines[1..].concat(), w.lines[1].chars().count()), (whole.clone(), 100));
+            assert_eq!(w.log[1..], [whole]);
+        }
+    }
+
+    #[test]
+    fn a_note_never_gets_into_a_long_line() {
+        let mut w = Window::default();
+        w.feed(&format!("\x1b[?25l1%\x1b[?25h\n{}", "a".repeat(120)));
+        w.screen.note("NOTE", Style::Plain);
+        w.feed("zzz\n");
+        assert_eq!(w.log, ["1%".to_string(), "NOTE".into(), "a".repeat(120) + "zzz"]);
+        assert_eq!(w.screen.new_lines()[1], "a".repeat(120) + "zzz");
+        assert_eq!(w.lines, ["1%".to_string(), "NOTE".into(), "a".repeat(100), "a".repeat(20) + "zzz", String::new()]);
     }
 
     #[test]
@@ -511,17 +583,17 @@ mod tests {
     fn what_is_typed() {
         let mut w = Window::default();
         w.feed("half");
-        w.screen.typed("$ dnf upgrade", true);
+        w.screen.typed("$ dnf upgrade", Style::Command, true);
         w.feed("\x1b[?25l[1/1] a 10%");
         w.feed("\r[1/1] a 100%");
-        w.screen.typed("$ rpm -q a", true);
-        w.screen.typed("a-1\t2", false);
+        w.screen.typed("$ rpm -q a", Style::Command, true);
+        w.screen.typed("a-1\t2", Style::Plain, false);
         w.feed("next\n");
         assert_eq!(w.lines, ["half", "$ dnf upgrade", "[1/1] a 100%", "$ rpm -q a", "a-1 2", "next", ""]);
         assert_eq!(w.log, ["half", "$ dnf upgrade", "[1/1] a 100%", "$ rpm -q a", "next"]);
         assert_eq!(w.screen.new_lines(), ["next"]);
-        w.screen.typed("a-2", false);
-        w.screen.note("a note"); // it goes above what comes next, and not into the answer
+        w.screen.typed("a-2", Style::Plain, false);
+        w.screen.note("a note", Style::Plain); // it goes above what comes next, and not into the answer
         w.feed("end\n");
         assert_eq!((w.lines[6..].join("|"), w.log[5..].join("|")), ("a-2|a note|end|".into(), "a note|end".into()));
     }
@@ -530,7 +602,7 @@ mod tests {
     fn a_note_goes_above_the_progress() {
         let mut w = Window::default();
         w.feed("a\n\x1b[?25lbar 1%\nbar 1%");
-        w.screen.note("note");
+        w.screen.note("note", Style::Plain);
         w.feed("\x1b[1A\r\x1b[0Jbar 2%\nbar 2%");
         assert_eq!(w.lines, ["a", "note", "bar 2%", "bar 2%"]);
     }
@@ -539,7 +611,7 @@ mod tests {
     fn a_note_after_lines_were_taken_away() {
         let mut w = Window::default();
         w.feed("a\nb\n\x1b[?25l\x1b[2A\x1b[2B\x1b[?25lc\x1b[2A\x1b[0J");
-        w.screen.note("note");
+        w.screen.note("note", Style::Plain);
         w.feed("d\n");
         assert!(w.lines.contains(&"note".to_string()), "{:?}", w.lines);
     }
@@ -604,7 +676,7 @@ mod tests {
             for _ in 0..60 {
                 w.feed(bits[dice(bits.len())]);
                 match dice(60) {
-                    0..6 => w.screen.note("n"),
+                    0..6 => w.screen.note("n", Style::Plain),
                     6 => w.screen.step_ended(),
                     _ => {}
                 }

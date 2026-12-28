@@ -140,6 +140,10 @@ static SIGN_IN: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(\b\w+://)[^/\s"']
 static NETWORK: LazyLock<Regex> =
     LazyLock::new(|| pattern(r#"(?i)(\b(?:ssid|essid|connection|network)\b(?:['"]? value)?[=:]? ?)(?:'.+'|".+"|“.+”)"#));
 static JOINED: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(\bassociat(?:ed|ing|e) (?:to|with) ).+"));
+/// A shared folder of another computer, as Windows writes it. Its name can have spaces.
+static SHARE: LazyLock<Regex> = LazyLock::new(|| pattern(r#"((?:^|[\s"'(=])(?://|\\\\))[^\s/\\"']+[/\\].*?(["')]|: |$)"#));
+/// The same with NFS, such as nas:/photos.
+static EXPORT: LazyLock<Regex> = LazyLock::new(|| pattern(r#"\b[\w.-]+(:/)[^/\s"')][^\s"')]*"#));
 /// sudo, pkexec and cron write whole commands, and those can hold a password.
 static COMMAND: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\b(?:PWD|CWD|COMMAND|CMD|ENV|cwd|cmd)=|\bCMD \().*"));
 /// Units that are named after a place, or after a drive.
@@ -197,6 +201,14 @@ impl Private {
             text = text.replace(place, &hidden(top));
         }
         text = SIGN_IN.replace_all(&text, |c: &Captures| format!("{}{HIDDEN}@", &c[1])).into_owned();
+        text = SHARE.replace_all(&text, |c: &Captures| format!("{}{HIDDEN}{}", &c[1], &c[2])).into_owned();
+        // "error:/usr/lib/x" is a file of the system
+        let of_system = |c: &Captures| {
+            let path = &c[0][c[0].find(":/").map_or(0, |at| at + 1)..];
+            ["/usr/", "/etc/", "/lib", "/bin/", "/sbin/", "/proc/", "/sys/", "/dev/", "/run/"].iter().any(|top| path.starts_with(top))
+        };
+        text =
+            EXPORT.replace_all(&text, |c: &Captures| if of_system(c) { c[0].to_string() } else { format!("{HIDDEN}{}{HIDDEN}", &c[1]) }).into_owned();
         for pattern in [&JOINED, &NETWORK] {
             text = first(pattern, &text);
         }
@@ -308,6 +320,14 @@ mod tests {
             ("2 failed: run-media-samuel-Anna backup.mount, x.service", "2 failed: run-media-(hidden).mount, x.service"),
             ("app: can't open /data/Divorce/Letter to Anna.odt: no space", "app: can't open /data/(hidden): no space"),
             ("in '/data/.cache/x', /srv/database/y", "in '/data/.cache/x', /srv/database/y"),
+            (r"CIFS: VFS: \\annas-nas\Family Photos BAD_NETWORK_NAME", r"CIFS: VFS: \\(hidden)"),
+            (r"CIFS: \\annas-nas\Family Photos: no answer", r"CIFS: \\(hidden): no answer"),
+            ("mount error(2): //nas.local/Kids 2024", "mount error(2): //(hidden)"),
+            (
+                "mount.nfs: access denied by server while mounting annas-nas:/srv/family",
+                "mount.nfs: access denied by server while mounting (hidden):/(hidden)",
+            ),
+            ("error:/usr/lib/libx.so is gone, see https://example.org", "error:/usr/lib/libx.so is gone, see https://example.org"),
         ] {
             assert_eq!(hide.hide(text), left);
         }

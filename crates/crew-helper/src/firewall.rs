@@ -12,8 +12,10 @@ use crate::pattern::{is_name, is_number};
 use crate::run::How;
 use crate::{iptables, nft};
 
-/// Virtual machines and containers make these zones for themselves, and the last ones are open or shut on purpose. None of our business.
-const NOT_OURS: [&str; 7] = ["libvirt", "docker", "podman", "nm-shared", "trusted", "drop", "block"];
+/// Virtual machines and containers make zones for themselves whose names begin like this. None of our business.
+const OF_PROGRAMS: [&str; 3] = ["libvirt", "docker", "podman"];
+/// These are open or shut on purpose, so nothing is let in there that isn't asked for. But what is blocked has to be blocked there, too.
+const ON_PURPOSE: [&str; 4] = ["nm-shared", "trusted", "drop", "block"];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
@@ -231,12 +233,30 @@ impl Helper {
 
 /// Another firewall that is turned on for the next start of the PC, besides nftables or iptables. The two would get in each other's way there.
 pub fn rival(h: &Helper) -> Option<String> {
-    let ufw = h.have("ufw") && h.pc.read("/etc/ufw/ufw.conf").is_some_and(|text| text.lines().any(|line| line.trim() == "ENABLED=yes"));
-    if ufw {
-        return Some("ufw".into());
-    }
-    let units = ["firewalld.service".to_string(), format!("{}.service", units::SHOREWALL)];
-    units.into_iter().find(|unit| h.systemd_says("is-enabled", unit))
+    ufw_comes(h).then(|| "ufw".into()).or_else(|| ["firewalld.service", SHOREWALL].into_iter().find(|unit| comes(h, unit)).map(String::from))
+}
+
+const SHOREWALL: &str = "shorewall.service";
+
+fn ufw_comes(h: &Helper) -> bool {
+    h.have("ufw") && h.pc.read("/etc/ufw/ufw.conf").is_some_and(|text| text.lines().any(|line| line.trim() == "ENABLED=yes"))
+}
+
+fn comes(h: &Helper, unit: &str) -> bool {
+    h.systemd_says("is-enabled", unit)
+}
+
+/// The same for firewalld and ufw: the other one of the two, or rules that nftables or iptables load at the start.
+fn rival_of(h: &Helper, firewalld: bool, iptables: Option<&iptables::Now>) -> Option<String> {
+    let other = if firewalld { ufw_comes(h).then_some("ufw") } else { comes(h, "firewalld.service").then_some("firewalld") };
+    let nft = || h.nft_start().is_some_and(|start| start.does_something()) && comes(h, "nftables.service");
+    let rest = || match () {
+        () if comes(h, SHOREWALL) => Some(units::SHOREWALL),
+        () if iptables.is_some_and(|now| now.loads_rules(h)) => Some("iptables"),
+        () if nft() => Some("nftables"),
+        () => None,
+    };
+    other.or_else(rest).map(String::from)
 }
 
 /// Why nothing is turned on next to it.
@@ -295,7 +315,8 @@ pub fn look(h: &mut Helper, _: &[&str]) -> Step {
 
 /// Turns the one on that is installed.
 pub fn on(h: &mut Helper, _: &[&str]) -> Step {
-    let whose = match h.firewall() {
+    let found = h.firewall();
+    let whose = match found {
         Found { kind: Kind::OwnRules, .. } => h.own_rules(&units::OWN_RULES),
         Found { kind: Kind::Nft, on: true, .. } => Some("nftables"),
         Found { kind: Kind::Iptables, on: true, .. } => Some("iptables"),
@@ -305,7 +326,13 @@ pub fn on(h: &mut Helper, _: &[&str]) -> Step {
         return h.end(ended::FAILED, format!("Refused: a firewall with its own rules is on already ({whose})."));
     }
     let first = h.have("firewall-cmd") && !(h.have("ufw") && h.pc.exists("/etc/ufw/ufw.conf"));
-    if first && h.ask(&["systemctl", "cat", "firewalld.service"]).worked() {
+    let firewalld = first && h.ask(&["systemctl", "cat", "firewalld.service"]).worked();
+    if (firewalld || h.have("ufw"))
+        && let Some(rival) = rival_of(h, firewalld, found.iptables.as_ref())
+    {
+        return h.end(ended::FAILED, two(&rival));
+    }
+    if firewalld {
         h.step(&["systemctl", "enable", "--now", "firewalld.service"])?;
         if !h.systemd_says("is-active", "firewalld.service") {
             return Err(ended::FAILED);
@@ -336,9 +363,21 @@ pub fn preview(h: &mut Helper, words: &[&str]) -> Step {
         _ => None,
     };
     match h.firewall() {
+        found if is_for_another(words, found.kind) => h.end(ended::FAILED, ANOTHER),
         Found { kind: Kind::Nft, .. } => nft::preview(h, words, asked.as_ref()),
         Found { kind: Kind::Iptables, iptables: Some(now), .. } => iptables::preview(h, &now, words, asked.as_ref()),
-        _ => h.end(ended::FAILED, "Another firewall has taken over. Look at the list again."),
+        _ => h.end(ended::FAILED, ANOTHER),
+    }
+}
+
+const ANOTHER: &str = "Another firewall has taken over. Look at the list again.";
+
+/// What only nftables or only iptables has begins with its name. Without the password, the window can't always tell which of the two it is.
+fn is_for_another(words: &[&str], kind: Kind) -> bool {
+    match words {
+        ["nft", ..] => kind != Kind::Nft,
+        ["iptables", ..] => kind != Kind::Iptables,
+        _ => false,
     }
 }
 
@@ -353,6 +392,9 @@ pub fn change(h: &mut Helper, words: &[&str]) -> Step {
     let Found { kind, on, iptables } = h.firewall();
     if !on && !matches!(kind, Kind::Nft | Kind::Iptables) || matches!(kind, Kind::OwnRules | Kind::None) {
         return h.end(ended::FAILED, "The firewall isn't on.");
+    }
+    if is_for_another(words, kind) {
+        return h.end(ended::FAILED, ANOTHER);
     }
     let asked = match words {
         ["rule", rest @ ..] => match wish(rest) {
@@ -381,7 +423,8 @@ pub fn change(h: &mut Helper, words: &[&str]) -> Step {
 
 // ---------- ufw ----------
 
-/// The first rule that fits is the one that counts, so what is to be blocked goes to the front.
+/// The first rule that fits is the one that counts. So what is to be blocked goes to the front, and what is let in goes in front of a rule that would
+/// already decide about it.
 fn add_ufw(h: &Helper, wish: &Wish) -> Step {
     if !wish.kept {
         return h.end(WRONG, "Refused: ufw keeps all of its rules.");
@@ -398,19 +441,118 @@ fn add_ufw(h: &Helper, wish: &Wish) -> Step {
         rule
     };
     let rules = match &wish.what {
-        What::All => vec![whole(vec![], None)],
-        What::App(name) => vec![whole(vec!["app".into(), name.clone()], None)],
-        What::Ports(all) => all.iter().map(|p| whole(vec!["port".into(), p.ports.replace('-', ":")], Some(p.protocol))).collect(),
+        What::All => vec![(whole(vec![], None), None)],
+        What::App(name) => vec![(whole(vec!["app".into(), name.clone()], None), Some(ports_of_app(h, name)))],
+        What::Ports(all) => {
+            let rule = |p: &Port| whole(vec!["port".into(), p.ports.replace('-', ":")], Some(p.protocol));
+            all.iter().map(|p| (rule(p), Some(ports_of(&format!("{}/{}", p.ports.replace('-', ":"), p.protocol)).unwrap_or_default()))).collect()
+        }
         What::Service(_) => return h.end(WRONG, "Refused: that isn't a port."),
     };
-    let first = ["deny", "reject"].contains(&wish.how).then(|| front(h, wish.who.map(|(_, kind)| kind)));
-    for rule in rules {
-        let mut cmd: Vec<&str> = vec!["ufw"];
-        cmd.extend(first.iter().flatten().map(String::as_str));
-        cmd.extend(rule.iter().map(String::as_str));
-        h.step(&cmd)?;
+    rules.iter().try_for_each(|(rule, ports)| add_ufw_rule(h, wish, rule, ports.as_deref()))
+}
+
+/// ports: None for all.
+fn add_ufw_rule(h: &Helper, wish: &Wish, rule: &[String], ports: Option<&[Span]>) -> Step {
+    // ufw knows only one rule for the same thing, whether it lets in or blocks. It leaves that one where it is, and still ends well
+    let tell = |words: &[&str], rule: &[String]| {
+        let cmd: Vec<&str> = ["ufw"].iter().chain(words).copied().chain(rule.iter().map(String::as_str)).collect();
+        let said = h.ask_how(&cmd, How { join: true, ..How::default() });
+        if h.token.is_none() {
+            said.lines().iter().for_each(|line| h.say(line)); // the app has seen it already
+        }
+        said
+    };
+    for again in [false, true] {
+        let place = if ["deny", "reject"].contains(&wish.how) { front(h, wish.who.map(|(_, kind)| kind)) } else { ahead(h, wish, ports) };
+        let said = tell(&place.iter().map(String::as_str).collect::<Vec<_>>(), rule);
+        if !said.worked() {
+            return Err(ended::FAILED);
+        }
+        if !said.text().contains("Skipping inserting existing rule") {
+            return Ok(());
+        }
+        if !again {
+            for how in ["allow", "limit", "deny", "reject"] {
+                tell(&["--force", "delete", how], &rule[1..]);
+            }
+        }
     }
-    Ok(())
+    h.end(ended::FAILED, "ufw has another rule for the same thing. Remove that one first.")
+}
+
+/// The first and the last port, and the protocol. None: both.
+type Span = (u16, u16, Option<String>);
+
+/// "22/tcp", "80,443/tcp", "5000:5010/udp" or "22". None: that isn't a list of ports.
+fn ports_of(text: &str) -> Option<Vec<Span>> {
+    let (list, protocol) = text.split_once('/').map_or((text, None), |(list, protocol)| (list, Some(protocol.to_string())));
+    let span = |one: &str| {
+        let (first, last) = one.split_once(':').unwrap_or((one, one));
+        Some((first.parse().ok()?, last.parse().ok()?, protocol.clone()))
+    };
+    list.split(',').map(span).collect()
+}
+
+/// The ports of a program that ufw knows.
+fn ports_of_app(h: &Helper, name: &str) -> Vec<Span> {
+    let said = h.ask(&["ufw", "app", "info", name]).text();
+    said.lines().skip_while(|line| !line.starts_with("Port")).skip(1).filter_map(|line| ports_of(line.trim())).flatten().collect()
+}
+
+/// A numbered rule of ufw.
+struct Row {
+    number: String,
+    /// Such as "22/tcp", "Anywhere" or the name of a program.
+    to: String,
+    from: String,
+    card: Option<String>,
+    /// "ALLOW", "LIMIT", "DENY" or "REJECT".
+    how: String,
+    way: String,
+    six: bool,
+}
+
+fn row(line: &str) -> Option<Row> {
+    let (number, rest) = numbered(line)?;
+    let words: Vec<&str> = rest.split_whitespace().take_while(|word| !word.starts_with('#')).collect();
+    let at = words.windows(2).position(|two| ["ALLOW", "LIMIT", "DENY", "REJECT"].contains(&two[0]) && ["IN", "OUT", "FWD"].contains(&two[1]))?;
+    let side = |words: &[&str]| {
+        let all: Vec<&str> =
+            words.iter().filter(|word| !["(v6)", "(log)", "(log-all)", "(out)", "(log,", "(log-all,", "out)"].contains(word)).copied().collect();
+        match all[..] {
+            [ref place @ .., "on", card] => (place.join(" "), Some(card.to_string())),
+            _ => (all.join(" "), None),
+        }
+    };
+    let ((to, into), (from, out)) = (side(&words[..at]), side(&words[at + 2..]));
+    let six = words.contains(&"(v6)");
+    Some(Row { number: number.into(), to, from, card: into.or(out), how: words[at].into(), way: words[at + 1].into(), six })
+}
+
+/// The words that put a rule in front of the first one that decides about all of the same for everybody. Behind that one it would never count.
+fn ahead(h: &Helper, wish: &Wish, ports: Option<&[Span]>) -> Vec<String> {
+    let others: &[&str] = if wish.how == "limit" { &["ALLOW", "DENY", "REJECT"] } else { &["DENY", "REJECT"] };
+    let way = if wish.way == Way::In { "IN" } else { "OUT" };
+    let decides = |row: &Row| {
+        let place = row.card.is_none() || row.card.as_deref() == wish.card;
+        if !place || row.from != "Anywhere" || row.way != way || !others.contains(&&row.how[..]) {
+            return false;
+        }
+        let (Some(ports), false) = (ports, row.to == "Anywhere") else { return row.to == "Anywhere" };
+        if matches!(&wish.what, What::App(name) if *name == row.to) {
+            return true;
+        }
+        let is_app = row.to.starts_with(|c: char| c.is_alphabetic()) && is_name(&row.to, "", " ._()+/-", 100);
+        let theirs = if is_app { ports_of_app(h, &row.to) } else { ports_of(&row.to).unwrap_or_default() };
+        let within = |(first, last, protocol): &Span| theirs.iter().any(|(f, l, p)| f <= first && last <= l && (p.is_none() || p == protocol));
+        !ports.is_empty() && ports.iter().all(within)
+    };
+    let text = h.ask(&["ufw", "status", "numbered"]).text();
+    let kind = wish.who.map(|(_, kind)| kind);
+    let mut rows: Vec<Row> = text.lines().filter_map(row).filter(|row| kind.is_none_or(|kind| row.six == (kind == "ipv6"))).collect();
+    rows.sort_by_key(|row| row.six);
+    rows.into_iter().find(decides).map_or(vec![], |row| vec!["insert".into(), row.number])
 }
 
 /// The words that put a rule in front of all others. Before 0.36, ufw only knew a number for that, and has the ones for IPv6 behind the others.
@@ -472,11 +614,12 @@ fn add_firewalld(h: &Helper, wish: &Wish) -> Step {
     if wish.way == Way::Out {
         return h.end(WRONG, "Refused: firewalld doesn't look at what goes out.");
     }
+    let lets = ["allow", "limit"].contains(&wish.how);
     let zones = match wish.card {
         Some(zone) => vec![zone.to_string()],
         None => {
             let mut zones = active_zones(&h.ask(&["firewall-cmd", "--get-active-zones"]).text());
-            zones.retain(|zone| !NOT_OURS.iter().enumerate().any(|(n, other)| if n < 3 { zone.starts_with(other) } else { zone == other }));
+            zones.retain(|zone| !OF_PROGRAMS.iter().any(|name| zone.starts_with(name)) && !(lets && ON_PURPOSE.contains(&zone.as_str())));
             if zones.is_empty() { vec![h.default_zone()] } else { zones }
         }
     };
@@ -507,23 +650,92 @@ fn add_firewalld(h: &Helper, wish: &Wish) -> Step {
     if wish.who.is_none() && matches!(wish.what, What::All) {
         return h.end(WRONG, "Refused: firewalld has no rule for everything from everybody. That is what the usual answer of a zone is for.");
     }
+    let mut gone = vec![];
+    for zone in zones.iter().filter(|_| wish.how == "limit") {
+        for kept in [false, true].into_iter().filter(|kept| wish.kept || !kept) {
+            gone.extend(unlimited(h, zone, wish, kept)?.into_iter().map(|rule| (zone, kept, rule)));
+        }
+    }
+    if wish.card.is_none() {
+        h.say(format!("Zones: {}", zones.join(", ")));
+    }
     for (plain, rich) in parts {
         let rule =
             if wish.how == "allow" && wish.who.is_none() { format!("--add-{plain}") } else { format!("--add-rich-rule=rule{who}{rich} {how}") };
-        for zone in &zones {
-            h.in_zone(zone, &rule, wish.kept)?;
-            // it would come in through the plain one as often as it likes
-            for more in ["", "--permanent"].iter().filter(|more| wish.how == "limit" && (wish.kept || more.is_empty())) {
-                let cmd = |what: &str| ["firewall-cmd", more, &format!("--zone={zone}"), &format!("--{what}-{plain}")].map(String::from);
-                let words = |cmd: &[String; 4]| cmd.iter().filter(|w| !w.is_empty()).cloned().collect::<Vec<_>>();
-                let (query, remove) = (words(&cmd("query")), words(&cmd("remove")));
-                if h.ask(&query.iter().map(String::as_str).collect::<Vec<_>>()).worked() {
-                    h.step(&remove.iter().map(String::as_str).collect::<Vec<_>>())?;
-                }
-            }
-        }
+        zones.iter().try_for_each(|zone| h.in_zone(zone, &rule, wish.kept))?;
+    }
+    for (zone, kept, rule) in gone {
+        h.step(&firewall_cmd(kept, &[&format!("--zone={zone}"), &format!("--remove-{rule}")]))?;
     }
     Ok(())
+}
+
+fn firewall_cmd<'a>(kept: bool, words: &[&'a str]) -> Vec<&'a str> {
+    ["firewall-cmd"].into_iter().chain(kept.then_some("--permanent")).chain(words.iter().copied()).collect()
+}
+
+/// The first and the last port of "22/tcp" or "1-2/udp", and the protocol.
+fn range(text: &str) -> Option<(u16, u16, &str)> {
+    let (ports, protocol) = text.split_once('/')?;
+    let (first, last) = ports.split_once('-').unwrap_or((ports, ports));
+    Some((first.parse().ok()?, last.parse().ok()?, protocol))
+}
+
+/// The plain rules of a zone that let the same in as often as it likes, such as "service=ssh" for port 22. They have to go, or a limit does nothing.
+fn unlimited(h: &Helper, zone: &str, wish: &Wish, kept: bool) -> Result<Vec<String>, i32> {
+    let place = format!("--zone={zone}");
+    // a service can bring others along
+    let ports_of = |service: &str| -> Vec<String> {
+        let (mut names, mut ports, mut at) = (vec![service.to_string()], vec![], 0);
+        while let Some(name) = names.get(at).cloned() {
+            at += 1;
+            let said = h.ask(&firewall_cmd(kept, &[&format!("--info-service={name}")])).lines();
+            let words = |of: &str| said.iter().find_map(|line| line.trim().strip_prefix(of)).unwrap_or_default().split_whitespace();
+            ports.extend(words("ports:").map(String::from));
+            let more: Vec<String> = words("includes:").filter(|name| !names.iter().any(|one| one == name)).map(String::from).collect();
+            names.extend(more);
+        }
+        ports
+    };
+    let wanted: Vec<String> = match &wish.what {
+        What::Ports(all) => all.iter().map(|Port { protocol, ports }| format!("{ports}/{protocol}")).collect(),
+        What::Service(name) => ports_of(name),
+        What::All | What::App(_) => vec![],
+    };
+    let ranges: Vec<_> = wanted.iter().filter_map(|port| range(port)).collect();
+    let meets = |a: &(u16, u16, &str)| ranges.iter().any(|b| a.2 == b.2 && a.0 <= b.1 && b.0 <= a.1);
+    let within = |a: &(u16, u16, &str)| ranges.iter().any(|b| a.2 == b.2 && b.0 <= a.0 && a.1 <= b.1);
+    let mut found = vec![];
+    for port in h.ask(&firewall_cmd(kept, &[&place, "--list-ports"])).word().split_whitespace() {
+        let Some(its) = range(port) else { continue };
+        if within(&its) {
+            found.push(format!("port={port}"));
+        } else if meets(&its) {
+            let text = format!(
+                "Refused: the rule for the ports {port} of the zone {zone} lets this in without a limit, and other ports, too. Remove that rule first."
+            );
+            return h.end(ended::FAILED, text);
+        }
+    }
+    for service in h.ask(&firewall_cmd(kept, &[&place, "--list-services"])).word().split_whitespace() {
+        let ports = ports_of(service);
+        let its: Vec<_> = ports.iter().filter_map(|port| range(port)).collect();
+        if matches!(wish.what, What::Service(name) if name == service) || !its.is_empty() && its.iter().all(within) {
+            found.push(format!("service={service}"));
+        } else if its.iter().any(meets) {
+            let text = format!(
+                "Refused: the service {service} of the zone {zone} lets this in without a limit, and other ports, too. Remove that rule first."
+            );
+            return h.end(ended::FAILED, text);
+        }
+    }
+    if wish.who.is_some() && !found.is_empty() {
+        let text = format!(
+            "Refused: the zone {zone} already lets this in from everywhere, without a limit, so one for a few addresses would change nothing. Leave the field for the addresses empty, or remove that rule first."
+        );
+        return h.end(ended::FAILED, text);
+    }
+    Ok(found)
 }
 
 /// The kinds of rules that a zone holds, with the option for each and the letters that a value can have besides letters and digits.
@@ -650,7 +862,10 @@ mod tests {
              printf 'home (default)\\n  interfaces: eth0\\nlibvirt-x\\n  interfaces: virbr0\\ntrusted\\n  interfaces: y\\n' ;; \
              --get-*|*--list-all-zones) echo \"SHOW $*\" ;; '--zone=home --list-rich-rules') echo 'rule family=\"ipv4\" accept' ;; \
              '--permanent --zone=home --list-forward-ports') echo port=80:proto=tcp:toport=81:toaddr= ;; \
-             *--list-*) ;; *--query-service=ssh) ;; *--query-*) exit 1 ;; *) echo \"DID $*\" ;; esac",
+             *--list-services) echo 'ssh samba' ;; '--zone=home --list-ports') echo '8000-8010/tcp 9005/tcp 9000-9100/udp' ;; *--list-*) ;; *--info-service=ssh) printf 'ssh\\n  ports: 22/tcp\\n  protocols: \\n' ;; \
+             *--info-service=samba) printf 'samba\\n  ports: 139/tcp 445/tcp\\n  includes: samba-client\\n' ;; \
+             *--info-service=samba-client) printf 'samba-client\\n  ports: 137/udp 138/udp\\n  includes: samba\\n' ;; *--info-*) ;; \
+             *--query-*) exit 1 ;; *) echo \"DID $*\" ;; esac",
         );
     }
 
@@ -686,7 +901,7 @@ mod tests {
     fn turning_it_on() {
         let b = Bench::new();
         assert_eq!(does(&b, "firewall-on"), (Err(ended::MISSING), "Not available on this system.\n".into()));
-        let others = "case \"$*\" in *tables*|*netfilter*|*shorewall*) exit 3 ;; cat*|is-active*) ;; *) echo \"DID $*\" ;; esac";
+        let others = "case \"$*\" in *tables*|*netfilter*|*shorewall*|is-enabled*) exit 3 ;; cat*|is-active*) ;; *) echo \"DID $*\" ;; esac";
         b.program("systemctl", others);
         b.program("ufw", "[ \"$1\" = status ] && echo 'Status: active' || echo \"UFW $*\"");
         assert_eq!(does(&b, "firewall-on"), (Ok(()), "UFW --force enable\nufw is on.\n".into()));
@@ -697,7 +912,7 @@ mod tests {
         // with both here, the one that has settings
         b.pc.put("/etc/ufw/ufw.conf", "");
         assert_eq!(does(&b, "firewall-on"), (Ok(()), "UFW --force enable\nDID enable --now ufw.service\nufw is on.\n".into()));
-        b.program("systemctl", "case \"$*\" in *tables*|*netfilter*|*shorewall*) exit 3 ;; enable*) exit 1 ;; esac");
+        b.program("systemctl", "case \"$*\" in *tables*|*netfilter*|*shorewall*|is-enabled*) exit 3 ;; enable*) exit 1 ;; esac");
         assert_eq!(does(&b, "firewall-on"), (Err(ended::FAILED), "UFW --force enable\n".into()));
         b.program("systemctl", "echo \"DID $*\"");
         ufw(&b, "inactive");
@@ -749,7 +964,7 @@ mod tests {
                 "allow in tcp:80,udp:5000-5010 any any",
                 "allow in proto tcp from any to any port 80\nDID allow in proto udp from any to any port 5000:5010",
             ),
-            ("limit in tcp:22 10.0.0.0/8 eth0", "limit in on eth0 proto tcp from 10.0.0.0/8 to any port 22"),
+            ("limit in tcp:22 10.0.0.0/8 eth0", "insert 1 limit in on eth0 proto tcp from 10.0.0.0/8 to any port 22"),
             ("deny in any 192.0.2.7 any", "prepend deny in from 192.0.2.7 to any"),
             ("reject out tcp:25 192.0.2.0/24 any", "prepend reject out proto tcp from any to 192.0.2.0/24 port 25"),
             ("allow in app=TmdpbnggRnVsbA== any any", "allow in from any to any app Nginx Full"),
@@ -794,6 +1009,84 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_for_ufw_goes_where_it_counts() {
+        let b = Bench::new();
+        let rows = |rows: &str| {
+            b.pc.put("/rows", format!("Status: active\n\n{rows}"));
+            let rows = b.pc.path("/rows").display().to_string();
+            b.program(
+                "ufw",
+                &format!(
+                    "case \"$*\" in status*) /bin/cat {rows} ;; --version) echo 'ufw 0.36.2' ;; \
+                     'app info OpenSSH') printf 'Profile: OpenSSH\\nTitle: x\\n\\nPort:\\n  22/tcp\\n' ;; \
+                     'app info Many') printf 'Ports:\\n  80,443/tcp\\n  137:138/udp\\n' ;; *) echo \"DID $*\" ;; esac"
+                ),
+            );
+        };
+        let place = |words: &str| {
+            let (end, said) = does(&b, &format!("firewall rule {words} kept"));
+            assert_eq!(end, Ok(()), "{words}: {said}");
+            said.lines().next().unwrap().trim_start_matches("DID ").split(" in ").next().unwrap().split(" out ").next().unwrap().to_string()
+        };
+        rows(
+            "[ 1] Anywhere                   DENY IN     192.0.2.7                 \n\
+             [ 2] 22                         ALLOW IN    Anywhere                   (log)\n\
+             [ 3] 80/tcp on eth0             DENY IN     Anywhere                  \n\
+             [ 4] 5000:5010/udp              REJECT IN   Anywhere                   # not 7000\n\
+             [ 5] 25/tcp                     DENY OUT    Anywhere                   (out)\n\
+             [ 6] 22 (v6)                    ALLOW IN    Anywhere (v6)             \n\
+             [ 7] 443/tcp (v6)               DENY IN     Anywhere (v6)             \n",
+        );
+        for (words, first) in [
+            ("limit in tcp:22 any any", "insert 2 limit"),
+            ("limit in tcp:22 2001:db8::/64 any", "insert 6 limit"),
+            ("allow in tcp:22 10.0.0.0/8 any", "allow"),
+            ("allow in tcp:80 any any", "allow"),
+            ("allow in tcp:80 any eth0", "insert 3 allow"),
+            ("allow in udp:5001-5002 any any", "insert 4 allow"),
+            ("allow in udp:5001-5011 any any", "allow"),
+            ("allow in tcp:5001 any any", "allow"),
+            ("allow out tcp:25 192.0.2.9 any", "insert 5 allow"),
+            ("allow in tcp:25 any any", "allow"),
+            ("allow in tcp:443 any any", "insert 7 allow"),
+            ("allow in any 10.0.0.1 any", "allow"),
+            ("limit in app=T3BlblNTSA== any any", "insert 2 limit"),
+        ] {
+            assert_eq!(place(words), first, "{words}");
+        }
+        rows(
+            "[ 1] OpenSSH                    DENY IN     Anywhere\n[ 2] Many                       DENY IN     Anywhere\n[ 3] Anywhere                   DENY IN     Anywhere\n",
+        );
+        for (words, first) in [
+            ("allow in tcp:22 any any", "insert 1 allow"),
+            ("allow in udp:137 any any", "insert 2 allow"),
+            ("allow in app=TWFueQ== any any", "insert 2 allow"),
+            ("allow in udp:22 any any", "insert 3 allow"),
+            ("allow in any 10.0.0.1 any", "insert 3 allow"),
+        ] {
+            assert_eq!(place(words), first, "{words}");
+        }
+    }
+
+    #[test]
+    fn ufw_knows_only_one_rule_for_the_same_thing() {
+        let b = Bench::new();
+        let script = "case \"$*\" in status) echo 'Status: active' ;; status*) ;; --version) echo 'ufw 0.36.2' ;; *delete*) echo \"DID $*\"; GONE ;; \
+                      *) [ -e $0.gone ] && echo \"DID $*\" || echo 'Skipping inserting existing rule' ;; esac";
+        b.program("ufw", &script.replace("GONE", ": > $0.gone"));
+        let same = "in proto tcp from any to any port 22";
+        let gone: String = ["allow", "limit", "deny", "reject"].iter().map(|how| format!("DID --force delete {how} {same}\n")).collect();
+        let block = "firewall rule deny in tcp:22 any any kept";
+        assert_eq!(does(&b, block), (Ok(()), format!("Skipping inserting existing rule\n{gone}DID prepend deny {same}\n")));
+        // one that writes into the log is something else for "delete"
+        b.program("ufw", &script.replace("GONE", ":").replace("$0.gone", "/not/there"));
+        let (end, said) = does(&b, block);
+        assert!(end == Err(ended::FAILED) && said.ends_with("Remove that one first.\n"), "{said}");
+        b.program("ufw", "case \"$*\" in status) echo 'Status: active' ;; --version) echo 0.36 ;; *) echo ERROR: no >&2; exit 1 ;; esac");
+        assert_eq!(does(&b, block), (Err(ended::FAILED), "ERROR: no\n".into()));
+    }
+
+    #[test]
     fn an_older_ufw_knows_numbers_only() {
         let b = Bench::new();
         ufw(&b, "active");
@@ -809,18 +1102,44 @@ mod tests {
     fn rules_for_firewalld() {
         let b = Bench::new();
         firewalld(&b);
-        let add = |words: &str| does(&b, &format!("firewall rule {words}"));
+        let add = |words: &str| {
+            let (end, said) = does(&b, &format!("firewall rule {words}"));
+            (end, said.trim_start_matches("Zones: home\n").to_string())
+        };
         assert_eq!(add("allow in tcp:80,udp:1-2 any any kept"), (Ok(()), both("home", "--add-port=80/tcp") + &both("home", "--add-port=1-2/udp")));
         assert_eq!(add("allow in service=http any work now"), (Ok(()), "DID --zone=work --add-service=http\n".into()));
         let rich = |rule: &str| both("home", &format!("--add-rich-rule=rule {rule}"));
         let rule = "family=\"ipv6\" source address=\"fe80::/10\" port port=\"80\" protocol=\"tcp\" accept";
         assert_eq!(add("allow in tcp:80 fe80::/10 any kept"), (Ok(()), rich(rule)));
-        assert_eq!(add("deny in any 192.0.2.7 any kept"), (Ok(()), rich("family=\"ipv4\" source address=\"192.0.2.7\" drop")));
-        assert_eq!(add("reject in service=http any any kept"), (Ok(()), rich("service name=\"http\" reject")));
+        // what is let in stays out of the zone where everything gets in. What is blocked is blocked there, too
+        let everywhere = |rule: &str| format!("Zones: home, trusted\n{}{}", both("home", rule), both("trusted", rule));
+        let deny = "--add-rich-rule=rule family=\"ipv4\" source address=\"192.0.2.7\" drop";
+        assert_eq!(add("deny in any 192.0.2.7 any kept"), (Ok(()), everywhere(deny)));
+        assert_eq!(add("reject in service=http any any kept"), (Ok(()), everywhere("--add-rich-rule=rule service name=\"http\" reject")));
         // the plain rule goes, or it would still let everything in
         let limit = rich("service name=\"ssh\" accept limit value=\"6/m\"");
         let gone = "DID --zone=home --remove-service=ssh\nDID --permanent --zone=home --remove-service=ssh\n";
         assert_eq!(add("limit in service=ssh any any kept"), (Ok(()), limit + gone));
+        // a service that is open has the same port
+        let limit = rich("port port=\"22\" protocol=\"tcp\" accept limit value=\"6/m\"");
+        assert_eq!(add("limit in tcp:22 any any kept"), (Ok(()), limit + gone));
+        let limit = "DID --zone=home --add-rich-rule=rule port port=\"8000-8010\" protocol=\"tcp\" accept limit value=\"6/m\"\n";
+        assert_eq!(add("limit in tcp:8000-8010 any any now"), (Ok(()), format!("{limit}DID --zone=home --remove-port=8000-8010/tcp\n")));
+        // also when only a part of them is open
+        let limit = "DID --zone=home --add-rich-rule=rule port port=\"9000-9010\" protocol=\"tcp\" accept limit value=\"6/m\"\n";
+        assert_eq!(add("limit in tcp:9000-9010 any any now"), (Ok(()), format!("{limit}DID --zone=home --remove-port=9005/tcp\n")));
+        for (words, why) in [
+            ("limit in tcp:445 any any kept", "the service samba of the zone home lets this in without a limit, and other ports, too"),
+            ("limit in udp:137 any any kept", "the service samba of the zone home lets this in without a limit, and other ports, too"),
+            (
+                "limit in tcp:8005 any any now",
+                "the rule for the ports 8000-8010/tcp of the zone home lets this in without a limit, and other ports, too",
+            ),
+            ("limit in tcp:22 192.168.1.0/24 any kept", "already lets this in from everywhere"),
+        ] {
+            let (end, said) = add(words);
+            assert!(end == Err(ended::FAILED) && said.contains(why) && !said.contains("DID"), "{said}");
+        }
         for words in ["allow out tcp:80 any any kept", "allow in app=TmdpbnggRnVsbA== any any kept", "limit in any 10.0.0.1 any kept"] {
             assert_eq!((add(words).0, b.said()), (Err(WRONG), String::new()), "{words}");
         }
@@ -828,7 +1147,28 @@ mod tests {
             "firewall-cmd",
             "case \"$*\" in --state) ;; --get-active-zones) echo docker ;; --get-default-zone) echo work ;; *) echo \"DID $*\"; exit 1 ;; esac",
         );
-        assert_eq!(add("allow in tcp:80 any any kept"), (Err(ended::FAILED), "DID --permanent --zone=work --add-port=80/tcp\n".into()));
+        assert_eq!(add("allow in tcp:80 any any kept"), (Err(ended::FAILED), "Zones: work\nDID --permanent --zone=work --add-port=80/tcp\n".into()));
+    }
+
+    #[test]
+    fn another_one_comes_with_the_next_start() {
+        let b = Bench::new();
+        std::fs::create_dir_all(b.pc.path("/run/systemd/system")).unwrap();
+        let on = |enabled: &str| {
+            let show = "ExecStart={ path=/usr/sbin/nft ; argv[]=/usr/sbin/nft -f /etc/nftables.conf ; }";
+            let text =
+                format!("case \"$*\" in 'is-enabled --quiet {enabled}') ;; is-*) exit 1 ;; show*) echo '{show}' ;; *) echo \"DID $*\" ;; esac");
+            b.program("systemctl", &text);
+        };
+        b.pc.put("/etc/nftables.conf", "flush ruleset\n");
+        b.tells(&["nft"]);
+        ufw(&b, "inactive");
+        for (unit, name) in [("firewalld.service", "firewalld"), ("shorewall.service", "shorewall"), ("nftables.service", "nftables")] {
+            on(unit);
+            let (end, said) = does(&b, "firewall-on");
+            assert_eq!(end, Err(ended::FAILED), "{said}");
+            assert!(said.ends_with(&format!("{}\n", two(name))) && !said.contains("enable\n"), "{said}");
+        }
     }
 
     #[test]
@@ -910,13 +1250,16 @@ mod tests {
             "rich home ? kept",
             "usual log=x",
             "usual in=deny",
-            "nft on",
             "off now",
             "",
             "reload",
         ] {
             let (end, said) = does(&b, &format!("firewall {words}"));
             assert!(end == Err(WRONG) && !said.contains("DID") && !said.contains("RAN"), "{words}: {said}");
+        }
+        let another = (Err(ended::FAILED), format!("{ANOTHER}\n"));
+        for line in ["firewall nft on", "firewall iptables on", "preview-firewall nft on", "preview-firewall iptables on"] {
+            assert_eq!(does(&b, line), another, "{line}");
         }
         ufw(&b, "active");
         std::fs::remove_file(b.bin().join("firewall-cmd")).unwrap();

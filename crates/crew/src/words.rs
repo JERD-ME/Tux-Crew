@@ -191,7 +191,10 @@ pub fn page_name(name: &str) -> String {
         "POWER" => tr!("Power (page)").replace(" (page)", ""),
         "TASK MANAGER" => tr!("Task Manager"),
         "WHAT IS WRONG" => tr!("What's wrong?"),
-        "UNINSTALL" => tr!("Apps"),
+        "APPS & SOURCES" => tr!("Apps & Sources"),
+        "DATE & TIME" => tr!("Date & Time"),
+        "MOVE TO A NEW PC" => tr!("Move to a new PC"),
+        "WRITE A USB STICK" => tr!("Write a USB stick"),
         _ => tr(&capital(name), &[]),
     }
 }

@@ -14,6 +14,7 @@ use crate::cleanup::shown;
 use crate::live;
 use crate::pc::{Pc, in_folder};
 use crate::text::printable;
+use crate::tr;
 
 /// Large libraries have files of a few megabytes.
 pub const LARGEST: u64 = 64 << 20;
@@ -42,11 +43,13 @@ const VALVE: [(u32, &str, &str); 12] = [
 
 /// What the add-ons of the Flatpak are called that are versions of Proton.
 const ADD_ON: &str = "com.valvesoftware.Steam.CompatibilityTool.";
+/// Others have such a tool among their files.
+const UTILITY: &str = "com.valvesoftware.Steam.Utility.";
 /// So long is a name at most.
-const NAME: usize = 200;
+pub(crate) const NAME: usize = 200;
 
 /// How Steam is installed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Own,
     Flatpak,
@@ -76,7 +79,7 @@ pub struct Account {
     pub name: String,
 }
 
-/// Something that runs games made for Windows.
+/// Something that runs games, most of them those made for Windows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tool {
     /// What Steam calls it in its settings.
@@ -88,6 +91,8 @@ pub struct Tool {
     pub folder: Option<PathBuf>,
     /// The first number of its version, such as 10.
     pub major: Option<u32>,
+    /// It only runs games with a version for Linux.
+    pub native: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -101,8 +106,8 @@ pub struct Title {
     pub tool: String,
     /// What Steam itself chose for it, if it wrote that down.
     pub steams: String,
-    /// There is a version for Linux.
-    pub native: bool,
+    /// Is there a version for Linux? None: Steam's file about its games doesn't have it, or can't be read.
+    pub native: Option<bool>,
     /// Added to Steam by hand.
     pub added: bool,
     /// Steam still downloads it, or an update for it.
@@ -164,10 +169,24 @@ pub fn places(pc: &Pc) -> Vec<Place> {
 }
 
 /// What to call them: with the folder where two are of the same kind.
-fn names_of(pc: &Pc, places: &[Place]) -> Vec<String> {
+pub fn names_of(pc: &Pc, places: &[Place]) -> Vec<String> {
     let twice = |one: &Place| places.iter().filter(|other| other.kind == one.kind).count() > 1;
     let name = |one: &Place| if twice(one) { format!("{}: {}", one.kind.word(), shown(pc, &one.home)) } else { one.kind.word().into() };
     places.iter().map(name).collect()
+}
+
+/// Which Steam and which account a change is about. "": there is only one. everybody: it counts for all accounts.
+pub fn whose(pc: &Pc, place: &Place, account: Option<u32>, everybody: bool) -> String {
+    let (places, accounts) = (places(pc), accounts(&place.home));
+    let steam = places.iter().position(|one| one == place).filter(|_| places.len() > 1).map(|n| names_of(pc, &places).swap_remove(n));
+    let name = |number: u32| accounts.iter().find(|one| one.number == number).map_or_else(|| number.to_string(), |one| one.name.clone());
+    let account = account.filter(|_| !everybody && accounts.len() > 1).map(name);
+    match (account, steam) {
+        (Some(name), Some(steam)) => tr!("For the account {name} in {steam}:", name, steam),
+        (Some(name), None) => tr!("For the account {name}:", name),
+        (None, Some(steam)) => tr!("In {steam}:", steam),
+        (None, None) => String::new(),
+    }
 }
 
 /// Is there a Steam on this PC?
@@ -195,7 +214,7 @@ fn accounts(home: &Path) -> Vec<Account> {
 }
 
 /// The numbers in a name, to put versions in order.
-fn numbers(name: &str) -> Vec<u64> {
+pub fn numbers(name: &str) -> Vec<u64> {
     name.split(|c: char| !c.is_ascii_digit()).filter_map(|part| part.parse().ok()).collect()
 }
 
@@ -221,9 +240,13 @@ pub fn own_tools(pc: &Pc, place: &Place) -> Vec<Tool> {
         // it can't see those, but has add-ons
         Kind::Flatpak => {
             for all in [pc.home.join(".local/share/flatpak/runtime"), pc.path("/var/lib/flatpak/runtime")] {
-                let is_one = |path: &PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(ADD_ON));
-                let versions = in_folder(&all).into_iter().filter(is_one).map(|one| one.join(std::env::consts::ARCH));
-                folders.extend(versions.flat_map(|one| in_folder(&one)).map(|one| one.join("active/files")));
+                let files = |begin: &str| {
+                    let is_one = |path: &PathBuf| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(begin));
+                    let versions = in_folder(&all).into_iter().filter(is_one).map(|one| one.join(std::env::consts::ARCH));
+                    versions.flat_map(|one| in_folder(&one)).map(|one| one.join("active/files")).collect::<Vec<_>>()
+                };
+                folders.extend(files(ADD_ON));
+                folders.extend(files(UTILITY).iter().flat_map(|one| in_folder(&one.join("share/steam/compatibilitytools.d"))));
             }
         }
         Kind::Snap => {}
@@ -233,13 +256,17 @@ pub fn own_tools(pc: &Pc, place: &Place) -> Vec<Tool> {
         let Some(file) = slurp(&folder.join("compatibilitytool.vdf")).and_then(|file| vdf::read(&file)) else { continue };
         let all = vdf::table(&file, &["compatibilitytools", "compat_tools"]).map(Node::nodes).unwrap_or_default();
         for tool in all {
-            let windows = tool.word("from_oslist").is_none_or(|from| from.to_lowercase().contains("windows"));
-            if windows && !tool.name.is_empty() && found.iter().all(|one| one.id != tool.name) {
+            let runs = |system: &str| tool.word("from_oslist").is_some_and(|from| from.to_lowercase().contains(system));
+            let native = runs("linux") && !runs("windows");
+            if (native || runs("windows") || tool.word("from_oslist").is_none())
+                && !tool.name.is_empty()
+                && found.iter().all(|one| one.id != tool.name)
+            {
                 let name = tool.word("display_name").filter(|name| !name.trim().is_empty()).unwrap_or(&tool.name);
                 let name = printable(name, NAME);
                 let version = fs::read_to_string(folder.join("version")).unwrap_or_default();
                 let major = major(&version).or_else(|| major(&name));
-                found.push(Tool { id: tool.name.clone(), name, there: true, folder: Some(folder.clone()), major });
+                found.push(Tool { id: tool.name.clone(), name, there: true, folder: Some(folder.clone()), major, native });
             }
         }
     }
@@ -252,14 +279,21 @@ fn manifest(file: &Path) -> Option<Node> {
     vdf::read(&slurp(file)?)?.into_iter().find(|node| node.name.eq_ignore_ascii_case("AppState"))
 }
 
-struct Installed {
-    number: u32,
-    library: PathBuf,
-    folder: PathBuf,
+pub(crate) struct Installed {
+    pub number: u32,
+    pub library: PathBuf,
+    pub folder: PathBuf,
     about: Node,
 }
 
-fn installed(pc: &Pc, home: &Path) -> Vec<Installed> {
+impl Installed {
+    /// What Steam's file about it says it is called.
+    pub fn name(&self) -> Option<String> {
+        self.about.word("name").map(str::trim).filter(|name| !name.is_empty()).map(|name| printable(name, NAME))
+    }
+}
+
+pub(crate) fn installed(pc: &Pc, home: &Path) -> Vec<Installed> {
     let mut seen = HashSet::new();
     let mut found = vec![];
     for library in libraries(pc, home) {
@@ -276,7 +310,7 @@ fn installed(pc: &Pc, home: &Path) -> Vec<Installed> {
 }
 
 /// Whether it is something that people play or use, and not a part that others need.
-fn is_game(one: &Installed, known: &Known) -> bool {
+pub(crate) fn is_game(one: &Installed, known: &Known) -> bool {
     if one.number == SHARED || VALVE.iter().any(|(number, ..)| *number == one.number) || known.offered.iter().any(|tool| tool.number == one.number) {
         return false;
     }
@@ -328,7 +362,7 @@ pub fn look(pc: &Pc, place: Option<&Path>, account: Option<u32>) -> Option<Shelf
             options: options.get(&one.number.to_string()).and_then(|line| line.word("LaunchOptions")).unwrap_or_default().into(),
             tool: tool_of(one.number),
             steams: steams(one.number),
-            native: about.is_some_and(|about| about.systems.split(',').any(|system| system == "linux")),
+            native: about.map(|about| about.systems.split(',').any(|system| system == "linux")),
             added: false,
             waits: !ready,
             data: data(&one.library, one.number),
@@ -373,6 +407,7 @@ fn valve_tools(all: &[Installed], known: &Known) -> Vec<Tool> {
             there: version.is_some(),
             folder: None,
             major: version.and_then(|text| major(&text)).or_else(|| major(name)),
+            native: false,
         }
     };
     let mut found: Vec<Tool> = if known.offered.is_empty() {
@@ -449,7 +484,7 @@ mod tests {
         // Steam's own choice for Hats doesn't count, and no runtime or tool is a game
         assert_eq!(games, [("Arena", "", ""), ("Hats", "-novid", ""), ("My Emulator", "-f", ""), ("Neon Town", "", "GE-Proton9-20")]);
         let [arena, hats, emulator, neon] = &shelf.games[..] else { panic!() };
-        assert!(arena.waits && !hats.waits && hats.native && !neon.native && emulator.added);
+        assert!(arena.waits && !hats.waits && hats.native == Some(true) && neon.native == Some(false) && emulator.added);
         assert_eq!((hats.size, &neon.data[..]), (5_000_000_000, "GE-Proton10-15"));
         let tools: Vec<(&str, bool, Option<u32>)> = shelf.tools.iter().map(|t| (&t.name[..], t.there, t.major)).collect();
         assert_eq!(

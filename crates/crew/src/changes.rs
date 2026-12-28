@@ -372,7 +372,7 @@ impl Shot {
     }
 }
 
-/// When a file with a snapshot was made. The app wrote them as .json.gz before.
+/// When a file with a snapshot was made. It can be compressed.
 fn moment(path: &Path, ends: &[&str]) -> Option<u64> {
     let name = path.file_name()?.to_str()?;
     ends.iter().find_map(|end| name.strip_suffix(end)).filter(|n| n.bytes().all(|b| b.is_ascii_digit()))?.parse().ok()

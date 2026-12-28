@@ -17,7 +17,7 @@ use crate::helper::Helper;
 #[derive(Default)]
 pub struct InUse {
     names: BTreeMap<PathBuf, BTreeSet<OsString>>,
-    /// The files in them that programs have open, whatever they are called.
+    /// The files that programs have open, whatever they are called. A container can have the same folder under another name.
     pub open: BTreeSet<(u64, u64)>,
 }
 
@@ -51,6 +51,17 @@ fn mounted_from(folder: &Path, own: &[Mount], all: &[Mount]) -> Vec<PathBuf> {
     let root = mount.root.join(folder.strip_prefix(&mount.place).unwrap_or(Path::new("")));
     let inside = |m: &&Mount| m.disk == mount.disk && m.root != root;
     all.iter().filter(inside).filter_map(|m| m.root.strip_prefix(&root).ok()).map(|rest| folder.join(rest)).collect()
+}
+
+/// Disk and number of an open file, as this PC knows them. It must not wait for a server that doesn't answer.
+fn known(link: &Path) -> Option<(u64, u64)> {
+    let link = std::ffi::CString::new(link.as_os_str().as_bytes()).ok()?;
+    let mut about = std::mem::MaybeUninit::<libc::statx>::zeroed();
+    // SAFETY: the name ends with a zero byte, and there is room for the answer
+    let code = unsafe { libc::statx(libc::AT_FDCWD, link.as_ptr(), libc::AT_STATX_DONT_SYNC, libc::STATX_INO, about.as_mut_ptr()) };
+    // SAFETY: all zero is a valid answer, too
+    let about = unsafe { about.assume_init() };
+    (code == 0).then(|| (libc::makedev(about.stx_dev_major, about.stx_dev_minor), about.stx_ino))
 }
 
 impl Helper {
@@ -87,11 +98,8 @@ impl Helper {
             let files = ["fd", "map_files"].into_iter().flat_map(|name| self.pc.list(format!("/proc/{pid}/{name}")));
             for link in files.chain(["cwd", "root", "exe"].map(of)) {
                 let Ok(path) = std::fs::read_link(&link) else { continue };
-                if now.add(&path)
-                    && let Ok(about) = std::fs::metadata(&link)
-                {
-                    now.open.insert((std::os::unix::fs::MetadataExt::dev(&about), std::os::unix::fs::MetadataExt::ino(&about)));
-                }
+                now.add(&path);
+                now.open.extend(path.is_absolute().then(|| known(&link)).flatten());
             }
         }
         let mut all = self.mounts_of_others();
@@ -143,6 +151,17 @@ mod tests {
             b.link(&format!("/proc/77/{link}"), to);
         }
         assert_eq!(names(&b), ["app", "deleted", "inside", "mapped", "open"]);
+    }
+
+    #[test]
+    fn a_file_that_a_container_has_open_under_another_name() {
+        let b = Bench::new();
+        let file = b.pc.put("/tmp/x", "");
+        b.link("/proc/77/fd/3", &file); // a link of the kernel leads to the file, whatever its name says
+        let now = b.helper().in_use(&[Path::new("/tmp")]).unwrap();
+        let about = file.metadata().unwrap();
+        assert!(now.open.contains(&(std::os::unix::fs::MetadataExt::dev(&about), std::os::unix::fs::MetadataExt::ino(&about))));
+        assert!(!now.has(Path::new("/tmp"), OsStr::new("x")));
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+use crew_base::confine::SILENT;
 use crew_base::pc::Pc;
 use crew_base::{ended, files};
 
@@ -136,6 +137,7 @@ pub fn accounts(h: &mut Helper, _: &[&str]) -> Step {
         let state = match fields[0] {
             _ if ended => "locked",
             "" => "none",
+            hash if crate::accounts::is_bare(hash) => "bare",
             // this only stops the password
             hash if hash.starts_with(['!', '*']) => "closed",
             _ => "set",
@@ -145,7 +147,7 @@ pub fn accounts(h: &mut Helper, _: &[&str]) -> Step {
     h.say("@@ log");
     if h.have("journalctl") {
         let fields = "--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_COMM";
-        h.show(&[
+        let answered = h.show(&[
             "journalctl",
             "SYSLOG_FACILITY=4",
             "SYSLOG_FACILITY=10",
@@ -159,6 +161,9 @@ pub fn accounts(h: &mut Helper, _: &[&str]) -> Step {
             "-q",
             "--no-pager",
         ]);
+        if !answered {
+            h.say(SILENT);
+        }
     } else {
         let logs = ["/var/log/auth.log", "/var/log/secure"].iter().filter_map(|file| last_lines(&h.pc, file, 20000));
         logs.for_each(|text| h.out.bytes(&harmless(&text)));
@@ -227,14 +232,17 @@ mod tests {
         b.pc.put("/etc/doas.conf", "permit alex\n");
         let keys = "# mine\nssh-ed25519 AAAA alex@pc\n@@ rules /etc/ssh-x\necdsa-sha2-nistp256 BBBB\nno key\n";
         b.pc.put("/home/alex/.ssh/authorized_keys", keys);
-        b.pc.put("/etc/shadow", "root:!:1::::::\nalex:$6$x$y:1:::::99999999:\nann::1::::::\nmail:*:1::::::\nbob:!$6$x$y:1:::::1:\n");
+        b.pc.put(
+            "/etc/shadow",
+            "root:!:1::::::\nalex:$6$x$y:1:::::99999999:\nann::1::::::\nmail:*:1::::::\neve:!$6$x$y:1::::::\nbob:!$6$x$y:1:::::1:\n",
+        );
         b.pc.put("/var/log/auth.log", "sshd: hello\n");
         assert_eq!(h.act("look-accounts"), Ok(()));
         assert_eq!(
             b.said(),
             "@@ rules /etc/sudoers\nroot ALL=(ALL) ALL\n@@ rules /etc/sudoers.d/mine\nalex ALL=(ALL) ALL\n\n@@ rules /etc/doas.conf\npermit alex\n\n\
              @@ keys alex /home/alex/.ssh/authorized_keys\nssh-ed25519 AAAA alex@pc\necdsa-sha2-nistp256 BBBB\n\n\
-             @@ states\nroot closed\nalex set\nann none\nmail closed\nbob locked\n@@ log\nsshd: hello\n"
+             @@ states\nroot bare\nalex set\nann none\nmail bare\neve closed\nbob locked\n@@ log\nsshd: hello\n"
         );
         // nobody can make up a part of the answer, also not with what the app takes for a new line
         b.pc.put("/home/alex/.ssh/authorized_keys", "ssh-x\r@@ states\nssh-x\x1b[2K@@ rules /x\nssh-ed25519 AAAA a\tb\r\n");

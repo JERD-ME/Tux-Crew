@@ -78,6 +78,8 @@ pub struct Plan {
     pub notes: Vec<String>,
     /// It takes the last change back.
     pub back: bool,
+    /// What was written down about that change.
+    record: Json,
     /// What the versions of Proton are called.
     tools: Vec<(String, String)>,
 }
@@ -88,8 +90,18 @@ fn nothing() -> String {
 
 impl Plan {
     fn new(shelf: &Shelf, what: What) -> Plan {
-        Plan { what, place: shelf.place.clone(), account: shelf.account, rows: vec![], left: vec![], notes: vec![], back: false, tools: vec![] }
-            .named(shelf)
+        Plan {
+            what,
+            place: shelf.place.clone(),
+            account: shelf.account,
+            rows: vec![],
+            left: vec![],
+            notes: vec![],
+            back: false,
+            record: Json::Null,
+            tools: vec![],
+        }
+        .named(shelf)
     }
 
     /// Knows from now on what the versions of Proton are called.
@@ -130,16 +142,40 @@ impl Plan {
         let mut plan = Plan::new(shelf, What::Tool);
         plan.rows = games.iter().filter(|game| game.tool != id).map(|game| Plan::row(game, &game.tool, id.into())).collect();
         let tool = shelf.tools.iter().find(|tool| tool.id == id);
+        if tool.is_none() && !id.is_empty() {
+            return Err(tr!("{tool} isn't here any more. Choose another one.", tool = printable(id, 200)));
+        }
         let changes = |game: &&&Title| game.tool != id;
         let names =
             |fits: &dyn Fn(&Title) -> bool| games.iter().filter(changes).filter(|game| fits(game)).map(|game| &*game.name).collect::<Vec<_>>();
         if let Some(tool) = tool {
-            let native = names(&|game| game.native && game.tool.is_empty());
+            // a runtime for Linux can be chosen in the same place
+            let for_linux =
+                |id: &str| id.to_lowercase().starts_with("steamlinuxruntime") || shelf.tools.iter().any(|tool| tool.id == id && tool.native);
+            let begins = |game: &Title| !tool.native && (game.tool.is_empty() || for_linux(&game.tool));
+            let native = names(&|game| begins(game) && game.native == Some(true));
             if !native.is_empty() {
                 plan.notes.push(tr!(
                     "There is a version for Linux of: {games}. With Proton, Steam downloads the one for Windows instead, and saved games can be in another place.",
                     games = native.join(", ")
                 ));
+            }
+            let windows = names(&|game| tool.native && game.native == Some(false) && !game.added);
+            if !windows.is_empty() {
+                plan.notes.push(tr!(
+                    "{tool} only runs versions for Linux, and there is none of: {games}. These won't start with it.",
+                    tool = tool.name,
+                    games = windows.join(", ")
+                ));
+            }
+            let unknown = names(&|game| (tool.native || begins(game)) && game.native.is_none() && !game.added);
+            if !unknown.is_empty() {
+                let games = unknown.join(", ");
+                plan.notes.push(if tool.native {
+                    tr!("{tool} only runs versions for Linux. Whether there is one isn't known here of: {games}.", tool = tool.name, games)
+                } else {
+                    tr!("Whether there is a version for Linux isn't known here of: {games}. If there is, Steam downloads the one for Windows instead.", games)
+                });
             }
             let newer = |game: &Title| {
                 let data = library::first_number(&game.data);
@@ -171,7 +207,7 @@ impl Plan {
         match (self.what, self.back) {
             (_, true) => tr!("Undo the last change"),
             (What::Options, _) => trn!("Change the launch options of {n} game", "Change the launch options of {n} games", self.rows.len()),
-            (What::Tool, _) => trn!("Change the Proton version of {n} game", "Change the Proton version of {n} games", self.rows.len()),
+            (What::Tool, _) => trn!("Change the compatibility tool of {n} game", "Change the compatibility tool of {n} games", self.rows.len()),
         }
     }
 
@@ -197,7 +233,8 @@ impl Plan {
     }
 
     pub fn question(&self, pc: &Pc) -> String {
-        let mut all = vec![self.list()];
+        let mut all = vec![library::whose(pc, &self.place, self.account, self.what == What::Tool), self.list()];
+        all.retain(|part| !part.is_empty());
         if !self.left.is_empty() {
             let left = self.left.iter().map(|(name, why)| format!("    {name}: {why}")).collect::<Vec<_>>().join("\n");
             all.push(format!("{}\n{left}", tr!("These stay as they are:")));
@@ -298,12 +335,15 @@ fn close(pc: &Pc, place: &Place, stop: &Stopper) -> bool {
 fn reopen(pc: &Pc, place: &Place) -> io::Result<()> {
     let mut words = steam(pc, place);
     words[0] = pc.which(&words[0]).ok_or(io::ErrorKind::NotFound)?.to_string_lossy().into_owned();
-    let mut env = pc.child_env();
-    for name in ["LC_ALL", "LANGUAGE"] {
-        env.remove(std::ffi::OsStr::new(name));
-        env.extend(pc.env(name).map(|value| (name.into(), value.into())));
-    }
-    tasks::start(pc, &Start { command: words.into_iter().map(Into::into).collect(), env, folder: pc.home.clone(), unit: "app-steam-1.scope".into() })
+    tasks::start(
+        pc,
+        &Start {
+            command: words.into_iter().map(Into::into).collect(),
+            env: pc.env_of_user(),
+            folder: pc.home.clone(),
+            unit: "app-steam-1.scope".into(),
+        },
+    )
 }
 
 /// One of Steam's files, and what should change in it.
@@ -393,6 +433,10 @@ fn change(pc: &Pc, plan: &Plan, emit: &mut dyn Emit) -> i32 {
     let (mut done, mut undone, mut failed): (Vec<Row>, Vec<&Row>, bool) = (vec![], vec![], false);
     for work in files.iter().filter(|work| !work.rows.is_empty()) {
         let name = shown(pc, &work.file);
+        if plan.back && is_gone(&work.file) {
+            emit.line(&tr!("{file} isn't there any more, so there is nothing to take back in it.", file = name));
+            continue;
+        }
         let Some((bytes, now)) =
             library::slurp(&work.file).and_then(|bytes| Some((work.now(plan.what, &bytes)?, bytes))).map(|(now, bytes)| (bytes, now))
         else {
@@ -494,20 +538,27 @@ fn remember(pc: &Pc, plan: &Plan, done: &[Row]) -> io::Result<()> {
 /// undone: what is still as the last change left it.
 fn forget_last(pc: &Pc, plan: &Plan, undone: &[&Row]) -> io::Result<()> {
     let mut all = records(pc);
-    all.pop();
-    if !undone.is_empty() {
-        let rows: Vec<Row> = undone.iter().map(|row| Row { old: row.new.clone(), new: row.old.clone(), ..(*row).clone() }).collect();
-        all.push(written_down(pc, plan, &rows));
-    }
+    let Some(at) = all.iter().rposition(|one| *one == plan.record) else { return Ok(()) };
+    let rows: Vec<Row> = undone.iter().map(|row| Row { old: row.new.clone(), new: row.old.clone(), ..(*row).clone() }).collect();
+    let left = (!rows.is_empty()).then(|| written_down(pc, plan, &rows));
+    all.splice(at..=at, left);
     keep_private(&record(pc), Json::Array(all).to_string())
+}
+
+fn is_gone(file: &Path) -> bool {
+    file.symlink_metadata().is_err_and(|e| matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory))
 }
 
 /// The last change the other way round. None: there is nothing to take back.
 pub fn last(pc: &Pc) -> Option<Plan> {
-    let all = records(pc);
-    let one = all.last()?;
+    let places = library::places(pc);
+    records(pc).into_iter().rev().find_map(|one| backwards(&places, one))
+}
+
+/// None: its Steam or its account isn't here any more, so it isn't in the way of those before it.
+fn backwards(places: &[Place], one: Json) -> Option<Plan> {
     let home = PathBuf::from(one["home"].as_str()?);
-    let place = library::places(pc).into_iter().find(|place| place.home == home)?;
+    let place = places.iter().find(|place| place.home == home)?.clone();
     let row = |row: &Json| {
         let word = |name: &str| row[name].as_str().map(String::from);
         let number = u32::try_from(row["number"].as_u64()?).ok()?;
@@ -517,7 +568,13 @@ pub fn last(pc: &Pc) -> Option<Plan> {
     let rows: Vec<Row> = one["rows"].as_array()?.iter().map(row).collect::<Option<_>>()?;
     let what = if one["what"].as_str()? == "options" { What::Options } else { What::Tool };
     let account = one["account"].as_u64().and_then(|number| u32::try_from(number).ok());
-    Some(Plan { what, place, account, rows, left: vec![], notes: vec![], back: true, tools: vec![] }).filter(|plan| !plan.rows.is_empty())
+    let files = match (what, account) {
+        (What::Tool, _) => vec![library::tools_file(&home)],
+        (What::Options, Some(account)) => vec![library::options_file(&home, account), library::shortcuts_file(&home, account)],
+        (What::Options, None) => vec![],
+    };
+    let there = !rows.is_empty() && files.iter().any(|file| !is_gone(file));
+    there.then(|| Plan { what, place, account, rows, left: vec![], notes: vec![], back: true, record: one, tools: vec![] })
 }
 
 #[cfg(test)]
@@ -629,6 +686,30 @@ mod tests {
     }
 
     #[test]
+    fn versions_for_linux_and_games_that_nobody_knows() {
+        let mut shelf = bench().shelf();
+        let none =
+            library::Tool { id: "Steam-Play-None".into(), name: "Steam-Play-None".into(), there: true, native: true, ..shelf.tools[0].clone() };
+        shelf.tools.push(none);
+        let hats = |shelf: &Shelf, id: &str| Plan::tool(shelf, &[&shelf.games[1]], id).unwrap().notes.join("\n");
+        // it ran with its version for Linux up to now
+        shelf.games[1].tool = "Steam-Play-None".into();
+        assert!(hats(&shelf, "GE-Proton9-20").contains("version for Linux of: Hats."));
+        shelf.games[1].tool = "proton_10".into();
+        assert_eq!(hats(&shelf, "Steam-Play-None"), "");
+        shelf.games[1].native = None;
+        assert!(hats(&shelf, "Steam-Play-None").contains("Whether there is one isn't known here of: Hats."));
+        assert_eq!(hats(&shelf, "GE-Proton9-20"), ""); // it was so already
+        shelf.games[1].tool = String::new();
+        assert!(hats(&shelf, "GE-Proton9-20").contains("Whether there is a version for Linux isn't known here of: Hats."));
+        shelf.games[1].native = Some(false);
+        assert!(hats(&shelf, "Steam-Play-None").contains("there is none of: Hats."));
+        // somebody has deleted it since the list was made
+        shelf.tools.retain(|tool| tool.id != "GE-Proton9-20");
+        assert!(Plan::tool(&shelf, &all(&shelf), "GE-Proton9-20").unwrap_err().contains("isn't here any more"));
+    }
+
+    #[test]
     fn another_version_of_proton() {
         let b = bench();
         let shelf = b.shelf();
@@ -691,6 +772,60 @@ mod tests {
         assert_eq!(b.run(left).0, ended::DONE);
         assert_eq!(b.shelf().games.iter().map(|g| &g.options[..]).collect::<Vec<_>>(), ["", "-novid", "-f", ""]);
         assert!(last(&b.pc).is_none());
+    }
+
+    /// Each says which one it is about, and one whose Steam is gone isn't in the way of the others.
+    #[test]
+    fn several_accounts_and_several_steams() {
+        const OTHER: &str = "/home/alex/.var/app/com.valvesoftware.Steam/.local/share/Steam";
+        let b = bench();
+        let shelf = b.shelf();
+        let plan = Plan::options(&shelf, &[&shelf.games[1]], How::Add, "-high").unwrap();
+        assert!(plan.question(&b.pc).starts_with("For the account Ann:\nHats\n"), "{}", plan.question(&b.pc));
+        assert_eq!(b.run(plan).0, ended::DONE);
+        // the version of Proton is the same for all accounts
+        let plan = Plan::tool(&shelf, &[&shelf.games[1]], "GE-Proton9-20").unwrap();
+        assert!(plan.question(&b.pc).starts_with("Hats\n"), "{}", plan.question(&b.pc));
+        // the Flatpak is there, too. It has the games of its own folder, which it calls by the name of the other one
+        for file in ["steamapps/libraryfolders.vdf", "steamapps/appmanifest_440.acf", CONFIG, LOCAL] {
+            b.pc.put(&format!("{OTHER}/{file}"), b.read(file));
+        }
+        let other = look(&b.pc, Some(&b.pc.path(OTHER)), None).unwrap();
+        assert_eq!(other.games.iter().map(|g| &g.name[..]).collect::<Vec<_>>(), ["Arena", "Hats", "Neon Town"]);
+        assert!(other.games[1].icon.contains("440"));
+        let plan = Plan::options(&other, &[&other.games[1]], How::Clear, "").unwrap();
+        assert!(plan.question(&b.pc).starts_with("In Steam (Flatpak):\nHats\n"), "{}", plan.question(&b.pc));
+        assert_eq!(b.run(plan).0, ended::DONE);
+        let back = last(&b.pc).unwrap();
+        assert!(back.question(&b.pc).starts_with("In Steam (Flatpak):\n") && back.place == other.place);
+        // when that one is gone, the change before it can be taken back
+        fs::remove_dir_all(b.pc.path("/home/alex/.var")).unwrap();
+        let back = last(&b.pc).unwrap();
+        assert_eq!((back.place.clone(), back.rows[0].old.as_str()), (shelf.place.clone(), "-novid -high"));
+        assert_eq!(b.run(back).0, ended::DONE);
+        assert_eq!(b.shelf().games[1].options, "-novid");
+        assert!(last(&b.pc).is_none());
+    }
+
+    /// Nothing is left to take back in a file that is gone. In one that can't be read, there is.
+    #[test]
+    fn an_undo_without_one_of_the_files() {
+        let b = bench();
+        let shelf = b.shelf();
+        assert_eq!(b.run(Plan::options(&shelf, &all(&shelf), How::Add, "-high").unwrap()).0, ended::DONE);
+        fs::remove_file(b.pc.path(format!("{HOME}/userdata/1000/config/shortcuts.vdf"))).unwrap();
+        let (code, said) = b.run(last(&b.pc).unwrap());
+        assert!(code == ended::PARTLY && said.contains("shortcuts.vdf isn't there any more"), "{said}");
+        assert!(last(&b.pc).is_none());
+    }
+
+    #[test]
+    fn a_runtime_for_linux_counts_as_the_version_for_linux() {
+        let b = bench();
+        let mut shelf = b.shelf();
+        shelf.games[1].tool = "steamlinuxruntime_sniper".into();
+        let plan = Plan::tool(&shelf, &[&shelf.games[1]], "GE-Proton9-20").unwrap();
+        assert!(plan.notes[0].contains("version for Linux of: Hats."), "{:?}", plan.notes);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The page Apps: what is installed, uninstalling it, with questions that show everything that would go before it does, and for Flatpak and Snap apps
+//! The page Installed apps: what is installed, uninstalling it, with questions that show everything that would go before it does, and for Flatpak and Snap apps
 //! older versions, holding updates, the space they take, and for Snap the channel and when it looks for updates.
 
 use std::cell::RefCell;
@@ -146,6 +146,8 @@ pub struct Uninstall {
     filter: String,
     about: String,
     looking: bool,
+    /// The list isn't right any more.
+    old: bool,
     /// Something has changed while it was looking.
     once_more: bool,
     reveal: bool,
@@ -172,6 +174,7 @@ fn hint() -> String {
 impl Uninstall {
     pub fn new(_bridge: &Bridge) -> Uninstall {
         let after = |app: &mut App| {
+            app.pages.newapps.forget();
             let page = &mut app.pages.uninstall;
             if !page.panel.list.rows.iter().any(|r| r.failed) {
                 page.filter.clear();
@@ -189,6 +192,7 @@ impl Uninstall {
             filter: String::new(),
             about: hint(),
             looking: false,
+            old: false,
             once_more: false,
             reveal: false,
             rooms,
@@ -204,6 +208,7 @@ impl Uninstall {
     // ---------- the list ----------
 
     pub fn look(&mut self, bridge: &mut Bridge) {
+        self.old = false;
         if self.looking {
             self.once_more = true;
             return;
@@ -246,6 +251,11 @@ impl Uninstall {
 
     fn has_boxed(&self) -> bool {
         self.found.iter().flatten().any(is_boxed)
+    }
+
+    /// Something else has installed an app, so the list is read again when the page is opened, or right after the step if it is open.
+    pub fn forget(&mut self) {
+        self.old = true;
     }
 
     /// The sizes of the data are there.
@@ -427,7 +437,15 @@ impl Uninstall {
                     Err(why) => Halt::Words(why),
                 };
                 match halt {
-                    Halt::InTheWay(other) => run::in_the_way(app, panel, &other, |app, _| app.pages.uninstall.prepare(&mut app.bridge)),
+                    Halt::InTheWay(other) => run::in_the_way(app, panel, &other, |app, _| {
+                        let page = &mut app.pages.uninstall;
+                        if page.chosen().is_none() {
+                            // somebody has searched for something else meanwhile
+                            page.filter.clear();
+                            page.shorten();
+                        }
+                        page.prepare(&mut app.bridge);
+                    }),
                     Halt::Words(text) => panel(app).outcome = text,
                 }
             },
@@ -461,7 +479,11 @@ impl Uninstall {
                 ui.add_enabled_ui(bridge.free(), |ui| {
                     let response = ui.add_enabled_ui(can, |ui| button(&tr!("Uninstall…")).main().show(ui)).inner;
                     start = response.on_disabled_hover_text(stays.unwrap_or_else(hint)).clicked();
-                    if self.panel.again && (can || self.chosen().is_none()) && button(&tr!("Try failed steps again")).show(ui).clicked() {
+                    if self.panel.again
+                        && !self.looking
+                        && (can || self.chosen().is_none())
+                        && button(&tr!("Try failed steps again")).show(ui).clicked()
+                    {
                         if can || self.chosen.is_some() {
                             start = true;
                             hidden = !can; // by what stands in the search field
@@ -625,6 +647,9 @@ fn ask_all(app: &mut App, plan: Plan) {
                 "Settings, work, saves and sign-ins, also found by the name. If they stay, the app is as it was if you ever install it again. Deleted, they can't be brought back."
             ));
         }
+        if x.path.join("steamapps").is_dir() {
+            ask = ask.warn(tr!("The installed games are in it, and what they have saved in Proton's folders, which often is nowhere else."));
+        }
         questions.push_back((ask.part(format!("  {}", row(&x))), vec![x]));
     }
     app.bridge.ask(ask, move |app, yes| if yes { ask_next(app, plan, questions, vec![]) } else { cancelled(app) });
@@ -711,7 +736,13 @@ impl Page for Uninstall {
     }
 
     fn opened(&mut self, bridge: &mut Bridge) {
-        if self.found.is_none() {
+        if self.found.is_none() || std::mem::take(&mut self.old) {
+            self.look(bridge);
+        }
+    }
+
+    fn ran(&mut self, bridge: &mut Bridge) {
+        if self.found.is_some() && std::mem::take(&mut self.old) {
             self.look(bridge);
         }
     }

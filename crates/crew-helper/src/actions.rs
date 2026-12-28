@@ -3,8 +3,8 @@
 
 use crate::helper::{Helper, Step};
 use crate::{
-    accounts, busy, confine, containers, crashes, disks, drivers, earlier, firewall, firmware, gear, goback, guard, look, packages, points, printers,
-    privacy, removals, sandboxes, schedule, services, sources, uninstall, updates, virus,
+    accounts, busy, confine, containers, crashes, disks, drivers, earlier, firewall, firmware, gear, goback, guard, installs, look, newsources,
+    packages, points, printers, privacy, removals, sandboxes, schedule, services, sources, sticks, uninstall, updates, virus,
 };
 
 pub struct Action {
@@ -56,6 +56,9 @@ const ACTIONS: &[Action] = &[
     Action::new("preview-upgrade", updates::preview_upgrade).free(),
     Action::new("upgrade", updates::upgrade).system(),
     Action::new("clean", updates::clean),
+    // more packages: a list first
+    Action::new("preview-install", installs::preview_install).system().words().free(),
+    Action::new("install", installs::install).system().words(),
     // removing packages: a list first
     Action::new("preview-kernels", removals::preview_kernels).system().free(),
     Action::new("kernels", removals::kernels).system(),
@@ -112,6 +115,7 @@ const ACTIONS: &[Action] = &[
     Action::new("energy", disks::energy).free(),
     Action::new("smart", disks::smart).free(),
     Action::new("self-test", disks::self_test).words(),
+    Action::new("write-stick", sticks::write_stick).words(),
     Action::new("power-profile", disks::power_profile).words(),
     Action::new("trim", disks::trim),
     Action::new("trim-now", disks::trim_now),
@@ -145,6 +149,7 @@ const ACTIONS: &[Action] = &[
     Action::new("firewall", firewall::change).words(),
     Action::new("firewall-on", firewall::on),
     Action::new("source", sources::source).words(),
+    Action::new("add-source", newsources::add_source).system().words(),
     Action::new("look-confine", confine::look).free(),
     Action::new("confine", confine::change).words(),
     Action::new("virus-update", virus::update),

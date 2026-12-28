@@ -339,6 +339,10 @@ impl App {
         let checked = !self.pages.checkup.results.is_empty();
         self.pages.finish(&mut self.bridge); // what they have begun is still waited for when the app closes
         self.pages = Pages::new(&self.bridge);
+        // some pages aren't there any more when what they are about was removed meanwhile
+        let page = self.menu.page();
+        self.menu = Menu::new(&self.bridge.settings, menu::pages(|page| !self.pages.parts(page).is_empty()));
+        self.menu.go_to(&self.bridge.settings, page);
         self.finder = Search::default();
         self.dress(ctx);
         if checked {
@@ -538,7 +542,8 @@ impl App {
         let gap = 6.0;
         let low = self.bridge.low;
         let room = all.height() - gap;
-        let high = if low.shown { (room * low.share).clamp((bar + 90.0).min(room), (room - look.px(90.0)).max(bar)) } else { bar };
+        // in a low window there isn't room for the smallest of both: then the page gives way
+        let high = if low.shown { (room * low.share).min((room - look.px(90.0)).max(bar)).max((bar + 90.0).min(room)) } else { bar };
         let split = all.bottom() - high;
         let upper = Rect::from_min_max(all.min, pos2(all.right(), split - gap));
         let lower = Rect::from_min_max(pos2(all.left(), split), all.max);
@@ -692,7 +697,7 @@ impl App {
             self.leave();
             return true;
         };
-        let loading = job.download.is_some();
+        let loading = job.can_be_called_off();
         let about = if loading {
             tr!("If you close now, the download is cancelled and nothing gets installed.")
         } else {
@@ -702,7 +707,7 @@ impl App {
         self.bridge.ask(Ask::new(tr!("Close anyway?")).part(format!("{} {about}", tr!("A step is still running."))), move |app, yes| {
             app.asks_to_leave = false;
             app.again &= yes;
-            let still = app.bridge.job.as_ref().is_some_and(|j| j.changing && j.download.is_some());
+            let still = app.bridge.job.as_ref().is_some_and(|j| j.changing && j.can_be_called_off());
             if yes && (still == loading || app.bridge.job.is_none()) {
                 app.leave();
                 app.close();

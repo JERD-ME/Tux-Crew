@@ -607,11 +607,11 @@ fn closed(before: Option<&str>, changes: &[Change]) -> Result<Option<String>, Da
 
 // ---------- one app ------------------------------------------------------------
 
-fn user_dir(pc: &Pc) -> PathBuf {
+pub(crate) fn user_dir(pc: &Pc) -> PathBuf {
     pc.env_path("FLATPAK_USER_DIR").unwrap_or_else(|| pc.data_home().join("flatpak"))
 }
 
-fn system_dir(pc: &Pc) -> PathBuf {
+pub(crate) fn system_dir(pc: &Pc) -> PathBuf {
     pc.env_path("FLATPAK_SYSTEM_DIR").unwrap_or_else(|| pc.path("/var/lib/flatpak"))
 }
 
@@ -1110,6 +1110,16 @@ pub fn apps(pc: &Pc) -> Result<Vec<App>, String> {
     }
     found.sort_by_cached_key(|a| (a.name.to_lowercase(), a.id.clone(), a.user_install));
     Ok(found)
+}
+
+/// What an app that isn't installed yet asks for: how much each of it is, and its title. text: its metadata. None if that makes no sense.
+pub fn asked(pc: &Pc, text: &str) -> Option<Vec<(Level, String)>> {
+    let asked = text.lines().any(|line| line.trim() == "[Application]").then(|| understood(text).ok())??;
+    let known = Known::new(pc, asked, vec![], None, &Layer::default());
+    let mut found: Vec<(Level, String)> =
+        known.kinds.iter().filter(|(_, kind)| allows(kind, &known.now)).map(|(_, kind)| (kind.level, kind.title.clone())).collect();
+    found.sort_by_key(|(level, _)| *level);
+    Some(found)
 }
 
 /// The same app, read anew from its files.

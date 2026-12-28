@@ -75,8 +75,10 @@ pub struct Sound {
     pub late: Option<u32>,
     /// Milliseconds that PulseAudio needs.
     pub latency: Option<f64>,
-    /// It answers, but the lists of its devices couldn't be read.
+    /// It answers, but the list of what it plays on couldn't be read.
     pub unread: bool,
+    /// The same for the list of what it records with.
+    pub unheard: bool,
 }
 
 impl Sound {
@@ -181,8 +183,9 @@ pub fn read(pc: &Pc) -> Option<Sound> {
     sound.unread = outputs.is_none();
     let outputs = outputs.unwrap_or_default();
     sound.outputs = devices(&outputs).into_iter().filter(|d| !d.is_dummy()).collect();
-    sound.inputs =
-        devices(&ask(&["pactl", "list", "sources"]).unwrap_or_default()).into_iter().filter(|d| !d.is_dummy() && !d.is_monitor()).collect();
+    let inputs = ask(&["pactl", "list", "sources"]);
+    sound.unheard = inputs.is_none();
+    sound.inputs = devices(&inputs.unwrap_or_default()).into_iter().filter(|d| !d.is_dummy() && !d.is_monitor()).collect();
     if sound.server.contains("PipeWire") {
         measure(pc, &mut sound);
     } else if let Some(block) = outputs.split("\n\n").find(|block| value(block, "Name") == Some(&sound.output)) {
@@ -344,7 +347,11 @@ pub fn check_input(pc: &Pc, system: &System) -> Vec<Report> {
         return vec![Report::new(title, Mark::Warn, tr!("The sound system doesn't answer")).fix(restart(pc, system))];
     };
     let Some(now) = sound.records() else {
-        let words = if sound.inputs.is_empty() { tr!("No microphone was found") } else { tr!("No microphone is chosen. Choose one below") };
+        let words = match () {
+            () if sound.unheard => tr!("The sound system didn't say which microphones there are"),
+            () if sound.inputs.is_empty() => tr!("No microphone was found"),
+            () => tr!("No microphone is chosen. Choose one below"),
+        };
         let first = Report::new(title, Mark::Warn, words).fix(restart(pc, system));
         return [vec![first], others(&sound, true)].concat();
     };

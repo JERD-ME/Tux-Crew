@@ -476,6 +476,28 @@ fn a_firewall_of_iptables_that_blocks_nothing() {
 }
 
 #[test]
+fn a_table_of_nftables_for_one_kind_of_address() {
+    let table = |family: &str, policy: &str| {
+        let head = format!(
+            "table {family} filter {{ # handle 1\n\tchain input {{ # handle 1\n\t\ttype filter hook input priority filter; policy {policy};\n"
+        );
+        format!("{head}\t\ttcp dport 22 accept # handle 2\n\t}}\n}}\n")
+    };
+    let look = |tables: &str| {
+        of_text(&format!(
+            "@@ kind nftables on\n@@ start /etc/nftables.conf same enabled\n@@ ours\nip filter\nip6 filter\ninet filter\n@@ nft\n{tables}"
+        ))
+    };
+    let four = look(&table("ip", "drop"));
+    assert_eq!((four.rules[0].only, four.usual[0].only, four.open_for), (Some("IPv4"), Some("IPv4"), Some("IPv6")));
+    assert_eq!(look(&(table("ip", "drop") + &table("ip6", "accept"))).open_for, Some("IPv6"));
+    assert_eq!(look(&(table("ip", "drop") + &table("ip6", "drop"))).open_for, None);
+    let both = look(&table("inet", "drop"));
+    assert_eq!((both.rules[0].only, both.usual[0].only, both.open_for), (None, None, None));
+    assert_eq!(look(&table("ip", "accept")).open_for, None); // nothing is kept out at all
+}
+
+#[test]
 fn a_rule_of_iptables_is_changed() {
     let look = of_text(IPTABLES);
     let find = |what: &str| look.rules.iter().find(|r| r.what.starts_with(what)).unwrap();
@@ -583,7 +605,10 @@ fn what_is_known_without_the_password() {
         let folder = tempfile::tempdir().unwrap();
         let pc = Pc::pretend(folder.path()).programs(&[&[("systemctl", 3, "inactive")], programs].concat());
         files.iter().for_each(|(path, text)| drop(pc.put(path, text)));
-        outside(&pc).map(|look| (look.kind, look.on))
+        outside(&pc).map(|look| {
+            assert!(!look.unsure);
+            (look.kind, look.on)
+        })
     };
     let (ufw, cmd, nft) = (("ufw", 1, ""), ("firewall-cmd", 252, ""), ("nft", 1, ""));
     let set = |text: &'static str| [("/etc/ufw/ufw.conf", text)];
@@ -606,6 +631,16 @@ fn what_is_known_without_the_password() {
     assert_eq!((look(&[save], &[loader]), look(&[save], &[])), (Ok((Kind::Iptables, false)), Ok((Kind::None, false))));
     assert_eq!(look(&[save, nft], &[loader, ("/lib/systemd/system/nftables.service", "")]), Ok((Kind::Nft, false)));
     assert!(look(&[("systemctl", 1, "")], &[]).is_err());
+    // turned on from here, and not started by that
+    assert_eq!(look(&[("systemctl is-enabled ip6tables.service", 0, "enabled"), save], &[]), Ok((Kind::Iptables, true)));
+    // turned off, and not stopped by that
+    for (name, kind) in [("netfilter-persistent", Kind::Iptables), ("nftables", Kind::Nft)] {
+        let folder = tempfile::tempdir().unwrap();
+        let (active, enabled) = (format!("systemctl is-active {name}.service"), format!("systemctl is-enabled {name}.service"));
+        let said = [("systemctl", 3, "inactive"), (&active, 0, "active"), (&enabled, 1, "disabled"), save];
+        let look = outside(&Pc::pretend(folder.path()).programs(&said)).unwrap();
+        assert_eq!((look.kind, look.on, look.unsure), (kind, false, true));
+    }
     let folder = tempfile::tempdir().unwrap();
     let ss = "tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:((\"sshd\",pid=1,fd=3))";
     let look = outside(&Pc::pretend(folder.path()).programs(&[("ss", 0, ss)])).unwrap();

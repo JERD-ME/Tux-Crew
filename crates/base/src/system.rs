@@ -35,19 +35,22 @@ pub fn os_release(pc: &Pc) -> BTreeMap<String, String> {
     text.lines().filter_map(|line| line.split_once('=')).map(|(k, v)| (k.trim().into(), v.trim().trim_matches(['"', '\'']).into())).collect()
 }
 
-/// Must give the same answer as the admin helper, which asks this as well.
-pub fn package_manager(pc: &Pc) -> Pm {
-    let release = os_release(pc);
-    let word = |name: &str| release.get(name).cloned().unwrap_or_default();
-    // Systems that update themselves as one image: changing single packages there fails or gets undone
-    if pc.exists("/run/ostree-booted")
-        || word("ID") == "steamos"
+/// A system that updates itself as one image: changing single packages there fails or gets undone.
+pub fn is_one_image(pc: &Pc) -> bool {
+    pc.exists("/run/ostree-booted")
+        || os_release(pc).get("ID").is_some_and(|id| id == "steamos")
         || pc.have("transactional-update")
         || pc.have("abroot")
         || files::read_only(&pc.path("/usr"))
-    {
+}
+
+/// Must give the same answer as the admin helper, which asks this as well.
+pub fn package_manager(pc: &Pc) -> Pm {
+    if is_one_image(pc) {
         return Pm::None;
     }
+    let release = os_release(pc);
+    let word = |name: &str| release.get(name).cloned().unwrap_or_default();
     for word in format!("{} {}", word("ID"), word("ID_LIKE")).split_whitespace() {
         match word {
             "fedora" | "rhel" | "centos" if pc.have("dnf") => return Pm::Dnf,

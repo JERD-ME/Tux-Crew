@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crew::history::Run;
-use crew::term::Screen;
+use crew::term::{Screen, Style};
 use crew::text::is_printable;
 use crew::tr;
 use egui::text::CCursor;
@@ -26,6 +26,17 @@ pub enum Kind {
     Fail,
     Warn,
     Calm,
+}
+
+impl Kind {
+    /// The same for a line on the steps' screen.
+    pub fn style(self) -> Style {
+        match self {
+            Kind::Typed => Style::Command,
+            Kind::Warn => Style::Warning,
+            _ => Style::Plain,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Debug)]
@@ -142,6 +153,14 @@ struct Asked {
 /// A line, counted from the start of the app, and a letter in it.
 type Place = (usize, usize);
 
+/// A line above what the running steps draw.
+fn put_on(screen: &Screen, text: &str, kind: Kind, of_job: bool) {
+    match of_job {
+        true => screen.note(text, kind.style()),
+        false => screen.aside(text, kind.style()),
+    }
+}
+
 #[derive(Default)]
 pub struct Output {
     lines: Vec<Line>,
@@ -204,10 +223,15 @@ impl Output {
         }
     }
 
-    /// A line from the app.
+    /// A line from the app, about the running job if there is one.
     pub fn append(&mut self, text: &str) {
+        self.append_for(text, true);
+    }
+
+    /// of_job: it belongs into the log of the running steps. What other pages say in the meantime doesn't.
+    pub fn append_for(&mut self, text: &str, of_job: bool) {
         match &self.screen {
-            Some(screen) => screen.note(text),
+            Some(screen) => put_on(screen, text, Kind::Plain, of_job),
             None => {
                 for line in lines_of(text) {
                     self.put(line, Kind::Plain);
@@ -220,7 +244,7 @@ impl Output {
     /// What the app types, and what comes back. A running step has a screen for that.
     pub fn typed(&mut self, lines: Vec<(String, Kind)>) {
         if let Some(screen) = &self.screen {
-            lines.iter().for_each(|(text, _)| screen.aside(text)); // they aren't from the step
+            lines.iter().for_each(|(text, kind)| put_on(screen, text, *kind, false)); // they aren't from the step
             return;
         }
         for (text, kind) in lines {
@@ -237,8 +261,13 @@ impl Output {
         let Some((old, new)) = self.screen.as_ref().and_then(|s| s.for_window()) else { return };
         self.lines.truncate(self.lines.len().saturating_sub(old));
         let old = new.len().saturating_sub(MOST);
-        for (line, typed) in new.into_iter().skip(old) {
-            self.put(line, if typed { Kind::Typed } else { Kind::Plain });
+        for (line, style) in new.into_iter().skip(old) {
+            let kind = match style {
+                Style::Plain => Kind::Plain,
+                Style::Command => Kind::Typed,
+                Style::Warning => Kind::Warn,
+            };
+            self.put(line, kind);
         }
         self.cut(MOST);
     }
@@ -265,14 +294,25 @@ impl Output {
         if self.letters == 0 { 100 } else { self.letters.saturating_sub(2).clamp(20, 110) }
     }
 
-    /// What a question is about, set apart from what stands above it. That stays, as on a terminal.
+    /// What a question or a message of a page is about, set apart from what stands above it. That stays, as on a terminal.
     pub fn print(&mut self, title: &str, parts: &[Part]) {
+        self.print_for(title, parts, false);
+    }
+
+    /// The same. of_job: see `append_for`.
+    pub fn print_for(&mut self, title: &str, parts: &[Part], of_job: bool) {
         let wide = self.wide();
         if let Some(screen) = self.screen.clone() {
             self.paint();
             let first = self.end();
-            let lines = std::iter::once(title.to_string()).filter(|t| !t.is_empty()).chain(parts.iter().flat_map(|p| lines_of(p.text())));
-            lines.flat_map(|line| fitted(&line, wide)).for_each(|line| screen.note(&line));
+            let heading = std::iter::once((title.to_string(), Kind::Plain)).filter(|(t, _)| !t.is_empty());
+            let lines = heading.chain(parts.iter().flat_map(|p| {
+                let kind = if matches!(p, Part::Warn(_)) { Kind::Warn } else { Kind::Plain };
+                lines_of(p.text()).into_iter().map(move |line| (line, kind))
+            }));
+            for (line, kind) in lines {
+                fitted(&line, wide).iter().for_each(|line| put_on(&screen, line, kind, of_job));
+            }
             self.paint();
             self.go_to = Some(first.min(self.end()));
             return;
@@ -700,12 +740,19 @@ mod tests {
         assert_eq!(texts(&out), ["== Checking", "$ rpm -q a", "a-1", "", "== Next", "$ rpm -q b"]);
         assert_eq!((out.lines()[1].kind, out.lines()[2].kind, out.lines()[4].kind), (Kind::Typed, Kind::Plain, Kind::Plain));
         let screen = out.open_screen();
-        screen.typed("$ dnf upgrade", true);
+        screen.typed("$ dnf upgrade", Style::Command, true);
         screen.feed("costs 5 $ or so\n");
-        out.typed(vec![line("$ from a page", Kind::Typed)]); // it can't get into the middle of a line
+        // it can't get into the middle of a line, and only looks like a command where it is one
+        out.typed(vec![line("$ from a page", Kind::Typed), line("$ in an answer", Kind::Plain)]);
+        out.print("", &["About it.".into(), Part::Warn("Careful.".into())]);
+        out.print_for("OF THE JOB", &[], true);
+        out.append_for("[y/N] y", false);
+        assert_eq!(screen.for_log(), ["$ dnf upgrade", "costs 5 $ or so", "OF THE JOB"]);
         out.close_screen();
-        assert_eq!(texts(&out)[6..], ["", "$ dnf upgrade", "costs 5 $ or so", "$ from a page"]);
-        assert_eq!(out.lines()[7..].iter().map(|l| l.kind).collect::<Vec<_>>(), [Kind::Typed, Kind::Plain, Kind::Typed]);
+        let shown = ["", "$ dnf upgrade", "costs 5 $ or so", "$ from a page", "$ in an answer", "About it.", "Careful.", "OF THE JOB", "[y/N] y"];
+        assert_eq!(texts(&out)[6..], shown);
+        let kinds: Vec<Kind> = out.lines()[7..].iter().map(|l| l.kind).collect();
+        assert_eq!(kinds, [Kind::Typed, Kind::Plain, Kind::Typed, Kind::Plain, Kind::Plain, Kind::Warn, Kind::Plain, Kind::Plain]);
     }
 
     #[test]

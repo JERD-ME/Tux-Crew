@@ -703,7 +703,7 @@ mod tests {
         let (stays, goes) = (home.put(".cache/wine/keep/a", BIG), home.put(".cache/wine/b", BIG));
         home.keep(&[".cache/wine/keep"]);
         let (code, _, said) = home.tick("wine");
-        assert_eq!(code, ended::KEPT);
+        assert_eq!(code, ended::PARTLY);
         assert!(said.join(" ").contains("never-touch"));
         assert!(stays.exists() && !goes.exists());
     }
@@ -769,7 +769,7 @@ mod tests {
         let home = Home::new();
         let (stays, goes) = (home.put(".local/share/Trash/files/a/deep/x", BIG), home.put(".local/share/Trash/files/b", BIG));
         home.keep(&[".local/share/Trash/files/a/deep"]);
-        assert_eq!(empty_trash(&home), ended::KEPT);
+        assert_eq!(empty_trash(&home), ended::PARTLY);
         assert!(stays.exists() && !goes.exists());
         home.keep(&[".local/share/Trash"]);
         home.put(".local/share/Trash/files/b", BIG);

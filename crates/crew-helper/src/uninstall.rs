@@ -10,17 +10,18 @@ use crew_base::system::Pm;
 use crate::helper::{Helper, List, Step, WRONG};
 use crate::removals::{Package, apt_table, nothing_new, sound, table, trouble};
 use crate::run::How;
-use crate::updates::zypper_worked;
+use crate::updates::zypper_did;
 
 const NOTHING_ELSE: &str = "--setopt=clean_requirements_on_remove=False";
 
+/// Can that be the name of a package? None of them can be read as an option or a path.
+pub fn is_package(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"@._+-".contains(&b))
+}
+
 fn a_package<'a>(h: &Helper, words: &[&'a str]) -> Result<&'a str, i32> {
     match words {
-        [name]
-            if name.starts_with(|c: char| c.is_ascii_alphanumeric()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"@._+-".contains(&b)) =>
-        {
-            Ok(name)
-        }
+        [name] if is_package(name) => Ok(name),
         _ => h.end(WRONG, "Refused: that isn't a package."),
     }
 }
@@ -42,7 +43,10 @@ fn has_package(h: &Helper, name: &str) -> Option<bool> {
     };
     let words = format!("{}{}", said.text(), String::from_utf8_lossy(&said.errors));
     match () {
-        () if said.worked() && h.pm == Pm::Apt => Some(said.lines().iter().any(|l| l.starts_with("hi") || l.starts_with("ii"))),
+        () if said.worked() && h.pm == Pm::Apt => {
+            // "n": not installed, "c": only its settings are left
+            Some(said.lines().iter().any(|l| l.chars().nth(1).is_some_and(|state| state != 'n' && state != 'c')))
+        }
         () if said.worked() => Some(true),
         () => ["is not installed", "no packages found matching", "was not found"].iter().any(|known| words.contains(known)).then_some(false),
     }
@@ -56,7 +60,7 @@ enum Take {
 }
 
 /// The value of an attribute in a line of XML.
-fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+pub fn attribute<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     line.split_once(&format!(" {name}=\""))?.1.split_once('"').map(|(value, _)| value)
 }
 
@@ -91,7 +95,7 @@ fn zypper_list(text: &str) -> Option<Vec<Package>> {
 }
 
 /// Sentences of zypper about what is in the way.
-fn zypper_trouble(text: &str) -> Vec<u8> {
+pub fn zypper_trouble(text: &str) -> Vec<u8> {
     let locked: BTreeSet<String> = text
         .lines()
         .filter_map(|line| line.trim_start_matches(' ').strip_prefix("remove lock to allow removal of "))
@@ -150,7 +154,7 @@ fn list_for(h: &Helper, name: &str, take: Take) -> Result<Vec<Package>, Vec<u8>>
             let clean: &[&str] = if with { &["--clean-deps"] } else { &[] };
             let said = ask(&[&["zypper", "--non-interactive", "--xmlout", "remove"], clean, &["--dry-run", "-t", "package", "--", name]].concat());
             let text = said.text();
-            if !zypper_worked(said.code) || !text.contains("<install-summary") || text.contains("remove lock to allow removal of ") {
+            if !zypper_did(said.code) || !text.contains("<install-summary") || text.contains("remove lock to allow removal of ") {
                 return Err(if said.silent() { trouble(&said) } else { zypper_trouble(&text) });
             }
             zypper_list(&text).ok_or_else(|| trouble(&said))
@@ -225,7 +229,7 @@ fn look(h: &Helper, name: &str) -> Result<Found, i32> {
     if h.pm == Pm::Zypper {
         let cmd = ["zypper", "--non-interactive", "--xmlout", "remove", "--dry-run", "-t", "package", "--"];
         let said = h.ask(&cmd.into_iter().chain(list.iter().map(|p| p.name.as_str())).collect::<Vec<_>>());
-        if !zypper_worked(said.code) {
+        if !zypper_did(said.code) {
             return h.end(ended::FAILED, "The package manager didn't say what would be installed instead, so nothing is removed.");
         }
         instead.extend(zypper_instead(&said.text()));

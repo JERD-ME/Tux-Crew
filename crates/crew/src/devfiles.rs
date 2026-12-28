@@ -93,8 +93,17 @@ const STORES: &[Store] = &[
     Store {
         id: "browsers",
         name: "Playwright, Puppeteer, Cypress",
-        // not mcp-*: there a program that uses a browser for an AI keeps its profile, with sign-ins
-        folders: &[".cache/ms-playwright/[!m]*", ".cache/puppeteer", ".cache/Cypress"],
+        // by their names, because profiles with sign-ins stand beside them: those of an AI that uses a browser, and of playwright-cli
+        folders: &[
+            ".cache/ms-playwright/chrom*",
+            ".cache/ms-playwright/firefox*",
+            ".cache/ms-playwright/webkit*",
+            ".cache/ms-playwright/msedge*",
+            ".cache/ms-playwright/ffmpeg*",
+            ".cache/ms-playwright/winldd*",
+            ".cache/puppeteer",
+            ".cache/Cypress",
+        ],
         moved: None,
         processes: &["Cypress"],
     },
@@ -126,6 +135,9 @@ impl Store {
             "huggingface" => tr!("AI models that were downloaded, often many GB each. Some of them can only be downloaded again after signing in."),
             "browsers" => tr!("Browsers that tests of websites use. The tests need them, and their tool downloads them again when it is told to."),
             "ccache" | "sccache" => tr!("What was compiled before. The next build of each project takes as long as the first one did."),
+            "yarn" => tr!(
+                "What it has downloaded before. Projects of Yarn 2 and newer can run right out of this folder, and then they don't work until \"yarn install\" was run there again."
+            ),
             _ => tr!("What it has downloaded or built before. It gets that again when a project needs it, which takes time and data."),
         };
         Choice {
@@ -264,17 +276,23 @@ pub fn made(pc: &Pc, path: &Path) -> Option<Made> {
     Some(found)
 }
 
-/// Endings of what people write, and collect.
-const WORK: &str = " adoc asm avi awk bmp c c++ cc cfg clj conf cpp cs css csv cu cxx d dart doc docx ex f f90 flac for frag fs gif glsl go gz h h++ hh hpp hs \
-    htm html hxx ini ino inl ipp ipynb java jl jpeg jpg js jsx kdbx kt kts lua m md mk mkv ml mm mov mp3 mp4 nim odp ods odt ogg org pas pdf php pl png ppt \
-    pptx proto ps1 psd py pyx qml r rar rb rs rst rtf s scala sh sql svg swift tar tex tif tiff toml ts tsx txt ui v vala vert vhd vue wav webm webp xcf \
-    xls xlsx xml yaml yml zig zip 7z ";
+/// Endings of what a build writes into its folder. All others can be the user's: what they write and collect, and what a program has made that was
+/// started there, such as the results of a simulation. A number is the version of a library.
+const BUILT: &str = " a cmake dll dwo dylib elf exe exp gch gcda gcno gmo gresource hex ilk includecache ko la lib lo make map marks mo ninja o obj pc pch pdb \
+    qm res rsp so stamp symbols typelib ";
 /// What these tools write into a build, wherever in it.
-const WRITTEN: [&str; 6] =
-    ["CMakeCache.txt", "TargetDirectories.txt", "CMakeRuleHashes.txt", "CTestCostData.txt", "install_manifest.txt", "meson-logs.txt"];
+const WRITTEN: [&str; 7] = [
+    "CMakeCache.txt",
+    "TargetDirectories.txt",
+    "CMakeRuleHashes.txt",
+    "CTestCostData.txt",
+    "install_manifest.txt",
+    "meson-logs.txt",
+    "compile_commands.json",
+];
 
 /// CMake and Meson build in any folder that they are started in, also in one that has the user's own files. Then those are older than the
-/// build, or they are files that people work on. In doubt nothing is offered: that a build stays does no harm.
+/// build, or files that no build writes. In doubt nothing is offered: that a build stays does no harm.
 fn has_company(pc: &Pc, path: &Path, kind: Made) -> bool {
     let tool = match kind {
         Made::CMake => "CMakeFiles",
@@ -301,9 +319,10 @@ fn has_company(pc: &Pc, path: &Path, kind: Made) -> bool {
         if WRITTEN.contains(&&name[..]) {
             return false;
         }
-        let end = file.extension().map(|end| end.to_string_lossy().to_lowercase());
+        let built = |end: String| end.bytes().all(|b| b.is_ascii_digit()) || BUILT.split_whitespace().any(|one| one == end);
+        let other = file.extension().is_some_and(|end| !built(end.to_string_lossy().to_lowercase()));
         // some file systems only keep whole seconds
-        st.mtime < first - 2.0 || end.is_some_and(|end| WORK.split_whitespace().any(|work| work == end))
+        st.mtime < first - 2.0 || other
     })
 }
 
@@ -677,6 +696,15 @@ mod tests {
         configure(&home, "code/c/out");
         let found = look(&home.pc, &|| false).unwrap();
         assert_eq!(titles(&found), ["~/code/c/out (CMake)"]);
+        // what a program has made that was started there
+        for result in ["result.h5", "data.sqlite", "out.json", "x.xyz"] {
+            let file = home.put(&format!("code/c/out/runs/{result}"), "x");
+            let found = look(&home.pc, &|| false).unwrap();
+            assert_eq!((titles(&found), found.kept), (vec![], 3), "{result}");
+            fs::remove_file(file).unwrap();
+        }
+        ["libx.so.1.2", "a.o", "b.a", "tests/run"].iter().for_each(|name| drop(home.put(&format!("code/c/out/{name}"), "x")));
+        assert_eq!(titles(&look(&home.pc, &|| false).unwrap()), ["~/code/c/out (CMake)"]);
         // somebody has put something there since
         home.put("code/c/out/notes.md", "x");
         assert_eq!(act(&home.pc, &found.fixes[0]).0, ended::BLOCKED);

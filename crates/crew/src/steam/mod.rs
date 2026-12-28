@@ -3,9 +3,9 @@
 
 pub mod appinfo;
 pub mod change;
+pub mod left;
 pub mod library;
 pub mod options;
-pub mod proton;
 #[cfg(any(test, feature = "testing"))]
 pub mod samples;
 pub mod shortcuts;
@@ -28,6 +28,8 @@ const PLACES: [&str; 6] = [
     ".var/app/com.valvesoftware.Steam/.local/share/Steam",
     "snap/steam/common/.local/share/Steam",
 ];
+/// Its name as a Flatpak app.
+pub const FLATPAK: &str = "com.valvesoftware.Steam";
 /// None of its files that are read here is nearly as large.
 const MOST: u64 = 8 << 20;
 
@@ -69,18 +71,24 @@ fn value(words: &[String], name: &str) -> Option<String> {
     words.iter().position(|w| w.eq_ignore_ascii_case(name)).and_then(|n| words.get(n + 1)).cloned()
 }
 
-fn homes(pc: &Pc) -> Vec<PathBuf> {
+pub(crate) fn homes(pc: &Pc) -> Vec<PathBuf> {
     let mut seen = BTreeSet::new();
     let there = PLACES.iter().map(|p| pc.home.join(p)).filter(|p| p.join("steamapps").is_dir() || p.join("userdata").is_dir());
     there.filter(|p| seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone()))).collect()
 }
 
 /// The folders that games are in: Steam's own one, and those on other disks.
-fn libraries(pc: &Pc, home: &Path) -> Vec<PathBuf> {
+pub(crate) fn libraries(pc: &Pc, home: &Path) -> Vec<PathBuf> {
     let mut all = vec![home.to_path_buf()];
+    // the Flatpak has a home folder of its own, but calls it by the name of the real one
+    let own_home = pc.home.join(".var/app").join(FLATPAK);
+    let meant = |path: PathBuf| match path.strip_prefix(&pc.home).map(|below| own_home.join(below)) {
+        Ok(inside) if home.starts_with(&own_home) && inside.is_dir() => inside,
+        _ => path,
+    };
     for list in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
         let words = quoted(&String::from_utf8_lossy(&slurp(&home.join(list)).unwrap_or_default()));
-        let paths = words.windows(2).filter(|w| w[0].eq_ignore_ascii_case("path") && w[1].starts_with('/')).map(|w| pc.path(&w[1]));
+        let paths = words.windows(2).filter(|w| w[0].eq_ignore_ascii_case("path") && w[1].starts_with('/')).map(|w| meant(pc.path(&w[1])));
         for path in paths {
             if !all.contains(&path) {
                 all.push(path);

@@ -38,11 +38,16 @@ pub fn other(table: Table) -> Other {
 
 /// ours: "inet filter" for each table that can be changed.
 pub fn read(look: &mut Look, lines: &[&str], ours: &[&str]) {
+    let mut shut: Vec<&str> = vec![]; // for these addresses, all is kept out that no rule lets in
     for table in tables(lines) {
         let name = format!("{} {}", table.family, table.name);
         if !ours.contains(&name.as_str()) {
             look.others.push(other(table));
             continue;
+        }
+        let only = only(&table);
+        if table.filters("input").any(|chain| nft::shuts(&table, chain)) {
+            shut.extend(if only.is_none() { &["IPv4", "IPv6"][..] } else { only.as_slice() });
         }
         for chain in &table.chains {
             let place = format!("{name} {}", chain.name);
@@ -50,11 +55,21 @@ pub fn read(look: &mut Look, lines: &[&str], ours: &[&str]) {
                 && let Some(way) = way(&base.hook)
             {
                 let verdict = if base.drops { Verdict::Deny } else { Verdict::Allow };
-                look.usual.push(Usual { way, verdict, place: place.clone(), only: None, fixed: way == Way::Through });
+                look.usual.push(Usual { way, verdict, place: place.clone(), only, fixed: way == Way::Through });
             }
             look.rules.extend(rules(&table, chain, &place));
             look.chains.push(place);
         }
+    }
+    look.open_for = ["IPv4", "IPv6"].into_iter().find(|name| !shut.is_empty() && !shut.contains(name));
+}
+
+/// The kind of address that a table is for. None: both.
+fn only(table: &Table) -> Option<&'static str> {
+    match table.family.as_str() {
+        "ip" => Some("IPv4"),
+        "ip6" => Some("IPv6"),
+        _ => None,
     }
 }
 
@@ -74,6 +89,7 @@ fn rules(table: &Table, chain: &Chain, place: &str) -> Vec<Rule> {
         let (text, whole) = one_line(&rule.text);
         // the app writes one for each kind of address, to count for each address by itself
         let only = [("@crew-4-", "IPv4"), ("@crew-6-", "IPv6")].into_iter().find(|(set, _)| text.contains(set)).map(|(_, name)| name);
+        let only = only.or_else(|| self::only(table));
         let plain = way.and_then(|way| plain(&rule.text, way));
         let (what, how, who, note) = plain.map_or((text.clone(), None, None, String::new()), |(what, how, who, note)| (what, Some(how), who, note));
         Rule {

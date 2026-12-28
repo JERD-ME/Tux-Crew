@@ -439,6 +439,8 @@ fn words_before(c: &Connection) -> Vec<String> {
         let was = c.get(&words[at]).to_string();
         if words[at].ends_with(".ignore-auto-dns") && !was.is_empty() {
             words[at + 1] = was;
+        } else if words[at] == "connection.dns-over-tls" && was.starts_with('0') {
+            words[at + 1] = "no".into(); // which holds against a setting for the whole system, and "default" doesn't
         }
     }
     words
@@ -447,6 +449,11 @@ fn words_before(c: &Connection) -> Vec<String> {
 /// Changes who looks names up, tries it, and puts the old way back if nothing is found that way.
 pub fn set_dns(c: Connection, dns: Dns) -> Job {
     job(move |pc, emit| {
+        if c.settings.is_empty() {
+            // nobody knows what to put back
+            emit.line(&tr!("The settings of this connection couldn't be read, so nothing was changed. Rescan, then try again."));
+            return ended::FAILED;
+        }
         let change = |emit: &mut dyn Emit, words: Vec<String>| {
             let mut cmd = vec!["connection", "modify", "uuid", &c.uuid];
             cmd.extend(words.iter().map(String::as_str));
@@ -560,6 +567,10 @@ mod tests {
         let (wired, wifi) = (net.connections[0].clone(), net.connections[1].clone());
         let dns = Dns { servers: PROVIDERS[1].1.iter().map(|s| s.to_string()).collect(), ask: Tls::Always };
         let mut out = vec![];
+        // what can't be put back isn't changed
+        let unread = Connection { settings: BTreeMap::new(), ..wired.clone() };
+        assert_eq!(set_dns(unread, dns.clone())(&pc, &mut out).code, ended::FAILED);
+        assert!(out[0].contains("nothing was changed") && did.lock().unwrap().is_empty());
         // not connected, and without IPv6: nothing to try, and no server for IPv6
         assert_eq!(set_dns(wired, dns.clone())(&pc, &mut out).code, 0);
         let only = "nmcli connection modify uuid u1 connection.dns-over-tls yes ipv4.dns 1.1.1.1#cloudflare-dns.com 1.0.0.1#cloudflare-dns.com ipv4.ignore-auto-dns yes";
@@ -601,6 +612,12 @@ mod tests {
         let settings = [("ipv4.method", "auto"), ("ipv4.dns", "9.9.9.9"), ("ipv4.ignore-auto-dns", "no"), ("ipv6.method", "disabled")];
         let c = Connection { settings: settings.map(|(key, value)| (key.into(), value.into())).into(), ..Connection::default() };
         assert_eq!(words_before(&c)[2..], ["ipv4.dns", "9.9.9.9", "ipv4.ignore-auto-dns", "no"]);
+        // "never" was somebody's choice, and "as the system does" is another
+        for (was, back) in [("0 (no)", "no"), ("0", "no"), ("-1 (default)", "default"), ("2 (yes)", "yes")] {
+            let mut c = c.clone();
+            c.settings.insert("connection.dns-over-tls".into(), was.into());
+            assert_eq!(words_before(&c)[..2], ["connection.dns-over-tls", back]);
+        }
     }
 
     #[test]

@@ -164,7 +164,7 @@ impl Fix {
             ended::FOUND if self.digest.is_some() => (Mark::Warn, tr!("Done, found files to look at")),
             ended::STOPPED => (Mark::Skip, tr!("Stopped by you")),
             ended::LOCKED => (Mark::Skip, tr!("Locked, left alone")),
-            ended::PARTLY => (Mark::Skip, tr!("Done in part, the rest is locked or in use")),
+            ended::PARTLY => (Mark::Skip, tr!("Done in part, the rest is locked, in use or on your never-touch list")),
             ended::BLOCKED => (Mark::Skip, or(&self.blocked, tr!("Skipped, the program is open"))),
             ended::BUSY => (Mark::Fail, tr!("Something else is updating")),
             ended::NOT_LOADED => (Mark::Fail, tr!("Download failed")),

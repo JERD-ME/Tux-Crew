@@ -242,7 +242,10 @@ pub fn items(pc: &Pc, system: &System, planned: &BTreeSet<String>) -> Result<Vec
     let steps = every_step(pc, system, planned)?.into_iter().filter(|fix| fix.id != topgrade::ID).map(|fix| {
         let risk = if fix.id == copies::STEP { copies::risk(pc) } else { None };
         let item = Item::of(fix);
-        Item { risk: risk.unwrap_or_else(|| item.risk.clone()), ..item }
+        match risk {
+            Some(risk) => Item { risk, group: Group::Care, ..item },
+            None => item,
+        }
     });
     Ok(looks(pc).into_iter().chain(steps).collect())
 }
@@ -462,6 +465,11 @@ pub fn why_not(pc: &Pc) -> Option<String> {
     }
 }
 
+/// For the shell, so that nothing in it means anything else.
+fn for_shell(text: &str) -> String {
+    format!("'{}'", text.replace('\'', r"'\''"))
+}
+
 /// For a command line in a systemd unit.
 fn quoted(text: &str) -> String {
     format!("\"{}\"", text.replace('\\', r"\\").replace('"', "\\\"").replace('%', "%%").replace('$', "$$"))
@@ -469,14 +477,16 @@ fn quoted(text: &str) -> String {
 
 /// What systemd gets: the name and the text of the service and of the timer.
 fn units(pc: &Pc, plan: &Plan) -> [(String, String); 2] {
+    let command = format!("systemctl --user disable --now {UNIT}.timer");
     let script = format!(
-        r#"say() {{ notify-send -a "{NAME}" "Scheduled run" "$1" || busctl --user call -- {bus} Notify "susssasa{{sv}}i" "{NAME}" 0 "" "Scheduled run" "$1" 0 0 -1; }}; if [ -x "$1" ]; then "$1" {OPTION} || say "{broken}"; else say "{moved}"; fi"#,
+        r#"say() {{ notify-send -a "{NAME}" {title} "$1" || busctl --user call -- {bus} Notify "susssasa{{sv}}i" "{NAME}" 0 "" {title} "$1" 0 0 -1; }}; if [ -x "$1" ]; then "$1" {OPTION} || say {broken}; else say {moved}; fi"#,
+        title = for_shell(&tr!("Scheduled run")),
         bus = BUS.join(" "),
-        broken = format_args!("The scheduled run stopped with an error. Open {NAME} to see if it still works."),
-        moved = format_args!(
-            "{NAME} was moved or deleted, so its scheduled run did not start. Open it once from its new place. To stop this message instead: \
-             systemctl --user disable --now {UNIT}.timer"
-        ),
+        broken = for_shell(&tr!("The scheduled run stopped with an error. Open Tux Crew to see if it still works.")),
+        moved = for_shell(&tr!(
+            "Tux Crew was moved or deleted, so its scheduled run didn't start. Open it once from its new place. To stop this message instead: {command}",
+            command
+        )),
     );
     let time = plan.time();
     let calendar = plan.used().into_iter().map(|often| match often {

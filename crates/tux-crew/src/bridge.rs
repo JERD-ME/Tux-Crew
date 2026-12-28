@@ -22,11 +22,11 @@ use crew::live::{self, Watch};
 use crew::pc::{Pc, Stopper};
 use crew::settings::Settings;
 use crew::sounds::{self, Sound};
-use crew::step::ended;
+use crew::step::{ended, verb};
 use crew::system::System;
 use crew::text::date;
 use crew::typed::Typist;
-use crew::{instance, schedrun, tr};
+use crew::{instance, schedrun, sticks, tr};
 use egui::Context;
 
 use crate::app::App;
@@ -119,7 +119,8 @@ impl Work {
         });
     }
     /// Asks, and waits here for the answer. No, if the window is closed meanwhile.
-    pub fn ask(&self, ask: Ask) -> bool {
+    pub fn ask(&self, mut ask: Ask) -> bool {
+        ask.of_job = self.shell.as_ref().is_some_and(|shell| shell.is_job());
         let (say, hear) = channel();
         self.act(move |app| {
             app.bridge.chime(Sound::Ask); // somebody may have gone away while it runs
@@ -203,6 +204,8 @@ pub struct Job {
     /// What the button says, where it isn't "Stop after this step".
     pub stop_words: Option<String>,
     pub download: Option<Download>,
+    /// It mostly downloads, and the admin helper can call it off.
+    loads: bool,
     pub watch: Option<Watch>,
     /// A step that changes the system is running.
     pub changing: bool,
@@ -217,6 +220,10 @@ pub struct Job {
 impl Job {
     pub fn stopping(&self) -> bool {
         self.stopping
+    }
+    /// The admin helper ends what is running now when it is told to, and when the window is gone.
+    pub fn can_be_called_off(&self) -> bool {
+        self.download.is_some() || self.loads
     }
     /// From now on this step runs. The button may have been pressed a moment before.
     pub fn follow(&mut self, stopper: Option<Stopper>) {
@@ -281,9 +288,13 @@ pub struct Bridge {
     held: Vec<Box<dyn FnOnce(&mut Bridge)>>,
     /// Questions that came while another one waited.
     asked: Vec<(Ask, Then)>,
+    /// The question that is open comes from the running job.
+    asked_by_job: bool,
     /// The window is about to close: every question is answered with no.
     pub refusing: bool,
     pub job: Option<Job>,
+    /// The last step that was started with a button of its own did all that it should.
+    pub worked: bool,
     ticked: Instant,
     /// Held while this window changes something.
     turn: Option<File>,
@@ -325,8 +336,10 @@ impl Bridge {
             trial: None,
             held: vec![],
             asked: vec![],
+            asked_by_job: false,
             refusing: false,
             job: None,
+            worked: false,
             ticked: Instant::now(),
             turn: None,
             unfinished: Arc::default(),
@@ -477,11 +490,13 @@ impl Bridge {
         } else {
             4
         });
-        self.out.print(&ask.title, &ask.parts);
+        let of_job = ask.of_job;
+        self.asked_by_job = of_job;
+        self.out.print_for(&ask.title, &ask.parts, of_job);
         let then: Then = match ask.sure {
             None => then,
             Some((parts, question)) => Box::new(move |app: &mut App, yes| match yes {
-                true => app.bridge.ask_boxed(Ask { parts, question, ..Ask::default() }, then),
+                true => app.bridge.ask_boxed(Ask { parts, question, of_job, ..Ask::default() }, then),
                 false => then(app, false),
             }),
         };
@@ -494,7 +509,7 @@ impl Bridge {
 
     pub fn answer(&mut self, yes: bool, typed: &str) {
         let Some((line, then)) = self.prompt.close(yes, typed) else { return };
-        self.out.append(&line);
+        self.out.append_for(&line, self.asked_by_job);
         self.after_question();
         self.later(move |app| then(app, yes));
     }
@@ -519,7 +534,7 @@ impl Bridge {
     pub fn try_out(&mut self, seconds: u64) {
         let until = Instant::now() + Duration::from_secs(seconds);
         let about = tr!("Try whether all that you need still works. Without a yes in time, all goes back to how it was before.");
-        self.ask(Ask::new(countdown(until)).part(about).at_once(), |app, keep| {
+        self.ask(Ask { of_job: true, ..Ask::new(countdown(until)).part(about).at_once() }, |app, keep| {
             app.bridge.trial = None;
             if keep { app.bridge.admin.stay() } else { app.bridge.admin.cancel() }
         });
@@ -581,6 +596,7 @@ impl Bridge {
             stopping: false,
             stop_words: None,
             download: None,
+            loads: false,
             watch: None,
             changing: false,
             root_step: false,
@@ -607,13 +623,13 @@ impl Bridge {
     pub fn leave(&mut self) {
         let Some(mut job) = self.job.take() else { return };
         job.stop.store(true, Ordering::SeqCst);
-        if job.download.is_some() {
+        if job.can_be_called_off() {
             self.admin.cancel();
         }
         if let (true, true, Some(note)) = (job.changing, job.root_step, &job.cut_short) {
-            note(&job.fix, job.download.is_some());
+            note(&job.fix, job.can_be_called_off());
         }
-        if let Some(stopper) = job.stopper.as_ref().filter(|_| job.fix == "virus-scan") {
+        if let Some(stopper) = job.stopper.as_ref().filter(|_| ["virus-scan", "download-check"].contains(&&job.fix[..])) {
             stopper.stop(); // it only reads, and can take hours
         }
         if job.changing
@@ -781,13 +797,14 @@ impl Bridge {
         }
     }
 
-    /// An update first downloads, which can be cancelled, and then installs, which can't.
+    /// An update first downloads, which can be cancelled, and then installs, which can't. "load" is both in one, and can be called off.
     pub fn set_phase(&mut self, phase: &str) {
         let now = self.pc.steady();
         if let Some(job) = &mut self.job {
             job.download = (phase == "download").then(|| Download::new(now));
+            job.loads = phase == "load";
             job.heard = Instant::now();
-            if job.stopping && job.download.is_some() {
+            if job.stopping && job.can_be_called_off() {
                 self.admin.cancel(); // Stop was pressed a moment before it could be cancelled
             }
         }
@@ -797,7 +814,7 @@ impl Bridge {
         let Some(job) = &mut self.job else { return };
         job.stop.store(true, Ordering::SeqCst);
         job.stopping = true;
-        if job.fix == "scrub" || job.download.is_some() {
+        if ["scrub", sticks::WRITE].contains(&verb(&job.fix)) || job.can_be_called_off() {
             self.admin.cancel();
         }
         if let Some(stopper) = &job.stopper {
@@ -812,6 +829,7 @@ impl Bridge {
         Some(match job {
             _ if job.stopping => tr!("Stopping…"),
             _ if job.download.is_some() => tr!("Cancel the download"),
+            _ if job.loads => tr!("Stop the installation"),
             _ => job.stop_words.clone().unwrap_or_else(|| tr!("Stop after this step")),
         })
     }
@@ -919,6 +937,7 @@ impl Bridge {
         use std::process::Stdio;
         // on some desktops it runs until that program is closed, so don't wait for it
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+        command.env_clear().envs(self.pc.env_of_user());
         let program = OsStr::new("xdg-open");
         self.pc.clone().typing(Some(Arc::new(self.terminal.other_shell()))).types(&[program, what]);
         if let Ok(mut child) = command.spawn() {

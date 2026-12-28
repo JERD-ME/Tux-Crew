@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The page Apps: the list, the questions, and what is run in the end.
+//! The page Installed apps: the list, the questions, and what is run in the end.
 
 mod common;
 
@@ -64,7 +64,7 @@ fn put(rig: &Rig, path: &str) -> PathBuf {
 fn open() -> (Rig, Gone) {
     let gone = Gone::default();
     let mut rig = rig_with(|pc| packages(pc, &gone), 1120.0, 800.0);
-    rig.app().go_to("UNINSTALL");
+    rig.app().go_to("INSTALLED APPS");
     looked(&mut rig);
     rig.helper.say("preview-uninstall paint", 0, &["paint  1.0", "paint-lib  1.0", "extra  1.0", "# Settings in /etc stay."]);
     (rig, gone)
@@ -258,7 +258,7 @@ fn a_system_that_comes_as_one_image() {
         packages(pc, &gone)
     };
     let mut rig = rig_with(prepare, 520.0, 900.0);
-    rig.app().go_to("UNINSTALL");
+    rig.app().go_to("INSTALLED APPS");
     looked(&mut rig);
     assert!(rig.sees("comes as one image") || rig.sees("come as one image"));
     assert!(!rig.buttons().iter().any(|b| b.starts_with("Paint")) && rig.sees("2 apps."), "{:?}", rig.buttons());

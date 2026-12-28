@@ -34,6 +34,15 @@ fn place_of(often: Often) -> usize {
     Often::ALL.iter().position(|o| *o == often).unwrap_or(1)
 }
 
+/// So often all of these run. usize::MAX: not all of them the same. What is ticked counts, and without any tick, all.
+fn shared<'a>(rows: impl Iterator<Item = &'a Row>) -> Option<usize> {
+    let rows: Vec<&Row> = rows.collect();
+    let any = rows.iter().any(|r| r.on);
+    let mut often = rows.iter().filter(|r| r.on || !any).map(|r| r.often);
+    let first = often.next()?;
+    Some(if often.all(|n| n == first) { first } else { usize::MAX })
+}
+
 fn days() -> [String; 7] {
     [tr!("Monday"), tr!("Tuesday"), tr!("Wednesday"), tr!("Thursday"), tr!("Friday"), tr!("Saturday"), tr!("Sunday")]
 }
@@ -221,18 +230,19 @@ impl SchedulePage {
     fn look_again(&mut self, filled: Filled) {
         let (saved, before) = (filled.plan.clone(), std::mem::take(&mut self.rows));
         let (time, weekday, monthday, alone) = (self.times.get(self.time).cloned(), self.weekday, self.monthday, self.alone);
+        let often = shared(before.iter()).filter(|n| *n < Often::ALL.len());
+        let elsewhere = self.saved.as_ref().is_some_and(|old| *old != saved);
         self.fill(filled);
-        if before.is_empty() || self.rows.is_empty() {
+        if before.is_empty() || self.rows.is_empty() || elsewhere {
             return;
-        }
-        if self.saved.replace(saved.clone()).is_some_and(|old| old != saved) {
-            return; // it was saved somewhere else meanwhile
         }
         (self.weekday, self.monthday, self.alone) = (weekday, monthday, alone);
         self.time = time.and_then(|time| self.times.iter().position(|t| *t == time)).unwrap_or(self.time);
-        for old in before {
-            if let Some(row) = self.rows.iter_mut().find(|row| row.item.id == old.item.id) {
-                (row.on, row.often) = (old.on, old.often);
+        for row in &mut self.rows {
+            match before.iter().find(|old| old.item.id == row.item.id) {
+                Some(old) => (row.on, row.often) = (old.on, old.often),
+                None if !row.on => row.often = often.unwrap_or(row.often),
+                None => {} // it is on the plan and wasn't of use for a while
             }
         }
     }
@@ -249,6 +259,9 @@ impl SchedulePage {
         (self.weekday, self.monthday, self.alone) = ((plan.weekday - 1).max(0) as usize, (plan.monthday - 1).max(0) as usize, alone);
         self.trouble = items.as_ref().err().map(ToString::to_string).unwrap_or_default();
         let items = items.unwrap_or_default();
+        // what isn't ticked yet starts with what the others have, if that is the same for all
+        let used = plan.used();
+        let usual = if let [one] = used[..] { one } else { Often::Weekly };
         let several = |item: &Item| items.iter().filter(|i| (i.app(), i.group) == (item.app(), item.group)).count() > 1;
         self.rows = items
             .iter()
@@ -260,7 +273,7 @@ impl SchedulePage {
                 } else {
                     item.title.clone()
                 };
-                Row { title, on: often.is_some(), often: place_of(often.copied().unwrap_or(Often::Weekly)), item: item.clone() }
+                Row { title, on: often.is_some(), often: place_of(often.copied().unwrap_or(usual)), item: item.clone() }
             })
             .collect();
     }
@@ -279,23 +292,51 @@ impl SchedulePage {
         let look = worn(ui);
         let days = days().map(|d| capital_first(&d));
         let month: Vec<String> = (1..=28).map(|n| n.to_string()).collect();
-        kit::flow(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = look.px(6.0);
-            for (words, chosen, names) in [
-                (tr!("Time"), &mut self.time, &self.times[..]),
-                (tr!("Weekly on"), &mut self.weekday, &days[..]),
-                (tr!("Monthly on day"), &mut self.monthday, &month[..]),
-            ] {
+        let mut often = shared(self.rows.iter()).unwrap_or(1);
+        let mut other = false;
+        kit::boxed(ui, Edge::Question, |ui| {
+            kit::flow(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = look.px(6.0);
+                let words = tr!("How often does it run?");
                 kit::together(ui, &words, |ui| {
-                    kit::text(ui, &words);
-                    kit::choice(ui, &words, chosen, names);
+                    kit::title(ui, &words);
+                    other = kit::choice(ui, &words, &mut often, &often_names());
                     if ui.available_width() > look.px(14.0) {
                         ui.add_space(look.px(14.0)); // not at the edge: it would make the page wider than the window
                     }
                 });
-            }
+                // a day of the week or month only where something runs on it
+                let has = |day: Often| often == place_of(day) || self.rows.iter().any(|r| r.on && r.often == place_of(day));
+                let (weekly, monthly) = (has(Often::Weekly), has(Often::Monthly));
+                for (needed, words, chosen, names) in [
+                    (true, tr!("Time"), &mut self.time, &self.times[..]),
+                    (weekly, tr!("Weekly on"), &mut self.weekday, &days[..]),
+                    (monthly, tr!("Monthly on day"), &mut self.monthday, &month[..]),
+                ] {
+                    if needed {
+                        kit::together(ui, &words, |ui| {
+                            kit::text(ui, &words);
+                            kit::choice(ui, &words, chosen, names);
+                            if ui.available_width() > look.px(14.0) {
+                                ui.add_space(look.px(14.0));
+                            }
+                        });
+                    }
+                }
+            });
+            kit::dim(
+                ui,
+                if often < Often::ALL.len() {
+                    tr!("For everything that you tick below. Beside a group or a step you can choose something else for it.")
+                } else {
+                    tr!("Not everything that is ticked runs equally often. What you choose here counts for all of it.")
+                },
+            );
         });
-        ui.add_space(look.px(6.0));
+        if other {
+            self.rows.iter_mut().for_each(|r| r.often = often);
+        }
+        ui.add_space(look.px(8.0));
         let (words, mut at) = (tr!("Admin steps"), usize::from(self.alone));
         kit::flow(ui, |ui| {
             kit::text(ui, &words);
@@ -355,11 +396,7 @@ impl SchedulePage {
             return;
         }
         let mut mine: Vec<&mut Row> = self.rows.iter_mut().filter(|r| r.item.group == group).collect();
-        // what is ticked says how often the whole group runs, if that is the same everywhere
-        let any = mine.iter().any(|r| r.on);
-        let mut now = mine.iter().filter(|r| r.on || !any).map(|r| r.often);
-        let first = now.next().unwrap_or(0);
-        let mut often = if now.all(|n| n == first) { first } else { usize::MAX };
+        let mut often = shared(mine.iter().map(|r| &**r)).unwrap_or(0);
         let (mut all, mut other) = (false, false);
         kit::two_ends(
             ui,
@@ -689,6 +726,7 @@ impl Page for SchedulePage {
             }
         };
         let ready = can && !self.rows.is_empty();
+        let old_copy = bridge.admin.old_copy();
         let (mut turn, mut pressed) = (false, None);
         sections(
             ui,
@@ -738,6 +776,15 @@ impl Page for SchedulePage {
                 }
                 if !trouble.is_empty() {
                     kit::text(ui, &trouble);
+                }
+                if !old_copy.is_empty() {
+                    kit::text(
+                        ui,
+                        tr!(
+                            "After an update of the app, the admin part of the schedule couldn't be renewed, so the admin steps still run the way they did before: {why}. Save the schedule again to try it once more.",
+                            why = old_copy
+                        ),
+                    );
                 }
                 if !self.rows.is_empty() {
                     ui.add_enabled_ui(can, |ui| {

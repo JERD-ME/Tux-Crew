@@ -13,14 +13,19 @@ fn a_password_is_looked_up_and_forgotten() {
     let mut rig = rig_with(|pc| pc, 1120.0, 800.0);
     let door = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://127.0.0.1:{}/range/", door.local_addr().unwrap().port());
+    let (go, wait) = std::sync::mpsc::channel::<()>();
     let server = std::thread::spawn(move || {
         let mut asked = vec![];
         // the checksum of "password" is 5BAA6 1E4C9B93F3F0682250B6CF8331B7EE68FD8
-        for says in ["1E4C9B93F3F0682250B6CF8331B7EE68FD8:1234567\r\n", "0018A45C4D1DEF81644B54AB7F969B88D65:1\r\n"] {
+        let other = "0018A45C4D1DEF81644B54AB7F969B88D65:1\r\n";
+        for (n, says) in ["1E4C9B93F3F0682250B6CF8331B7EE68FD8:1234567\r\n", other, other].into_iter().enumerate() {
             let (mut line, _) = door.accept().unwrap();
             let mut text = [0; 4096];
-            let n = line.read(&mut text).unwrap();
-            asked.push(String::from_utf8_lossy(&text[..n]).into_owned());
+            let size = line.read(&mut text).unwrap();
+            asked.push(String::from_utf8_lossy(&text[..size]).into_owned());
+            if n == 2 {
+                wait.recv().unwrap();
+            }
             write!(line, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{says}", says.len()).unwrap();
         }
         asked
@@ -42,7 +47,15 @@ fn a_password_is_looked_up_and_forgotten() {
     assert!(rig.app().pages.leaks.answer().is_none(), "that was about the first one");
     rig.press("Look it up");
     rig.until("there is an answer", |app| app.pages.leaks.answer().is_some_and(|a| a.contains("isn't in any known leak")));
+    // an answer that comes while the next one is typed isn't about that one
+    rig.write("Password to look up", "one more");
+    rig.press("Look it up");
+    rig.write("Password to look up", "a good one");
+    go.send(()).unwrap();
     let asked = server.join().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    rig.frames(5);
+    assert!(rig.app().pages.leaks.answer().is_none() && rig.can_use("Look it up"));
     assert!(asked[0].starts_with("GET /range/5BAA6 ") && !asked.concat().contains("password") && !asked.concat().contains("another"));
     // it is nowhere else
     rig.write("Password to look up", "a third one");

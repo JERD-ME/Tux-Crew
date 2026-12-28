@@ -146,7 +146,7 @@ fn make(pc: &Pc, b: &Backup, (plan, cautions): Answer) -> Fix {
     note.extend(cautions);
     let stopper = Stopper::default();
     let (stop, title, b) = (stopper.clone(), tr!("Back up {name}", name = b.name), b.clone());
-    let work: Job = Arc::new(move |pc, emit| copies::run(pc, &b, &plan, emit, &stopper));
+    let work: Job = Arc::new(move |pc, emit| copies::run(pc, &b, &plan, Some(plan.going()), emit, &stopper));
     Fix { grave, ..step(title, note.join("\n"), stop, work) }
 }
 
@@ -169,23 +169,22 @@ fn run_now(bridge: &mut Bridge, b: &Backup) {
 
 /// Compares all of them, and then asks once.
 fn run_all_now(bridge: &mut Bridge) {
-    let Some(all) = copies::step(&bridge.pc) else { return };
-    let answer: Arc<Mutex<Vec<String>>> = Arc::default();
+    let answer: Arc<Mutex<(Vec<String>, copies::Seen)>> = Arc::default();
     let (kept, stopper) = (answer.clone(), Stopper::default());
     let stop = stopper.clone();
     let work: Job = Arc::new(move |pc, emit| {
         emit.line(&tr!("Comparing. With many files this takes a while."));
-        let mut said: Vec<String> = vec![];
-        let end = copies::look_at_all(pc, &mut said, &stopper);
+        let (mut said, mut seen) = (Vec::<String>::new(), copies::Seen::new());
+        let end = copies::look_at_all(pc, &mut seen, &mut said, &stopper);
         if end.code == ended::DONE {
-            *kept.lock().unwrap_or_else(|e| e.into_inner()) = said;
+            *kept.lock().unwrap_or_else(|e| e.into_inner()) = (said, seen);
         }
         end
     });
     let compare = Fix { free: true, record: String::new(), ..step(tr!("Compare the folders with their copies"), String::new(), stop, work) };
     run::run_one_fix(bridge, &compare, move |app| {
-        let said = std::mem::take(&mut *answer.lock().unwrap_or_else(|e| e.into_inner()));
-        if !said.is_empty() {
+        let (said, seen) = std::mem::take(&mut *answer.lock().unwrap_or_else(|e| e.into_inner()));
+        if let Some(all) = copies::step_after(&app.bridge.pc, Some(seen)).filter(|_| !said.is_empty()) {
             let note = format!("{}\n\n{}", said.join("\n"), tr!("What waits for you isn't touched."));
             let fix = Fix { record: "tool".into(), group: String::new(), grave: true, note, ..all };
             app.bridge.later(move |app| app.pages.backups.run(&mut app.bridge, fix));
@@ -251,18 +250,10 @@ impl Copies {
     }
 
     /// The backup that these fields describe. The error says what isn't right.
-    fn described(&self, b: Backup, form: &Form) -> Result<Backup, String> {
+    fn described(b: Backup, form: &Form) -> Result<Backup, String> {
         let gone = Gone::of(form.value("gone")).unwrap_or(b.gone);
-        let new = Backup {
-            name: form.value("name").trim().into(),
-            gone,
-            // while deleted files stay there, other files can have come
-            clean: b.clean && gone != Gone::Stays,
-            skip: copies::skipped(form.value("skip"))?,
-            no_caches: form.ticked("caches"),
-            ..b
-        };
-        new.problem(&self.tools.all).map_or(Ok(new), Err)
+        let skip = copies::skipped(form.value("skip"))?;
+        Ok(Backup { name: form.value("name").trim().into(), gone, skip, no_caches: form.ticked("caches"), ..b })
     }
 
     fn backup(&self, to: Place) -> Backup {
@@ -343,7 +334,7 @@ impl Tool for Copies {
                 (tr!("Last time"), Wide::Fixed(170.0)),
             ],
             lead: tr!(
-                "Copies of your folders on another drive, another computer or in a cloud storage, as normal files. The page Schedule can make them by itself."
+                "Copies of your folders on another drive, another computer or in a cloud storage, as normal files. The page Schedule can make them by itself. Saves of games have a view of their own on the page Gaming."
             ),
             find: tr!("Find a backup"),
             buttons: vec![
@@ -409,11 +400,15 @@ impl Tool for Copies {
             }
             (Act::Open, Some(b)) => {
                 if let Place::Folder(to) = &b.to {
+                    // a drive in the network that doesn't answer can hold this up for minutes
                     let copy = to.join(b.leaf());
-                    if !copy.is_dir() {
-                        return Next::Say(tr!("There is no copy yet, or its drive isn't connected."));
-                    }
-                    bridge.open(copy);
+                    bridge.aside(
+                        move |_| copy.is_dir().then_some(copy),
+                        |app, there| match there {
+                            Ok(Some(copy)) => app.bridge.open(copy),
+                            _ => app.pages.backups.say(tr!("There is no copy yet, or its drive isn't connected.")),
+                        },
+                    );
                 }
             }
             (Act::Change, Some(b)) => return Next::Fill(Form::new(tr!("Change {name}", name = b.name), tr!("Save"), Copies::common(b))),
@@ -444,18 +439,23 @@ impl Tool for Copies {
             (Act::Drive, _) => self.backup(Place::Folder(self.to.clone())),
             _ => return Next::Nothing,
         };
-        match self.described(old, form) {
-            Err(why) => Next::Say(why),
-            Ok(new) => {
-                let title = if new.id.is_empty() { tr!("Add {name}", name = new.name) } else { tr!("Change {name}", name = new.name) };
-                keep(title, move |pc| {
-                    if !new.id.is_empty() {
-                        return copies::put(pc, new.clone());
-                    }
-                    copies::add(pc, Backup { id: format!("{:x}", (pc.now() * 1000.0) as u64), ..new.clone() })
-                })
-                .into()
+        let new = match Copies::described(old, form) {
+            Err(why) => return Next::Say(why),
+            Ok(new) => new,
+        };
+        let others = self.tools.all.clone();
+        // it looks at the folders of all of them, and one can be on a drive in the network that doesn't answer
+        Next::Later(Box::new(move |pc| {
+            if let Some(why) = new.problem(&others, crew::saves::place(pc).as_deref()) {
+                return Err(why);
             }
-        }
+            let title = if new.id.is_empty() { tr!("Add {name}", name = new.name) } else { tr!("Change {name}", name = new.name) };
+            Ok(keep(title, move |pc| {
+                if !new.id.is_empty() {
+                    return copies::change(pc, &new);
+                }
+                copies::add(pc, Backup { id: format!("{:x}", (pc.now() * 1000.0) as u64), ..new.clone() })
+            }))
+        }))
     }
 }

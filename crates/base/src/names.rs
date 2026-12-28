@@ -37,7 +37,7 @@ pub fn runtime(pc: &Pc) -> PathBuf {
 }
 
 /// The number of this version, as people see it.
-pub const VERSION: &str = "1.0";
+pub const VERSION: &str = "1.1";
 /// Meant for trying out. The user then hears of later pre-releases as well.
 pub const PRE_RELEASE: bool = false;
 

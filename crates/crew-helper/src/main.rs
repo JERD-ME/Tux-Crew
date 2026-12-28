@@ -5,6 +5,7 @@
 mod accounts;
 mod actions;
 mod busy;
+mod carried;
 mod confine;
 mod containers;
 mod crashes;
@@ -20,8 +21,10 @@ mod guard;
 mod helper;
 mod in_use;
 mod input;
+mod installs;
 mod iptables;
 mod look;
+mod newsources;
 mod nft;
 mod out;
 mod own;
@@ -37,6 +40,7 @@ mod schedule;
 mod services;
 mod sources;
 mod startmenu;
+mod sticks;
 #[cfg(test)]
 mod testing;
 mod uninstall;

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use common::{Rig, rig_with};
 use egui::accesskit::Role;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 const SYSTEM: &str = "TimersCalendar={ OnCalendar=Mon *-*-* 00:00:00 ; next_elapse=(null) }
 NextElapseUSecRealtime=Mon 2026-12-28 00:10:05 UTC
@@ -26,6 +26,11 @@ FragmentPath=/etc/systemd/system/tux-crew-1000.timer
 ";
 
 fn page() -> (Rig, Arc<Mutex<Vec<String>>>) {
+    page_with("30 7 * * * /home/alex/tidy\n", Arc::default())
+}
+
+/// fails: systemd turns nothing on.
+fn page_with(crontab: &'static str, fails: Arc<Mutex<bool>>) -> (Rig, Arc<Mutex<Vec<String>>>) {
     let asked = Arc::new(Mutex::new(vec![]));
     let log = asked.clone();
     let rig = rig_with(
@@ -37,9 +42,10 @@ fn page() -> (Rig, Arc<Mutex<Vec<String>>>) {
                 log.lock().unwrap().push(cmd.join(" "));
                 Some(match cmd {
                     ["crontab"] | ["systemctl"] => (0, String::new()),
-                    ["crontab", "-l"] => (0, "30 7 * * * /home/alex/tidy\n".into()),
+                    ["crontab", "-l"] => (0, crontab.into()),
                     ["systemctl", "--system", "list-unit-files", ..] => (0, "[{\"unit_file\":\"fstrim.timer\",\"state\":\"enabled\"}]".into()),
                     ["systemctl", "--system", "show", ..] => (0, SYSTEM.into()),
+                    ["systemctl", "--user", "enable", ..] => (i32::from(*fails.lock().unwrap()), String::new()),
                     ["systemctl", ..] => (0, String::new()),
                     _ => return None,
                 })
@@ -97,6 +103,61 @@ fn a_new_job() {
     let folder = rig.app().bridge.pc.config_home().join("systemd/user");
     rig.until("it is turned on", |_| asked.lock().unwrap().iter().any(|c| c == "systemctl --user enable --now -- own-tidy.timer"));
     assert!(std::fs::read_to_string(folder.join("own-tidy.timer")).unwrap().contains("OnCalendar=*-*-* 18:30:00"));
+    assert!(!rig.output().contains("right away"));
+}
+
+/// Filling it all in again would be a nuisance.
+#[test]
+fn what_was_filled_in_is_still_there_after_a_failure() {
+    let fails = Arc::new(Mutex::new(true));
+    let (mut rig, _) = page_with("30 7 * * * /home/alex/other\n", fails.clone());
+    let make = |rig: &mut Rig| {
+        rig.press("Make it…");
+        rig.asks("Make the job Tidy?");
+        rig.answer("y");
+        rig.idle();
+        rig.frames(3);
+        rig.press("New job…");
+        rig.frames(2);
+        let field = rig.window.query_all_by_label("Command").next().unwrap();
+        field.accesskit_node().value().unwrap_or_default()
+    };
+    rig.press("New job…");
+    rig.write("Name", "Tidy");
+    rig.write("Command", "/home/alex/tidy --all");
+    rig.write("At", "18:30");
+    assert_eq!(make(&mut rig), "/home/alex/tidy --all", "{}", rig.output());
+    *fails.lock().unwrap() = false;
+    assert_eq!(make(&mut rig), "", "{}", rig.output());
+}
+
+/// Logs and the history keep the title.
+#[test]
+fn a_password_in_a_line_of_cron_is_in_no_title() {
+    let (mut rig, _) = page_with("0 8 * * * /home/alex/sync --password hunter2\n", Arc::default());
+    rig.choose("/home/alex/sync --password hunter2");
+    rig.press("Turn off…");
+    rig.asks("Turn off /home/alex/sync?");
+    assert!(rig.output().contains("--password hunter2"), "{}", rig.output());
+    rig.answer("y");
+    rig.idle();
+    let runs = crew::history::runs(&rig.pc);
+    assert!(!runs.is_empty() && !format!("{runs:?}").contains("hunter2"), "{runs:?}");
+    assert!(!std::fs::read_to_string(&runs[0].log).unwrap_or_default().contains("hunter2"));
+}
+
+/// systemd starts it at once when the time is over already.
+#[test]
+fn a_job_for_each_start_says_that_it_runs_now() {
+    let (mut rig, _asked) = page();
+    rig.press("New job…");
+    rig.write("Name", "Tidy");
+    rig.write("Command", "/home/alex/tidy");
+    rig.take("When", "After each start");
+    rig.press("Make it…");
+    rig.asks("Make the job Tidy?");
+    assert!(rig.output().contains("It also runs once right away if you have been signed in for more than a minute."), "{}", rig.output());
+    rig.answer("n");
 }
 
 #[test]

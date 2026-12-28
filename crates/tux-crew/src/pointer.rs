@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The mouse pointer while it is over the app: coarse blocks in the colour of the screen, as large as the desktop's own pointer.
+//! The mouse pointer while it is over the app: coarse blocks in the colour of the screen, as large as the text of the app.
 
 use crew::settings::Settings;
 use egui::{Color32, Context, CursorIcon, CustomCursorImage, Id};

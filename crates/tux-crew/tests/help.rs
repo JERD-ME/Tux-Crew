@@ -54,6 +54,25 @@ fn the_guide_finds_the_reason_and_offers_what_helps() {
 }
 
 #[test]
+fn videos_that_do_not_play() {
+    let mut rig = guide(|pc| {
+        pc.put("/etc/os-release", "ID=fedora\nVERSION_ID=45\n");
+        pc.programs(&[("dnf", 0, ""), ("rpm", 0, "ffmpeg-free\tFedora Project\ngstreamer1\tFedora Project\n")])
+    });
+    rig.press("Videos don't play");
+    rig.until("it has looked", |app| app.pages.guide.checks.ran && app.bridge.job.is_none());
+    let button = rig.buttons().into_iter().find(|b| b.contains("Set up RPM Fusion")).unwrap_or_else(|| panic!("{:?}", rig.buttons()));
+    rig.press(&button);
+    rig.until("it asks", |app| app.bridge.prompt.is_open());
+    assert!(rig.output().replace('\n', " ").contains("Volunteers keep it up, and not Fedora."), "{}", rig.output());
+    assert!(rig.helper.asked().is_empty());
+    rig.helper.say("add-source rpmfusion-free", 0, &["It is set up."]);
+    rig.answer("y");
+    rig.until("it did it and looked again", |app| app.bridge.job.is_none() && app.pages.guide.checks.ran);
+    assert_eq!(rig.helper.asked(), ["add-source rpmfusion-free"]);
+}
+
+#[test]
 fn nothing_found_leads_to_the_help_report() {
     let mut rig = guide(|pc| pc.answers(|_| Some((1, String::new()))));
     rig.press("It gets hot or loud");

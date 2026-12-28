@@ -79,6 +79,7 @@ impl Containers {
     /// What was there a while ago is no reason to delete anything.
     fn failed(&mut self, error: &str) {
         self.about = tr!("The list couldn't be read: {error}", error);
+        self.panel.renew();
         self.panel.list.fill(vec![], vec![], &BTreeSet::new());
         self.busy.clear();
     }

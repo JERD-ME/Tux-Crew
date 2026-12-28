@@ -354,7 +354,8 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     match list.len() {
         0 => kit::dim(ui, tr!("Nothing found. Try a shorter word, such as \"kernel\", \"cookies\" or \"color\".")),
         1 => kit::dim(ui, ""),
-        n => kit::dim(ui, tr!("{n} found. Press Enter for the first one.", n)),
+        n if at == 0 => kit::dim(ui, tr!("{n} found. Press Enter for the first one.", n)),
+        n => kit::dim(ui, tr!("{n} found. Press Enter for the chosen one.", n)),
     };
     ui.add_space(worn(ui).px(6.0));
     kit::scroll(ui, "found", |ui| {
@@ -484,20 +485,43 @@ const PLACES: &[Place] = &[
         0,
     ),
     (
-        "GAMING",
+        "GAMES",
         word!("Launch options of Steam games"),
         word!("gamemode mangohud gamescope proton_log command line parameters arguments fps settings"),
         "",
         0,
     ),
     (
-        "GAMING",
+        "GAMES",
         word!("Proton version of Steam games"),
         word!("ge-proton glorious eggroll protonup compatibility tool wine download update latest force"),
         "",
         0,
     ),
-    ("DATE AND TIME", word!("Time zone and clock"), word!("timezone ntp chrony timedatectl summer time server sync"), "", 0),
+    (
+        "GAMES",
+        word!("Download gaming tools"),
+        word!(
+            "steamtinkerlaunch proton-tkg luxtorpeda boxtron roberta northstar steam-play-none wine-ge lutris kron4ek dxvk vkd3d d8vk heroic bottles"
+        ),
+        "",
+        0,
+    ),
+    (
+        "GAME SAVES",
+        word!("Back up game saves"),
+        word!("savegame save game progress steam cloud proton prefix compatdata restore copy settings"),
+        "",
+        0,
+    ),
+    (
+        "LEFTOVER GAME DATA",
+        word!("Data of uninstalled games"),
+        word!("compatdata shadercache shader cache proton prefix pfx steam orphan disk space clean"),
+        "",
+        0,
+    ),
+    ("DATE & TIME", word!("Time zone and clock"), word!("timezone ntp chrony timedatectl summer time server sync"), "", 0),
     (
         "NETWORK",
         word!("Wi-Fi, VPN and encrypted DNS"),
@@ -597,11 +621,20 @@ const PLACES: &[Place] = &[
     ("ALERTS", word!("Warn when a disk is nearly full"), word!("notification space storage watch background"), "", 0),
     ("ALERTS", word!("Warn when a disk starts to fail"), word!("notification smart health broken dying watch background"), "", 0),
     ("ALERTS", word!("Warn when something is too hot"), word!("notification temperature heat limit cpu gpu watch background"), "", 0),
-    ("UNINSTALL", word!("Uninstall an app"), word!("remove delete program package flatpak snap leftover"), "", 0),
-    ("UNINSTALL", word!("Older version of an app"), word!("downgrade go back revert flatpak snap"), "", 0),
-    ("UNINSTALL", word!("Hold the updates of an app"), word!("pin mask freeze flatpak snap"), "", 0),
-    ("UNINSTALL", word!("Channel of a Snap app"), word!("beta edge candidate stable"), "", 0),
-    ("UNINSTALL", word!("When Snap looks for updates"), word!("refresh schedule timer metered"), "", 0),
+    ("INSTALLED APPS", word!("Uninstall an app"), word!("remove delete program package flatpak snap leftover"), "", 0),
+    ("INSTALLED APPS", word!("Older version of an app"), word!("downgrade go back revert flatpak snap"), "", 0),
+    ("INSTALLED APPS", word!("Hold the updates of an app"), word!("pin mask freeze flatpak snap"), "", 0),
+    ("INSTALLED APPS", word!("Channel of a Snap app"), word!("beta edge candidate stable"), "", 0),
+    (
+        "WRITE A USB STICK",
+        word!("Write a Linux image to a USB stick"),
+        word!("iso img bootable live usb flash burn dd installer pendrive thumb drive memory card sd"),
+        "",
+        0,
+    ),
+    ("VIRUS SCAN", word!("Check a download"), word!("checksum sha256 sha512 md5 signature gpg pgp verify genuine iso hash integrity"), "", 0),
+    ("GET NEW APPS", word!("Install a new app"), word!("download add program software store flathub snapcraft flatpak snap"), "", 0),
+    ("INSTALLED APPS", word!("When Snap looks for updates"), word!("refresh schedule timer metered"), "", 0),
     (
         "UNDO AN UPDATE",
         word!("Put earlier versions back after an update"),
@@ -631,6 +664,14 @@ mod tests {
     fn hit(title: &str, more: &str) -> Hit {
         let place = "Privacy".to_string();
         Hit { title: title.into(), place, more: more.into(), part: "CLEAN UP", view: None, fold: String::new(), name: String::new() }
+    }
+
+    #[test]
+    fn each_place_is_on_a_page_that_there_is() {
+        let pages = crate::pages::every_part();
+        for (part, title, ..) in PLACES {
+            assert!(pages.contains(part), "{title} leads to {part}, and there is no such page");
+        }
     }
 
     #[test]

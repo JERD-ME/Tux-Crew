@@ -564,7 +564,7 @@ fn pages(pc: &Pc, way: &mut Way) -> Option<Report> {
             let time = text::date(pc.now(), "%Y-%m-%d %H:%M");
             let much = live::minutes(off.abs());
             let words = tr!("They open, but the clock of this PC is {much} off: it says {time}. Secure pages refuse then", much, time);
-            return Some(Report::new(title, Mark::Warn, words).go("DATE AND TIME"));
+            return Some(Report::new(title, Mark::Warn, words).go("DATE & TIME"));
         }
         (Page::Right, None) => (Mark::Ok, tr!("They open")),
         (Page::Other, _) => (
@@ -610,7 +610,7 @@ fn verdict(way: &Way) -> Report {
             wrong(tr!("The connection works, but this network wants you to sign in first. Open any page in your browser."))
         }
         Way { page: Some(Page::Right), clock: Some(_), .. } => {
-            wrong(tr!("The connection works, but the clock of this PC is wrong. Set it on the page Date and time."))
+            wrong(tr!("The connection works, but the clock of this PC is wrong. Set it on the page Date & Time."))
         }
         Way { page: Some(Page::Right), router: Answers::Badly, .. } => wrong(if wifi {
             tr!("The internet works, but the Wi-Fi between this PC and the router is bad.")

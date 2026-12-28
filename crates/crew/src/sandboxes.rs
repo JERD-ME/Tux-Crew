@@ -131,7 +131,13 @@ pub struct Older {
 pub fn older(pc: &Pc, item: &Item) -> Result<Vec<Older>, String> {
     let found = match item.kind {
         Kind::Flatpak => older_flatpaks(pc, item)?,
-        Kind::Snap => older_snaps(&ask(pc, &["snap", "list", "--all", &item.key]).1, &item.key),
+        Kind::Snap => {
+            let (code, said) = ask(pc, &["snap", "list", "--all", &item.key]);
+            if code != 0 {
+                return Err(not_looked_up(&said));
+            }
+            older_snaps(&said, &item.key)
+        }
         Kind::Package | Kind::Other => vec![],
     };
     if !found.is_empty() {
@@ -143,6 +149,10 @@ pub fn older(pc: &Pc, item: &Item) -> Result<Vec<Older>, String> {
     })
 }
 
+fn not_looked_up(said: &str) -> String {
+    tr!("The older versions couldn't be looked up: {error}", error = printable(said.trim(), 300))
+}
+
 fn older_flatpaks(pc: &Pc, item: &Item) -> Result<Vec<Older>, String> {
     let full = format!("app/{}", item.branch);
     let fact = |what: &str| ask(pc, &["flatpak", "info", &item.place, what, &full]).1.trim().to_string();
@@ -152,7 +162,7 @@ fn older_flatpaks(pc: &Pc, item: &Item) -> Result<Vec<Older>, String> {
     }
     let (code, said) = ask(pc, &["flatpak", "remote-info", "--log", &item.place, &origin, &full]);
     if code != 0 {
-        return Err(tr!("The older versions couldn't be looked up: {error}", error = printable(said.trim(), 300)));
+        return Err(not_looked_up(&said));
     }
     let all = commits(&said);
     // what is newer than this one isn't older. If the store doesn't know this one any more, nobody can say
@@ -430,13 +440,26 @@ mod tests {
     }
 
     #[test]
+    fn a_snap_whose_versions_cannot_be_looked_up() {
+        let folder = tempfile::tempdir().unwrap();
+        let pc = |code: i32, said: &'static str| Pc::pretend(folder.path()).programs(&[("snap list --all todo", code, said)]);
+        let error = "error: cannot list snaps: cannot communicate with server";
+        assert_eq!(older(&pc(1, error), &todo()), Err(format!("The older versions couldn't be looked up: {error}")));
+        assert!(older(&pc(0, "Name Version Rev Tracking Publisher Notes\n"), &todo()).unwrap_err().contains("there is none of To-do"));
+    }
+
+    #[test]
     fn ones_own_flatpak() {
         let folder = tempfile::tempdir().unwrap();
         let did = Arc::new(Mutex::new(vec![]));
         let log = did.clone();
         let pc = Pc::pretend(folder.path()).answers(move |cmd| {
-            if cmd == ["flatpak", "mask", "--user"] {
-                return Some((0, "  org.example.*\n".into()));
+            match cmd {
+                ["flatpak", "mask", "--user"] => return Some((0, "  org.example.*\n".into())),
+                ["flatpak", "info", .., "--show-origin", _] => return Some((0, "flathub\n".into())),
+                ["flatpak", "info", .., "--show-commit", _] => return Some((0, format!("{C}\n"))),
+                ["flatpak", "remote-info", ..] => return Some((0, "Ref: app/org.example.Draw/x86_64/stable\n".into())),
+                _ => {}
             }
             log.lock().unwrap().push(cmd.join(" "));
             Some((0, String::new()))

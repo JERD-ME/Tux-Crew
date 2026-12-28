@@ -103,7 +103,8 @@ pub fn service(h: &mut Helper, words: &[&str]) -> Step {
             return h.end(ended::FAILED, format!("Refused: {unit} can end the session or open the PC for others."));
         }
     }
-    if ["start", "enable"].contains(&what) && !h.is_set_up(unit) {
+    // the note about what was turned off here must not take in a name that nobody has set up
+    if ["start", "enable", "disable"].contains(&what) && !h.is_set_up(unit) {
         return h.end(ended::FAILED, format!("Refused: nothing on this PC uses {unit}."));
     }
     match what {
@@ -119,10 +120,16 @@ pub fn service(h: &mut Helper, words: &[&str]) -> Step {
             if what == "disable" && unit.contains('@') && h.remember_turned_off(unit).is_err() {
                 return h.end(ended::FAILED, "Refused: there would be no way back.");
             }
-            return if unit.ends_with(".timer") {
-                h.step(&["systemctl", what, "--now", "--", unit])
+            if unit.ends_with(".timer") {
+                h.step(&["systemctl", what, "--now", "--", unit])?;
             } else {
-                h.step(&["systemctl", what, "--", unit])
+                h.step(&["systemctl", what, "--", unit])?;
+            }
+            // systemd says yes and leaves a link of the package itself where it is
+            let by = if what == "disable" { h.unit("WantedBy", unit) } else { String::new() };
+            return match by.split_whitespace().find(|name| name.ends_with(".target")) {
+                Some(by) => h.end(ended::FAILED, format!("The system brings {unit} along as a part of {by}, so it starts again with the PC.")),
+                None => Ok(()),
             };
         }
         _ => {}
@@ -433,6 +440,23 @@ mod tests {
         }
     }
 
+    /// A package can bring the link that starts a timer, and systemd leaves that where it is.
+    #[test]
+    fn what_starts_again_all_the_same() {
+        let b = Bench::new();
+        b.pc.put("/usr/lib/real", "[Unit]\n[Install]\nWantedBy=timers.target\n");
+        std::fs::create_dir_all(b.pc.path("/run/systemd/system")).unwrap();
+        b.program(
+            "systemctl",
+            "case \"$*\" in *FragmentPath*) echo /usr/lib/real ;; *WantedBy*) echo timers.target ;; show*) ;; *) echo \"DID $*\" ;; esac",
+        );
+        let mut h = b.helper();
+        assert_eq!(h.act("service disable man-db.timer"), Err(ended::FAILED));
+        let words = "The system brings man-db.timer along as a part of timers.target, so it starts again with the PC.\n";
+        assert_eq!(b.said(), format!("DID disable --now -- man-db.timer\n{words}"));
+        assert_eq!(h.act("service enable man-db.timer"), Ok(()));
+    }
+
     /// foo@bar.service: systemd makes one up for every name that somebody thinks of, and the name can be a path that the service then uses.
     #[test]
     fn only_instances_that_somebody_with_rights_made() {
@@ -452,7 +476,7 @@ mod tests {
         };
         let mut h = b.helper();
         let unit = "sync@-home-alex-evil.service";
-        for what in ["start", "enable"] {
+        for what in ["start", "enable", "disable"] {
             bench("inactive", "");
             b.said();
             assert_eq!(h.act(&format!("service {what} {unit}")), Err(ended::FAILED));

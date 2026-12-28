@@ -70,6 +70,8 @@ pub trait Tool: Default + 'static {
     fn filled(&mut self, _act: Self::Act, _item: Option<&Self::Item>, _form: &Form) -> Next {
         Next::Nothing
     }
+    /// A step has run. For other pages whose lists aren't right any more.
+    fn after(_app: &mut App) {}
     /// Another page comes into view. True: the list doesn't show the same any more.
     fn left(&mut self) -> bool {
         false
@@ -119,11 +121,13 @@ pub struct Button<A> {
     title: String,
     when: When,
     tip: String,
+    /// It works without the tool, too.
+    alone: bool,
 }
 impl<A> Button<A> {
     /// One that is about the chosen line.
     pub fn line(act: A, title: String) -> Button<A> {
-        Button { act, title, when: When::Line, tip: String::new() }
+        Button { act, title, when: When::Line, tip: String::new(), alone: false }
     }
     pub fn always(act: A, title: String) -> Button<A> {
         Button { when: When::Always, ..Button::line(act, title) }
@@ -134,6 +138,11 @@ impl<A> Button<A> {
     }
     pub fn tip(mut self, tip: String) -> Button<A> {
         self.tip = tip;
+        self
+    }
+    /// It is also there when the tool that the page is for isn't.
+    pub fn alone(mut self) -> Button<A> {
+        self.alone = true;
         self
     }
 }
@@ -221,7 +230,7 @@ impl<T: Tool> Thing<T> {
     }
 }
 
-/// A tool that isn't there, and how to get it. The page is of no use without it.
+/// A tool that isn't there, and how to get it. Without it, only the buttons are of use that are `alone`.
 pub struct Missing {
     pub what: String,
     pub how: String,
@@ -692,6 +701,8 @@ pub struct ListPage<T: Tool> {
     /// When the list was read.
     read: Instant,
     known: bool,
+    /// What is read right now has an answer of the admin helper with it that is from before a step.
+    old_rest: bool,
     clock: Option<Again>,
     in_view: bool,
     note: String,
@@ -721,6 +732,7 @@ impl<T: Tool> ListPage<T> {
             fresh: false,
             read: Instant::now(),
             known: false,
+            old_rest: false,
             clock: None,
             in_view: false,
             note: String::new(),
@@ -737,6 +749,12 @@ impl<T: Tool> ListPage<T> {
 
     pub fn reload(&mut self, bridge: &mut Bridge) {
         self.look(bridge, false);
+    }
+
+    /// Something else has changed what is listed here, so it is read again when the page is opened, or right after the step if it is open.
+    pub fn forget(&mut self) {
+        self.known = false;
+        self.again |= self.reading; // what is on its way may be from before
     }
 
     /// The clock says that it is time to look again. The first time after a page has come into view is what the user has asked for.
@@ -763,12 +781,19 @@ impl<T: Tool> ListPage<T> {
 
     fn take(&mut self, bridge: &mut Bridge, result: Result<Found<T>, String>) {
         self.reading = false;
+        if self.again {
+            return self.reload(bridge); // this answer is about what was wanted before
+        }
         self.read = Instant::now();
-        self.known = true;
+        // what the admin helper said earlier isn't what it says after the step that ran meanwhile
+        self.known = !std::mem::take(&mut self.old_rest);
         match result {
             Err(error) => {
                 self.note = tr!("The list couldn't be read: {error}", error);
-                self.list.fill(vec![]); // what was there a while ago is no reason to change anything
+                // what was there a while ago is no reason to change anything
+                self.list.fill(vec![]);
+                self.can.clear();
+                (self.whole, self.missing) = (false, None);
             }
             Ok(found) => {
                 (self.note, self.can, self.whole, self.missing) = (found.note, found.can, found.whole, found.missing);
@@ -779,12 +804,15 @@ impl<T: Tool> ListPage<T> {
                     if self.in_view && !std::mem::replace(&mut self.told, true) {
                         bridge.tell(format!("{}{how}", missing.what));
                     }
-                    self.shut(bridge);
+                    let alone = |act| self.tool.face().buttons.iter().any(|b| b.alone && b.act == act);
+                    if !self.form.as_ref().is_some_and(|open| alone(open.act)) {
+                        self.shut(bridge);
+                    }
                 }
             }
         }
-        if self.again {
-            self.reload(bridge);
+        if !self.known && T::EVERY.is_none() && bridge.free() {
+            self.renew(bridge, false); // the step ended before this was read
         }
     }
 
@@ -834,6 +862,7 @@ impl<T: Tool> ListPage<T> {
         if !running {
             self.secret = None;
         }
+        self.old_rest |= self.secret.is_some();
         self.look(bridge, repeat);
     }
 
@@ -961,8 +990,11 @@ impl<T: Tool> ListPage<T> {
         self.shut(bridge);
         run::run_one_fix(bridge, &fix, |app| {
             let page = T::page(&mut app.pages);
-            page.draft = None;
+            if app.bridge.worked {
+                page.draft = None;
+            }
             page.renew(&mut app.bridge, false);
+            T::after(app);
         });
     }
 
@@ -997,7 +1029,7 @@ impl<T: Tool> ListPage<T> {
         let mut pressed = None;
         let narrow = ui.available_width() < worn(ui).px(560.0); // there, a button that doesn't fit the line would only take room from the list
         kit::flow(ui, |ui| {
-            for one in buttons.iter().filter(|_| !absent) {
+            for one in buttons.iter().filter(|b| !absent || b.alone) {
                 let there = match one.when {
                     When::Line => self.list.things.iter().any(|t| t.can.contains(&one.act)),
                     When::Always => true,
@@ -1066,13 +1098,14 @@ impl<T: Tool> Page for ListPage<T> {
                 again = head(ui, may_look, &rescan(), &lead);
                 kit::text(ui, &missing.what);
                 kit::text(ui, &missing.how);
-                return;
-            }
-            if !lead.is_empty() {
+            } else if !lead.is_empty() {
                 again = head(ui, may_look, &rescan(), &lead);
             }
             if let Some(open) = page.form.as_mut().filter(|_| !hunting) {
                 end = open.form.show(ui, calm && !page.making, std::mem::take(&mut open.fresh));
+            }
+            if page.missing.is_some() {
+                return;
             }
             if !page.tool.has_fields() && find.is_empty() && !lead.is_empty() {
                 return;
@@ -1113,6 +1146,7 @@ impl<T: Tool> Page for ListPage<T> {
             None => {}
         }
         if anew {
+            page.said.clear(); // that was about something else
             page.renew(bridge, false);
         }
         if let Some(what) = again.then_some(Pressed::Again).or(pressed).or(offered) {
@@ -1139,6 +1173,12 @@ impl<T: Tool> Page for ListPage<T> {
         }
     }
 
+    fn ran(&mut self, bridge: &mut Bridge) {
+        if !self.known && !self.reading && T::EVERY.is_none() {
+            self.renew(bridge, false);
+        }
+    }
+
     fn left(&mut self, bridge: &mut Bridge) {
         self.in_view = false;
         self.clock = None;
@@ -1147,6 +1187,7 @@ impl<T: Tool> Page for ListPage<T> {
         }
         if self.tool.left() {
             self.list.fill(vec![]);
+            self.again |= self.reading; // the answer that is on its way shows it all
             self.look(bridge, true);
         }
     }

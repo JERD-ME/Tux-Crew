@@ -13,7 +13,7 @@ use nix::sys::signal::kill;
 use nix::unistd::{AccessFlags, Pid, access};
 use serde_json::{Value as Json, json};
 
-use crate::download::{Download, fetch};
+use crate::download::{Download, Size, fetch};
 use crate::files::{keep_whole, real_path, room};
 use crate::pc::{Pc, Stopper};
 use crate::step::{Fix, ended, job};
@@ -94,10 +94,16 @@ pub fn look(pc: &Pc) -> Result<Release, String> {
 }
 
 /// What the user is asked.
-fn question(pc: &Pc, release: &Release) -> String {
+fn question(pc: &Pc, release: &Release, built: Option<&str>) -> String {
     let place = mine(pc).unwrap_or_default();
+    let mut yours = tr!("You have {mine}.", mine = names::VERSION);
+    if let Some(day) = built {
+        // several builds can have the same number, and then only the day tells them apart
+        yours += " ";
+        yours += &tr!("Yours was built {mine}.", mine = day);
+    }
     [
-        tr!("Version {tag} from {day}, {size}, from the project's page on GitHub. You have {mine}.", tag = release.tag, day = release.day, size = human(release.size), mine = names::VERSION),
+        tr!("Version {tag} from {day}, {size}, from the project's page on GitHub.", tag = release.tag, day = release.day, size = human(release.size)) + " " + &yours,
         tr!("It replaces {path} once its checksum is right and it runs. The version you have now stays beside it until the new one was open once.", path = place.display().to_string()),
         tr!("The checksum comes from the same place as the file. It shows that nothing was damaged on the way, but not whether somebody else got into the project's page."),
     ]
@@ -238,7 +244,7 @@ fn install(pc: &Pc, release: &Release, built: Option<&str>, say: &mut dyn FnMut(
     let failed = |e: io::Error| tr!("The new version couldn't be put in place: {error}", error = reason(&e));
     let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new).map_err(failed)?;
     let mut part = Part(Some(new.clone()));
-    fetch(pc, &release.address, release.size, &mut file, &mut |size| say(Now::Loads(size)), stop)?;
+    fetch(pc, &release.address, Size::Exactly(release.size), &mut file, &mut |size| say(Now::Loads(size)), stop)?;
     file.sync_all().map_err(failed)?;
     drop(file);
     say(Now::Checks);
@@ -319,7 +325,7 @@ pub fn fix(pc: &Pc, release: &Release) -> Fix {
         }
     });
     let title = tr!("Update Tux Crew to {tag}", tag = release.tag);
-    Fix { stop: Some(stopper), ..Fix::own("renew", title, question(pc, release), work) }
+    Fix { stop: Some(stopper), ..Fix::own("renew", title, question(pc, release, names::built()), work) }
 }
 
 /// The window of this version was open, and the user closed it. So the version before isn't needed any more.
@@ -481,7 +487,8 @@ mod tests {
         let b = bench();
         let release = b.look().unwrap();
         assert_eq!((release.tag.as_str(), release.day.as_str(), release.size), ("9.0", "2099-06-01", made("new").len() as u64));
-        assert!(question(&b.pc, &release).contains(&b.app.display().to_string()));
+        let asked = question(&b.pc, &release, OLD);
+        assert!(asked.contains(&b.app.display().to_string()) && asked.contains(&format!("You have {}. Yours was built ", names::VERSION)), "{asked}");
         let mut said = vec![];
         let old = install(&b.pc, &release, OLD, &mut |now| said.push(now), &|| false).unwrap();
         assert_eq!((fs::read(&b.app).unwrap(), fs::read(&old).unwrap()), (made("new"), made("old")));

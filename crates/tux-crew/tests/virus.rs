@@ -23,6 +23,7 @@ fn page(there: bool) -> Rig {
                 ["freshclam"] => there.then(|| (0, String::new())),
                 ["dnf", ..] => Some((0, "dnf5 version 5.2.0".into())),
                 ["systemctl", ..] => Some((1, String::new())),
+                ["sha256sum", file] => Some((0, format!("{}  {file}\n", "a1".repeat(32)))),
                 _ => None,
             })
         },
@@ -103,4 +104,80 @@ fn the_list_is_renewed_by_the_administrator() {
     rig.answer("y");
     let helper = rig.helper.clone();
     rig.until("the helper was asked", |_| helper.asked() == ["virus-update"]);
+}
+
+/// Chooses fine.txt from the Downloads folder, and waits for what is asked about it.
+fn choose_a_download(rig: &mut Rig) {
+    rig.press("Check a download…");
+    rig.until("the picker is there", |app| !app.sheets.is_empty());
+    rig.frames(20);
+    for _ in 0..200 {
+        if rig.sees("fine.txt") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rig.frames(1);
+    }
+    rig.press("fine.txt, 4 B");
+    rig.press("Open");
+    rig.until("the picker is gone", |app| app.sheets.is_empty());
+    for _ in 0..200 {
+        if rig.can_use("Check it") {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rig.frames(1);
+    }
+}
+
+/// Presses the button of the form and waits for the answer in the live output.
+fn check_it(rig: &mut Rig, answer: &str) -> String {
+    rig.press("Check it");
+    for _ in 0..500 {
+        if rig.output().contains(answer) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rig.frames(1);
+    }
+    rig.idle();
+    let said = rig.output();
+    assert!(said.contains(answer), "{said}");
+    said
+}
+
+/// It needs no scanner, so the button is there without one.
+#[test]
+fn a_download_and_the_checksum_from_the_website() {
+    let mut rig = page(false);
+    assert!(rig.can_use("Check a download…") && !rig.can_use("Scan all my files"));
+    choose_a_download(&mut rig);
+    assert!(rig.sees("Check ~/Downloads/fine.txt") && rig.sees("No checksum or signature lies next to this file."));
+    rig.picture("download1");
+    rig.write("Checksum from the website", "the one from the website");
+    rig.press("Check it");
+    assert!(rig.sees("That isn't a checksum."));
+    assert!(rig.can_use("Check it"), "what was written is still there");
+    rig.write("Checksum from the website", &format!("SHA256: {}", "A1".repeat(32)));
+    let said = check_it(&mut rig, "fine.txt: The checksum is right");
+    assert!(said.contains("The SHA-256 checksum is the one that you have pasted."), "{said}");
+    assert!(said.contains("sha256sum") && !said.contains("Continue?"), "{said}");
+    rig.picture("download2");
+
+    choose_a_download(&mut rig);
+    rig.write("Checksum from the website", &"b2".repeat(32));
+    let said = check_it(&mut rig, "fine.txt: IT DOESN'T MATCH, don't open this file");
+    assert!(!said.contains("This didn't work"), "{said}");
+    rig.picture("download3");
+}
+
+#[test]
+fn a_download_with_a_list_next_to_it() {
+    let mut rig = page(true);
+    let list = rig.app().bridge.pc.home.join("Downloads/SHA256SUMS");
+    std::fs::write(list, format!("{}  fine.txt\n", "a1".repeat(32))).unwrap();
+    choose_a_download(&mut rig);
+    assert!(rig.sees("This lies next to it and is compared: SHA256SUMS."));
+    let said = check_it(&mut rig, "fine.txt: The checksum is right");
+    assert!(said.contains("The SHA-256 checksum is the same as in ~/Downloads/SHA256SUMS."), "{said}");
 }

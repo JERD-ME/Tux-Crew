@@ -199,7 +199,10 @@ impl Helper {
         } else {
             match self.lock() {
                 None => {
-                    let text = format!("A scheduled run of {} is at work, so this step didn't start. Try again when it has finished.", names::NAME);
+                    let text = format!(
+                        "Another step of {} is still at work: of a scheduled run, of another account, or of a window that was closed. So this one didn't start. Try again when it has finished.",
+                        names::NAME
+                    );
                     return self.end(ended::BUSY, text);
                 }
                 held => {
@@ -217,8 +220,10 @@ impl Helper {
         let code = match Relay::start(&app) {
             Ok((out, relay)) => {
                 let before = std::mem::replace(&mut self.out, out);
+                self.tell_what_is_read();
                 let ended = self.act(line);
-                self.out = before; // closes the pipe, which ends the relay
+                self.out = before;
+                self.tell_what_is_read(); // now nothing has the pipe any more, which ends the relay
                 relay.finish();
                 ended.err().unwrap_or(ended::DONE)
             }
@@ -260,7 +265,6 @@ impl Helper {
         self.ready()?;
         self.leave_the_session();
         self.token = secret(&self.pc);
-        self.tell_what_is_read();
         self.tell("READY", [self.pm.word(), self.token.as_deref().unwrap_or_default()].join(" ").trim_end());
         while let Some(input) = self.input.as_mut() {
             let line = match input.hear(None) {
@@ -396,6 +400,19 @@ mod tests {
     }
 
     #[test]
+    fn what_root_only_reads_is_told_in_a_session() {
+        let b = Bench::new();
+        b.pc.put("/dev/urandom", "0123456789abcdef");
+        b.program("rpm", "echo tree-1-1");
+        b.program("dnf", "echo dnf5 5.2");
+        b.pc.put("/etc/os-release", "ID=fedora\n");
+        let begun = std::time::Instant::now();
+        let said = b.session(&["preview-earlier 2026-12-26T00:50:14", "ping"]);
+        assert!(said.contains("$ sudo rpm -qa"), "{said}"); // through `Pc`, not through this helper
+        assert!(begun.elapsed().as_secs_f64() < 1.5); // nobody waits for the end of the pipe
+    }
+
+    #[test]
     fn nothing_starts_without_a_program_that_it_needs() {
         let b = Bench::new();
         std::fs::remove_file(b.bin().join("getent")).unwrap();
@@ -443,7 +460,7 @@ mod tests {
         let held = other.lock();
         assert!(held.is_some());
         assert_eq!(h.act("unneeded"), Err(ended::BUSY));
-        assert!(b.said().contains("A scheduled run of Tux Crew is at work"));
+        assert!(b.said().contains("Another step of Tux Crew is still at work: of a scheduled run"));
         assert_eq!(h.act("ping"), Ok(())); // changes nothing
         drop(held);
         assert_ne!(h.act("unneeded"), Err(ended::BUSY));

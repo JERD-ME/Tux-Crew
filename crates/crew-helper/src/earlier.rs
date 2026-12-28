@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crew_base::ended;
 use crew_base::system::{self, Pm};
@@ -14,7 +14,7 @@ use nix::unistd::geteuid;
 use crate::helper::{CHANGED, Helper, List, Step, WRONG};
 use crate::removals::{Package, trouble};
 use crate::run::{How, Said};
-use crate::updates::zypper_worked;
+use crate::updates::zypper_did;
 
 /// The source with all updates that Fedora ever had. The usual one holds only the last version of each package.
 const ARCHIVE: &str = "updates-archive";
@@ -70,11 +70,13 @@ fn pacman_cache(h: &Helper) -> Vec<String> {
     if all.is_empty() { vec!["/var/cache/pacman/pkg".into()] } else { all }
 }
 
-/// Can only root change this file, and every folder on the way to it? pacman takes a file without a signature, and what it installs runs as root.
-fn is_roots_own(h: &Helper, file: &Path) -> bool {
-    let (Ok(real), Ok(top)) = (file.canonicalize(), h.pc.path("/").canonicalize()) else { return false };
+/// Where this file really is, if only root can change it and every folder on the way to it. pacman takes a file without a signature, and what it
+/// installs runs as root. A link on the way could lead elsewhere a moment later.
+fn roots_own(h: &Helper, file: &Path) -> Option<PathBuf> {
+    let (real, top) = (file.canonicalize().ok()?, h.pc.path("/").canonicalize().ok()?);
     let fine = |path: &Path| path.symlink_metadata().is_ok_and(|about| about.uid() == geteuid().as_raw() && about.mode() & 0o022 == 0);
-    real.is_file() && real.starts_with(&top) && real.ancestors().take_while(|path| path.starts_with(&top)).all(fine)
+    let fine = real.is_file() && real.starts_with(&top) && real.ancestors().take_while(|path| path.starts_with(&top)).all(fine);
+    fine.then(|| Path::new("/").join(real.strip_prefix(&top).unwrap_or(&real)))
 }
 
 /// Is this file the package in this version? What stands behind that is the kind of processor and the end of the name.
@@ -129,7 +131,14 @@ fn still_there(h: &Helper, list: &[Change]) -> Result<Vec<Option<String>>, Vec<u
                 .collect();
             let spec = |c: &Change| {
                 let start = format!("{}-{}-", c.name, c.old);
-                files.iter().find(|(file, path)| is_package_file(file, &start) && is_roots_own(h, &h.pc.path(path))).map(|(_, path)| path.clone())
+                let real = |(file, path): &(String, String)| {
+                    if !is_package_file(file, &start) {
+                        return None;
+                    }
+                    let real = roots_own(h, &h.pc.path(path))?;
+                    Some(real.to_str()?.to_string()).filter(|real| real.rsplit('/').next() == Some(file))
+                };
+                files.iter().find_map(real)
             };
             list.iter().map(spec).collect()
         }
@@ -165,7 +174,7 @@ struct Trial {
 
 /// The table that dnf prints before it asks. None: it has a row that can't be read.
 fn dnf_trial(text: &str) -> Option<Trial> {
-    let (mut trial, mut on, mut held) = (Trial::default(), None, None);
+    let (mut trial, mut on, mut held, mut above) = (Trial::default(), None, None, "");
     for line in text.lines() {
         if line.starts_with("Transaction Summary") {
             on = None;
@@ -176,7 +185,15 @@ fn dnf_trial(text: &str) -> Option<Trial> {
         } else if let Some(goes) = on {
             let mut words: Vec<&str> = line.split_whitespace().collect();
             match words[..] {
-                [] | ["replacing", ..] => continue,
+                [] => continue,
+                // another one goes for it, or only its own version from now
+                ["replacing", name, ..] => {
+                    let name = if words.len() == 3 { name.rsplit_once('.')?.0 } else { name }; // dnf 4 has the processor behind the name
+                    if name != above {
+                        trial.goes.push(name.into());
+                    }
+                    continue;
+                }
                 [name] => {
                     held = Some(name); // dnf 4 puts the rest of the row on the next line when the name is long
                     continue;
@@ -184,6 +201,7 @@ fn dnf_trial(text: &str) -> Option<Trial> {
                 _ => words.splice(..0, held.take()),
             };
             let [name, arch, version, _, ..] = words[..] else { return None };
+            above = name;
             if goes {
                 trial.goes.push(name.into());
             } else {
@@ -259,7 +277,7 @@ fn try_it(h: &Helper, wanted: &[String]) -> Result<Trial, Vec<u8>> {
         }
         Pm::Zypper => {
             let said = ask(&["zypper", "--non-interactive", "--xmlout", "install", "--oldpackage", "--dry-run", "-t", "package", "--"]);
-            let fine = matches!(said.code, 0 | 102 | 103);
+            let fine = zypper_did(said.code);
             read(said, fine, zypper_trial)
         }
         Pm::None => Err(vec![]),
@@ -380,7 +398,7 @@ pub fn earlier(h: &mut Helper, words: &[&str]) -> Step {
         Pm::Pacman => h.run(&[&["pacman", "-U", "--noconfirm", "--"], &wanted[..]].concat()),
         Pm::Zypper => {
             let words = ["zypper", "--non-interactive", "install", "--oldpackage", "--auto-agree-with-licenses", "-t", "package", "--"];
-            zypper_worked(h.run_code(&[&words, &wanted[..]].concat()))
+            zypper_did(h.run_code(&[&words, &wanted[..]].concat()))
         }
         Pm::None => return h.unsupported(),
     };
@@ -581,7 +599,7 @@ mod tests {
         assert!(said.contains("REALLY RAN -U --noconfirm -- /var/cache/pacman/pkg/linux-1-1-x86_64.pkg.tar.zst\n"), "{said}");
         // what somebody else can put there is no package of the distribution
         use std::os::unix::fs::PermissionsExt;
-        let is_fine = |file: &str| is_roots_own(&b.helper(), &b.pc.path(file));
+        let is_fine = |file: &str| roots_own(&b.helper(), &b.pc.path(file)).is_some();
         let file = "/var/cache/pacman/pkg/linux-1-1-x86_64.pkg.tar.zst";
         let rights = |path: &str, mode: u32| std::fs::set_permissions(b.pc.path(path), std::fs::Permissions::from_mode(mode)).unwrap();
         assert!(is_fine(file));
@@ -593,6 +611,8 @@ mod tests {
         }
         std::os::unix::fs::symlink("/etc/hostname", b.pc.path("/var/cache/link")).unwrap();
         assert!(is_fine(file) && !is_fine("/var/cache/link") && !is_fine("/var/cache/missing"));
+        std::os::unix::fs::symlink(b.pc.path("/var/cache/pacman"), b.pc.path("/way")).unwrap();
+        assert_eq!(roots_own(&b.helper(), &b.pc.path("/way/pkg/linux-1-1-x86_64.pkg.tar.zst")), Some(file.into()));
         b.pc.put("/state", "2");
         rights("/var/cache/pacman/pkg", 0o777);
         let end = h.act("preview-earlier 2026-12-26T00:50:14");
@@ -607,6 +627,11 @@ mod tests {
         let comes = vec![("a-very-long-name-that-goes-on".to_string(), "noarch".to_string(), "2:1-1".to_string())];
         assert_eq!(dnf_trial(four), Some(Trial { comes, goes: vec![] }));
         assert_eq!(dnf_trial("Downgrading:\n foo x86_64 1-1\n"), None);
+        // another package goes for one of them, as dnf 5 and dnf 4 write it
+        for old in ["old-foo x86_64 1.2-3 @System 1 k", "old-foo.x86_64 1.2-3"] {
+            let table = format!("Downgrading:\n foo x86_64 1-1 updates 6 k\n   replacing foo x86_64 2-1 updates 6 k\n   replacing {old}\n");
+            assert_eq!(dnf_trial(&table).unwrap().goes, ["old-foo"], "{old}");
+        }
         let xml = "<install-summary download-size=\"6169\">\n<to-downgrade>\n<solvable type=\"package\" name=\"up\" edition=\"1-1\" arch=\"noarch\" \
                    edition-old=\"2-1\">\n</to-downgrade>\n<to-remove>\n<solvable type=\"package\" name=\"x\" edition=\"1\" arch=\"noarch\"/>\n</to-remove>\n";
         let trial = Trial { comes: vec![("up".into(), "noarch".into(), "1-1".into())], goes: vec!["x".into()] };

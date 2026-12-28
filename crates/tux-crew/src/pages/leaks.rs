@@ -91,7 +91,7 @@ impl Page for Leaks {
                     kit::text(ui, format!("{name}:"));
                     let field = kit::secret(ui, Self::field(), &mut self.password, &name, wide);
                     if field.changed() {
-                        self.said = None; // it was about another password
+                        (self.said, self.waits) = (None, None); // that was about another password, also an answer that comes later
                     }
                     start = field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
                     start |= button(&tr!("Look it up")).main().show_if(ui, free && !self.password.is_empty()).clicked();

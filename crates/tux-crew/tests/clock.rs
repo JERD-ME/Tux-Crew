@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The page Date and time, on a made-up PC.
+//! The page Date & Time, on a made-up PC.
 
 mod common;
 
@@ -21,7 +21,7 @@ fn page(ntp: &'static str) -> Rig {
         1120.0,
         1000.0,
     );
-    rig.app().go_to("DATE AND TIME");
+    rig.app().go_to("DATE & TIME");
     rig.read("the page has looked", |lines| lines.len() > 3);
     rig.picture("clock1");
     rig

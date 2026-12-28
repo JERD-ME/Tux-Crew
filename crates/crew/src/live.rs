@@ -313,8 +313,11 @@ pub fn minutes(seconds: f64) -> String {
 // ---------- the summary ---------------------------------------------------------
 
 /// Steps that change which programs are there.
-pub const PACKAGE_STEPS: [&str; 10] =
-    ["unneeded", "kernels", "upgrade", "nvidia", "flatpak-unused", "flatpak-update", "snap-old", "uninstall", "uninstall-snap", "flatpak-uninstall"];
+#[rustfmt::skip]
+pub const PACKAGE_STEPS: [&str; 15] = [
+    "unneeded", "kernels", "upgrade", "nvidia", "flatpak-unused", "flatpak-update", "snap-old", "uninstall", "uninstall-snap", "flatpak-uninstall",
+    "install", "flatpak-app", "flatpak-install", "snap-app", "earlier",
+];
 
 /// How a step ended, for the summary.
 #[derive(Debug, Clone, PartialEq)]
@@ -429,14 +432,15 @@ impl Summary {
         self.freed = Some(changes.iter().map(|(.., change)| (*change).max(0) as u64).sum());
         let mut on_system = false;
         for (mount, free, change) in changes.into_iter().filter(|(.., change)| change.abs() >= 1024 * 1024) {
-            on_system |= mount == "/";
+            on_system |= mount == "/" && change > 0;
             self.space.push(if change > 0 {
                 tr!("{mount}: {size} more free, now {free}", mount, size = human(change), free = human(free))
             } else {
                 tr!("{mount}: {size} less free, now {free}", mount, size = human(-change), free = human(free))
             });
         }
-        let touched = self.steps.iter().any(|s| s.holds && matches!(s.kind, Mark::Ok | Mark::Warn)) || !self.packages.is_empty() || on_system;
+        let went = !self.packages.updated.is_empty() || !self.packages.removed.is_empty();
+        let touched = self.steps.iter().any(|s| s.holds && matches!(s.kind, Mark::Ok | Mark::Warn)) || went || on_system;
         if touched && [names::ID, names::OTHER_ID].iter().any(|id| pc.exists(format!("/.{id}/.snapshots"))) {
             self.space
                 .push(tr!("Restore points still hold the system files that were replaced or deleted. That space becomes free when you delete them."));
@@ -590,14 +594,22 @@ impl Emit for StepOutput<'_> {
     }
 }
 
-/// These delete and replace no files.
-pub const KEEPS_ALL: [&str; 10] =
-    ["smart", "verify", "scrub", "trim", "trim-now", "power-profile", "network", "reset-failed", "restore-point", "firmware"];
+/// These delete and replace no files. Some of them add files. If a package that was there is replaced on the way, the comparison shows it.
+#[rustfmt::skip]
+const KEEPS_ALL: [&str; 14] = [
+    "smart", "verify", "scrub", "trim", "trim-now", "power-profile", "network", "reset-failed", "restore-point", "firmware",
+    "install", "add-source", "flatpak-app install", "snap-app install",
+];
+
+/// step: its id, with all of its words.
+pub fn keeps_all(step: &str) -> bool {
+    KEEPS_ALL.iter().any(|one| step.strip_prefix(one).is_some_and(|rest| rest.is_empty() || rest.starts_with(' ')))
+}
 
 pub fn ended(fix: &Fix, end: &step::Ended, time: Duration, out: &StepOutput) -> Step {
     let (kind, words) = fix.outcome(end);
     let why = if kind == Mark::Fail { out.last.chars().take(200).collect() } else { String::new() };
-    Step { title: fix.title.clone(), kind, words, seconds: time.as_secs_f64(), why, holds: fix.root && !KEEPS_ALL.contains(&fix.verb()) }
+    Step { title: fix.title.clone(), kind, words, seconds: time.as_secs_f64(), why, holds: fix.root && !keeps_all(&fix.id) }
 }
 
 #[cfg(test)]
@@ -802,6 +814,17 @@ mod tests {
         let mut s = Summary::default();
         s.compare(&pc, &after, &after, &Report::new("System", Mark::Ok, "fine"));
         assert_eq!((s.freed, s.space.len(), s.attention.len()), (Some(0), 0, 0));
+        // something new takes space, and restore points hold nothing of that
+        let (mut before, mut more) = (after.clone(), after.clone());
+        before.packages = Some(versions(&[("a", "2")]));
+        more.packages = Some(versions(&[("a", "2"), ("b", "1")]));
+        more.disks.iter_mut().for_each(|(_, free)| *free -= 5);
+        more.disks[0].1 -= 2 << 30;
+        let mut s = Summary::default();
+        s.steps.push(Step { holds: !keeps_all("install b"), ..Step::new("Install b", Mark::Ok, "Done", 1.0) });
+        s.compare(&pc, &before, &more, &Report::new("System", Mark::Ok, "fine"));
+        assert_eq!((s.packages.installed.len(), &s.space[..]), (1, &["/: 2.0 GB less free, now 93.0 GB".to_string()][..]));
+        assert!(keeps_all("trim") && keeps_all("flatpak-app install --system x") && !keeps_all("flatpak-app back x") && !keeps_all("installed"));
     }
 
     #[test]

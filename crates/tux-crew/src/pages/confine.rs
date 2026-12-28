@@ -356,6 +356,9 @@ impl Tool for Walls {
             if rules > 0 {
                 note = note + " " + &trn!("{n} program has rules that block.", "{n} programs have rules that block.", rules);
             }
+            if rest.unread {
+                note = note + " " + &tr!("SELinux didn't say which exceptions were made, so the list can lack some.");
+            }
             if whole && state.kind == Kind::SeLinux && !pc.have("semanage") {
                 let package = [
                     (Pm::Dnf, "policycoreutils-python-utils"),
