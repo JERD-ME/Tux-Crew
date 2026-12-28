@@ -70,32 +70,6 @@ fn word(text: &str) -> String {
     base64::encode(text.as_bytes())
 }
 
-/// It isn't in the live output, and in none of the files that the app has written, such as its logs and the history.
-fn stays_unseen(rig: &mut Rig, secrets: &[&str]) {
-    rig.idle();
-    let output = rig.output();
-    let mut folders = vec![rig.pc.home.clone()];
-    let mut files = 0;
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).unwrap().flatten() {
-            let path = entry.path();
-            if entry.file_type().unwrap().is_dir() {
-                folders.push(path);
-                continue;
-            }
-            files += 1;
-            let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).into_owned();
-            for secret in secrets {
-                assert!(!text.contains(secret) && !text.contains(&word(secret)), "{}", path.display());
-            }
-        }
-    }
-    assert!(files > 0, "the history is written");
-    for secret in secrets {
-        assert!(!output.contains(secret) && !output.contains(&word(secret)));
-    }
-}
-
 /// The first of two questions is answered.
 fn sure(rig: &mut Rig) {
     rig.answer("y");
@@ -135,7 +109,7 @@ fn a_drive_is_encrypted() {
     sure(&mut rig);
     assert!(rig.helper.asked().is_empty(), "it is asked for twice");
     does(&mut rig, &line);
-    stays_unseen(&mut rig, &["correct horse"]);
+    assert!(rig.keeps_unseen(&["correct horse"]) > 0, "the history is written");
 }
 
 #[test]
@@ -163,7 +137,7 @@ fn the_passwords_of_a_drive() {
     rig.asks("Remove a password of sdc1?");
     let line = format!("drive-password remove sdc1 {} {} {}", mark(&rig, "sdc1"), word("old words"), word("new words here"));
     does(&mut rig, &line);
-    stays_unseen(&mut rig, &["old words", "new words here"]);
+    assert!(rig.keeps_unseen(&["old words", "new words here"]) > 0, "the history is written");
 }
 
 #[test]
@@ -314,7 +288,7 @@ fn drives_of_a_server() {
     rig.asks("Connect the drives iqn.2003-01.org.example:files?");
     let line = format!("iscsi in iqn.2003-01.org.example:files 192.168.1.5:3260 start {} {}", word("alex"), word("secret words"));
     does(&mut rig, &line);
-    stays_unseen(&mut rig, &["secret words"]);
+    assert!(rig.keeps_unseen(&["secret words"]) > 0, "the history is written");
     rig.press("Look on a server…");
     rig.write("Address of the server", "not an address");
     rig.press("Look…");

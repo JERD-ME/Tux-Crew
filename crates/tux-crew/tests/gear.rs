@@ -95,8 +95,7 @@ fn drives() {
     rig.write("Password of the drive", "secret word");
     rig.press("Unlock");
     rig.until("it is unlocked", |_| asked.lock().unwrap().iter().any(|c| c == "udisksctl unlock -b /dev/sda2 --key-file /dev/stdin"));
-    rig.idle();
-    assert!(!rig.output().contains("secret word"));
+    rig.keeps_unseen(&["secret word"]);
     rig.choose("Stick (sda), ");
     rig.press("Remove safely…");
     rig.asks("Remove Stick (sda) safely?");

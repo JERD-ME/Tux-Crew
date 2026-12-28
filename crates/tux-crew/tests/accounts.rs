@@ -3,10 +3,9 @@
 
 mod common;
 
-use std::path::Path;
-
 use common::{Rig, rig_with};
 use crew::accounts;
+use crew::secret::Secret;
 use egui::{Event, Key, Modifiers};
 
 const PASSWD: &str = "root:x:0:0:root:/root:/bin/bash\nalex:x:1000:1000:Alex:/home/alex:/bin/bash\n\
@@ -78,17 +77,6 @@ fn yes(rig: &mut Rig, question: &str) {
     rig.answer("y");
     let helper = rig.helper.clone();
     rig.until("the step has run, and the list was read again", move |app| helper.asked().len() == before + 2 && app.bridge.job.is_none());
-}
-
-/// Every file that the app has written.
-fn written(folder: &Path, all: &mut String) {
-    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        if entry.path().is_dir() {
-            written(&entry.path(), all);
-        } else {
-            *all += &String::from_utf8_lossy(&std::fs::read(entry.path()).unwrap_or_default());
-        }
-    }
 }
 
 #[test]
@@ -248,10 +236,14 @@ fn a_new_account_and_its_password_stays_unseen() {
     yes(&mut rig, "Create the account carl?");
     let sent = rig.helper.asked().into_iter().find(|a| a.starts_with("account add")).unwrap();
     let words: Vec<&str> = sent.split(' ').collect();
-    assert!(words[..3] == ["account", "add", "carl"] && words[4..] == ["-", "Carl", "Example"] && accounts::fits(PASSWORD, words[3]), "{sent}");
-    let mut all = rig.output();
-    written(&rig.pc.home.clone(), &mut all);
-    assert!(all.contains("Create the account carl: done") && !all.contains(PASSWORD) && !all.contains(words[3]) && !all.contains("account add"));
+    assert!(
+        words[..3] == ["account", "add", "carl"]
+            && words[4..] == ["-", "Carl", "Example"]
+            && accounts::fits(&Secret::new(PASSWORD), &Secret::new(words[3])),
+        "{sent}"
+    );
+    assert!(rig.keeps_unseen(&[PASSWORD, words[3], "account add"]) > 0, "the history is written");
+    assert!(crew::history::runs(&rig.pc)[0].headline.contains("Create the account carl: done"));
     rig.press("New account…"); // after it was made, nothing is left of it
     assert!(!rig.sees("Carl  Example"));
 }

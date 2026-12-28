@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
+use crew_base::secret::Secret;
+
 use crate::odd;
 use crate::pc::{Each, Emit, Pc, Stopper};
 use crate::step::{Job, ended, job};
@@ -276,7 +278,7 @@ pub fn simple(words: &[&str], stopper: Stopper) -> Job {
 }
 
 /// Connects to a Wi-Fi network for the first time. The password goes in over a pipe, because everybody can see the words of a command.
-pub fn join(name: String, password: String, hidden: bool, stopper: Stopper) -> Job {
+pub fn join(name: String, password: Secret, hidden: bool, stopper: Stopper) -> Job {
     job(move |pc, emit| {
         let before = known(pc);
         let mut cmd = vec!["nmcli"];
@@ -286,11 +288,11 @@ pub fn join(name: String, password: String, hidden: bool, stopper: Stopper) -> J
         let code = {
             let mut each = Each(|line: &str| {
                 // the tool may say the password again that it was given
-                if !line.starts_with("Password") && (password.is_empty() || !line.contains(&password)) {
+                if !line.starts_with("Password") && (password.is_empty() || !line.contains(password.bare())) {
                     emit.line(line);
                 }
             });
-            pc.stream_with(&cmd, &mut each, (!password.is_empty()).then(|| format!("{password}\n")).as_deref(), &stopper)
+            pc.stream_with(&cmd, &mut each, (!password.is_empty()).then(|| format!("{}\n", password.bare())).as_deref(), &stopper)
         };
         if code == 0 {
             return ended::DONE;
@@ -669,7 +671,7 @@ mod tests {
             }
         });
         let mut out = vec![];
-        let done = join("Other".into(), "secret word".into(), true, Stopper::default())(&pc, &mut out);
+        let done = join("Other".into(), Secret::new("secret word"), true, Stopper::default())(&pc, &mut out);
         assert_eq!(done.code, ended::FAILED);
         assert_eq!(out[0], "Error: Connection activation failed.");
         let did = did.lock().unwrap();
@@ -727,7 +729,7 @@ mod tests {
             _ => None,
         });
         let mut out = vec![];
-        assert_eq!(join("Café: 5G".into(), "x".into(), false, Stopper::default())(&pc, &mut out).code, ended::FAILED);
+        assert_eq!(join("Café: 5G".into(), Secret::new("x"), false, Stopper::default())(&pc, &mut out).code, ended::FAILED);
         *first.lock().unwrap() = true;
         let file = home.pc.home.join("a.conf");
         std::fs::create_dir_all(&home.pc.home).unwrap();

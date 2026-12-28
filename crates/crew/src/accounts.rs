@@ -12,6 +12,7 @@ use std::sync::{LazyLock, Mutex};
 
 use crew_base::base64;
 use crew_base::confine::SILENT;
+use crew_base::secret::Secret;
 use regex::Regex;
 use sha2::{Digest, Sha256};
 
@@ -630,13 +631,13 @@ pub fn bad_full_name(full: &str) -> Option<String> {
 pub enum Change<'a> {
     Add {
         name: &'a str,
-        password: &'a str,
+        password: &'a Secret,
         group: Option<&'a str>,
         full: &'a str,
     },
     Password {
         name: &'a str,
-        password: &'a str,
+        password: &'a Secret,
     },
     Lock(&'a str),
     Unlock(&'a str),
@@ -660,10 +661,12 @@ impl Change<'_> {
         let plain = |names: &[&str], action: String| names.iter().all(|name| is_plain(name)).then_some(action);
         match *self {
             Change::Add { name, password, group, full } => {
-                let action = format!("account add {name} {password} {} {full}", group.unwrap_or("-"));
-                plain(&[name, group.unwrap_or(name)], action.trim_end().into()).filter(|_| is_hash(password) && bad_full_name(full).is_none())
+                let action = format!("account add {name} {} {} {full}", password.bare(), group.unwrap_or("-"));
+                plain(&[name, group.unwrap_or(name)], action.trim_end().into()).filter(|_| is_hash(password.bare()) && bad_full_name(full).is_none())
             }
-            Change::Password { name, password } => plain(&[name], format!("account password {name} {password}")).filter(|_| is_hash(password)),
+            Change::Password { name, password } => {
+                plain(&[name], format!("account password {name} {}", password.bare())).filter(|_| is_hash(password.bare()))
+            }
             Change::Lock(name) => plain(&[name], format!("account lock {name}")),
             Change::Unlock(name) => plain(&[name], format!("account unlock {name}")),
             Change::Delete(name) => plain(&[name], format!("account delete {name}")),
@@ -683,8 +686,8 @@ fn is_hash(text: &str) -> bool {
 }
 
 /// A new password in the form that the system keeps, or what is wrong with it.
-pub fn password(new: &str, again: &str) -> Result<String, String> {
-    if new.chars().count() < 8 {
+pub fn password(new: &Secret, again: &Secret) -> Result<Secret, String> {
+    if new.bare().chars().count() < 8 {
         return Err(tr!("A password needs at least 8 characters."));
     }
     if new != again {
@@ -716,13 +719,13 @@ impl Library {
     }
 
     /// salt: a setting, or a password in the form that the system keeps, to compare with it. None: a new setting of the usual kind.
-    fn hash(&self, password: &str, salt: Option<&str>) -> Option<String> {
-        let (password, salt) = (CString::new(password).ok()?, salt.map(CString::new).transpose().ok()?);
+    fn hash(&self, password: &Secret, salt: Option<&Secret>) -> Option<Secret> {
+        let (password, salt) = (CString::new(password.bare()).ok()?, salt.map(|salt| CString::new(salt.bare())).transpose().ok()?);
         // SAFETY: the texts end with a zero, and nobody else uses the library now: what it gives back is good until the next call, or nothing
         unsafe {
             let setting = salt.as_ref().map_or_else(|| (self.salt)(std::ptr::null(), 0, std::ptr::null(), 0), |salt| salt.as_ptr());
             let made = if setting.is_null() { std::ptr::null() } else { (self.crypt)(password.as_ptr(), setting) };
-            if made.is_null() { None } else { CStr::from_ptr(made).to_str().ok().map(String::from) }
+            if made.is_null() { None } else { CStr::from_ptr(made).to_str().ok().map(Secret::new) }
         }
     }
 }
@@ -735,12 +738,12 @@ fn library() -> Result<std::sync::MutexGuard<'static, Library>, String> {
     Ok(library.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-pub fn hashed(password: &str) -> Result<String, String> {
-    library()?.hash(password, None).filter(|made| is_hash(made)).ok_or_else(|| tr!("The password couldn't be prepared."))
+pub fn hashed(password: &Secret) -> Result<Secret, String> {
+    library()?.hash(password, None).filter(|made| is_hash(made.bare())).ok_or_else(|| tr!("The password couldn't be prepared."))
 }
 
-pub fn fits(password: &str, made: &str) -> bool {
-    library().is_ok_and(|library| library.hash(password, Some(made)).is_some_and(|again| again == made))
+pub fn fits(password: &Secret, made: &Secret) -> bool {
+    library().is_ok_and(|library| library.hash(password, Some(made)).is_some_and(|again| again == *made))
 }
 
 #[cfg(test)]
@@ -1100,12 +1103,14 @@ audio:x:63:
     #[test]
     fn what_the_admin_helper_is_told() {
         const HASH: &str = "$y$j9T$saltsalt$hash./hash";
-        let add = |name, group, full| Change::Add { name, password: HASH, group, full }.action();
+        let hash = Secret::new(HASH);
+        let add = |name, group, full| Change::Add { name, password: &hash, group, full }.action();
         assert_eq!(add("bob", Some("wheel"), "Bob Example").unwrap(), format!("account add bob {HASH} wheel Bob Example"));
         assert_eq!(add("bob", None, "").unwrap(), format!("account add bob {HASH} -"));
         assert_eq!((add("bob", Some("-x"), ""), add("-r", None, ""), add("bob", None, "a\nb")), (None, None, None));
-        assert_eq!(Change::Password { name: "bob", password: HASH }.action().unwrap(), format!("account password bob {HASH}"));
-        assert_eq!(Change::Password { name: "bob", password: "secret" }.action(), None);
+        assert_eq!(Change::Password { name: "bob", password: &hash }.action().unwrap(), format!("account password bob {HASH}"));
+        assert_eq!(Change::Password { name: "bob", password: &Secret::new("secret") }.action(), None);
+        assert!(!format!("{:?}", Change::Password { name: "bob", password: &hash }).contains("saltsalt"));
         let (name, group) = ("bob", "audio");
         for (change, action) in [
             (Change::Lock(name), "account lock bob"),
@@ -1123,12 +1128,14 @@ audio:x:63:
 
     #[test]
     fn a_hashed_password() {
-        let made = hashed("correct horse").unwrap();
-        assert!(is_hash(&made), "{made}");
-        assert_ne!(made, hashed("correct horse").unwrap());
-        assert!(fits("correct horse", &made) && !fits("wrong", &made) && !fits("", ""));
-        assert!(hashed("a\0b").is_err());
-        assert!(password("short", "short").is_err() && password("long enough", "long enoughh").is_err());
-        assert!(fits("long enough", &password("long enough", "long enough").unwrap()));
+        let [one, other, none, zero] = ["correct horse", "correct house", "", "a\0b"].map(Secret::new);
+        let made = hashed(&one).unwrap();
+        assert!(is_hash(made.bare()));
+        assert_ne!(made, hashed(&one).unwrap());
+        assert!(fits(&one, &made) && !fits(&other, &made) && !fits(&none, &none));
+        assert!(hashed(&zero).is_err());
+        let short = Secret::new("short");
+        assert!(password(&short, &short).is_err() && password(&one, &other).is_err());
+        assert!(fits(&one, &password(&one, &one).unwrap()));
     }
 }

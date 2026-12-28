@@ -42,6 +42,7 @@ Some things to know before you change something:
 - **Deleting** works on opened folders instead of path names, so a folder that is swapped for a link can't lead it somewhere else.
 - **An update** has two halves: the download, which can be cancelled, and the installation, which can't. If the app closes or dies, the helper cancels a download and finishes an installation.
 - **Reading the system** goes through `Pc` in `crates/base/src/pc.rs`. In tests, `Pc::pretend` is a made-up PC in a temporary folder, and it never runs a real command.
+- **Passwords and PINs** are a `Secret` (`crates/base/src/secret.rs`), which can't be printed. They never stand in the words of a command, because everybody on the PC can see those.
 - **The AppImage** is the program itself, with the usual folder of an AppImage behind it. It starts without being mounted.
 
 ## What isn't Rust

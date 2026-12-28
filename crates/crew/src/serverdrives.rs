@@ -3,6 +3,7 @@
 
 use crew_base::base64;
 use crew_base::iscsi::{self, ACTION, Target};
+use crew_base::secret::Secret;
 
 use crate::pc::Pc;
 use crate::step::Fix;
@@ -54,12 +55,12 @@ pub fn find(address: &str) -> Result<Fix, String> {
 }
 
 /// name, password: "" when the server asks for none.
-pub fn connect(target: &Target, start: bool, name: &str, password: &str) -> Result<Fix, String> {
+pub fn connect(target: &Target, start: bool, name: &str, password: &Secret) -> Result<Fix, String> {
     let plain = |text: &str| text.len() <= 255 && !text.contains(char::is_control) && text.trim() == text;
     if name.is_empty() != password.is_empty() {
         return Err(tr!("Type both, the name and the password, or none of them."));
     }
-    if !plain(name) || !plain(password) {
+    if !plain(name) || !plain(password.bare()) {
         return Err(tr!("The name and the password can't start or end with a blank."));
     }
     let mut note = vec![tr!("Its drives appear on the page “Drives” after that, and can be used like those in the PC.")];
@@ -69,7 +70,7 @@ pub fn connect(target: &Target, start: bool, name: &str, password: &str) -> Resu
     }
     let mut action = format!("in {} {}", of(target), if start { "start" } else { "-" });
     if !name.is_empty() {
-        action += &format!(" {} {}", base64::encode(name.as_bytes()), base64::encode(password.as_bytes()));
+        action += &format!(" {} {}", base64::encode(name.as_bytes()), password.word());
     }
     Ok(step(action, tr!("Connect the drives {name}", name = target.name), note.join("\n")))
 }
@@ -125,11 +126,12 @@ mod tests {
         let target = Target { name: "iqn.2003-01.org.example:files".into(), portal: "192.168.1.5:3260".into() };
         assert_eq!(find(" nas ").unwrap().id, "iscsi find nas:3260");
         assert!(find("a b").is_err());
-        assert_eq!(connect(&target, false, "", "").unwrap().id, "iscsi in iqn.2003-01.org.example:files 192.168.1.5:3260 -");
-        let fix = connect(&target, true, "alex", "secret words").unwrap();
+        let connect = |start: bool, name: &str, word: &str| connect(&target, start, name, &Secret::new(word));
+        assert_eq!(connect(false, "", "").unwrap().id, "iscsi in iqn.2003-01.org.example:files 192.168.1.5:3260 -");
+        let fix = connect(true, "alex", "secret words").unwrap();
         assert_eq!(fix.id, "iscsi in iqn.2003-01.org.example:files 192.168.1.5:3260 start YWxleA== c2VjcmV0IHdvcmRz");
         assert!(!format!("{}{}", fix.title, fix.note).contains("secret words"));
-        assert!(connect(&target, true, "alex", "").is_err() && connect(&target, true, "alex", " x").is_err());
+        assert!(connect(true, "alex", "").is_err() && connect(true, "alex", " x").is_err());
         assert_eq!(at_start(&target, false).id, "iscsi no-start iqn.2003-01.org.example:files 192.168.1.5:3260");
     }
 }

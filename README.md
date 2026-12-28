@@ -6,7 +6,7 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops. One window
 
 It looks at your PC, tells you what it found, and offers steps with a tick box each. Before it deletes, removes or installs anything, it shows what will happen and asks `y` or `n`. Simple switches, such as the ones for apps that start by themselves, work at once and can be switched back. The live output shows every command it runs and what came back, like a terminal, and you can copy all of it.
 
-**This is version 1.2.** [Release notes](RELEASE-NOTES.md)
+**This is version 1.2.1.** [Release notes](RELEASE-NOTES.md)
 
 **Contents:** [Read this first](#read-this-first) · [Start it](#start-it) · [The crew](#the-crew) · [Programs it can use](#programs-it-can-use) · [Your data](#your-data) · [Where it runs](#where-it-runs) · [More](#more) · [License](#license)
 

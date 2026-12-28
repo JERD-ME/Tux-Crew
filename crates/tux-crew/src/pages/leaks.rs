@@ -3,6 +3,7 @@
 //! or another page is opened. It never gets into the live output, a log or the history.
 
 use crew::leaks::{self, Sum};
+use crew::secret::Secret;
 use crew::{tr, trn};
 use egui::{Id, Key, Ui};
 
@@ -41,7 +42,7 @@ impl Leaks {
     }
 
     fn look_up(&mut self, bridge: &mut Bridge) {
-        let sum = Sum::of(&self.password);
+        let sum = Sum::of(&Secret::new(&self.password));
         self.wipe(bridge);
         self.said = None;
         self.asked += 1;

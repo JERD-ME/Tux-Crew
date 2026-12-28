@@ -1079,8 +1079,8 @@ mod tests {
         pages[0].sections[0].add("Disk (/run/media/alex/HOLIDAY)", "1.0 GB of 4.0 GB (25%), ext4");
         let hidden = report(&pc, &pages, false, &[]);
         assert!(hidden.contains("Disk (/run/media/(hidden)):") && hidden.contains("1.0 GB of 4.0 GB (25%), ext4"));
-        for secret in ["HOLIDAY", "alex", "192.168.1.50"] {
-            assert!(!hidden.contains(secret), "{secret}");
+        for word in ["HOLIDAY", "alex", "192.168.1.50"] {
+            assert!(!hidden.contains(word), "{word}");
         }
         pages[0].sections[0].add("Disk (/media/Photos, Berlin 2024)", "2.0 GB of 4.0 GB (50%), exfat");
         assert!(!report(&pc, &pages, false, &[]).contains("Berlin"));

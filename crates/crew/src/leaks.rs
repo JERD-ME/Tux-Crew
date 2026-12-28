@@ -2,6 +2,7 @@
 //! Is a password in one of the known leaks? "Have I Been Pwned" answers that without hearing the password: it gets the first 5 of the 40 characters
 //! of its SHA-1 checksum, and sends all checksums that begin like that. Which of them it is, only this PC knows.
 
+use crew_base::secret::Secret;
 use sha1::{Digest, Sha1};
 
 use crate::pc::Pc;
@@ -27,10 +28,11 @@ pub struct Sum {
 }
 
 impl Sum {
-    pub fn of(password: &str) -> Sum {
-        let mut sent: String = Sha1::digest(password.as_bytes()).iter().map(|byte| format!("{byte:02X}")).collect();
-        let kept = sent.split_off(SENT);
-        Sum { sent, kept }
+    pub fn of(password: &Secret) -> Sum {
+        // the service has its lists as SHA-1 only. That is no weak spot here: the whole checksum never leaves this PC, and isn't stored
+        let whole: String = Sha1::digest(password.bare().as_bytes()).iter().map(|byte| format!("{byte:02X}")).collect();
+        let (sent, kept) = whole.split_at(SENT);
+        Sum { sent: sent.into(), kept: kept.into() }
     }
 }
 
@@ -72,9 +74,9 @@ mod tests {
 
     #[test]
     fn only_the_beginning_is_sent() {
-        let sum = Sum::of("password");
+        let sum = Sum::of(&Secret::new("password"));
         assert_eq!((&sum.sent[..], &sum.kept[..]), ("5BAA6", "1E4C9B93F3F0682250B6CF8331B7EE68FD8"));
-        assert_eq!(Sum::of("").kept.len(), 35);
+        assert_eq!(Sum::of(&Secret::default()).kept.len(), 35);
         let says =
             "003D68EB55068C33ACE09247EE4C639306B:3\r\n1E4C9B93F3F0682250B6CF8331B7EE68FD8:52256179\r\n01330C689E5D64F660D6947A93AD634EF8F:0\r\n";
         assert_eq!(times(says, &sum.kept), Some(52_256_179));

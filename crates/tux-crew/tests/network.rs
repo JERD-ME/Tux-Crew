@@ -67,7 +67,7 @@ fn wifi() {
     rig.write("Password of the network", "a long secret");
     rig.press("Connect");
     assert_eq!(last(&mut rig, &did), "nmcli --ask --wait 60 device wifi connect Next door");
-    assert!(!rig.output().contains("a long secret"));
+    rig.keeps_unseen(&["a long secret"]);
     rig.choose("Airport, ");
     rig.press("Connect");
     rig.asks("Connect to Airport?");

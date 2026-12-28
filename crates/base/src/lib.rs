@@ -20,6 +20,7 @@ pub mod pc;
 pub mod printers;
 pub mod raid;
 pub mod sandboxes;
+pub mod secret;
 pub mod stick;
 pub mod sysctl;
 pub mod system;

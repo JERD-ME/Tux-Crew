@@ -3,6 +3,7 @@
 
 use crew_base::base64;
 use crew_base::disk;
+use crew_base::secret::Secret;
 
 use crate::drives::{self, Block};
 use crate::erase;
@@ -16,12 +17,16 @@ const SHORTEST: usize = 8;
 const LONGEST: usize = 512;
 
 /// The new password of a drive, typed twice. Err: why it can't be that.
-pub fn agreed(password: &str, again: &str) -> Result<(), String> {
+pub fn agreed(password: &Secret, again: &Secret) -> Result<(), String> {
     match () {
         () if password.is_empty() => Err(tr!("Type the password first.")),
         () if password != again => Err(tr!("The two passwords aren't the same.")),
-        () if password.chars().count() < SHORTEST => Err(tr!("Take at least {n} letters or numbers. Some words in a row are good.", n = SHORTEST)),
-        () if password.len() > LONGEST || password.contains(char::is_control) => Err(tr!("This password can't be used. Take a shorter one.")),
+        () if password.bare().chars().count() < SHORTEST => {
+            Err(tr!("Take at least {n} letters or numbers. Some words in a row are good.", n = SHORTEST))
+        }
+        () if password.bare().len() > LONGEST || password.bare().contains(char::is_control) => {
+            Err(tr!("This password can't be used. Take a shorter one."))
+        }
         () => Ok(()),
     }
 }
@@ -36,7 +41,7 @@ pub fn refused(pc: &Pc, block: &Block) -> Option<String> {
 }
 
 /// kind: the file system. label: the name of the drive, or "".
-pub fn set_up(pc: &Pc, block: &Block, kind: &str, label: &str, password: &str) -> Result<Fix, String> {
+pub fn set_up(pc: &Pc, block: &Block, kind: &str, label: &str, password: &Secret) -> Result<Fix, String> {
     let (_, target) = erase::still(pc, block)?;
     let label = label.trim();
     if let Some(why) = erase::wrong_name(kind, label) {
@@ -45,7 +50,7 @@ pub fn set_up(pc: &Pc, block: &Block, kind: &str, label: &str, password: &str) -
     if target.disk.size < disk::SMALLEST {
         return Err(tr!("{name} is too small for that.", name = target.name));
     }
-    let word = |text: &str| if text.is_empty() { "-".into() } else { base64::encode(text.as_bytes()) };
+    let called = if label.is_empty() { "-".into() } else { base64::encode(label.as_bytes()) };
     let mut note = vec![
         tr!("The drive gets a password (LUKS 2) and an empty file system of the kind {kind}.", kind),
         tr!(
@@ -56,7 +61,7 @@ pub fn set_up(pc: &Pc, block: &Block, kind: &str, label: &str, password: &str) -
     if !label.is_empty() {
         note.push(tr!("Its name can be read without the password."));
     }
-    let action = format!("encrypt {} {kind} {} {}", target.words(), word(label), word(password));
+    let action = format!("encrypt {} {kind} {} {}", target.words(), called, password.word());
     Ok(erase::step(action, tr!("Encrypt {name}", name = target.name), note.join("\n"), &[&target]))
 }
 
@@ -69,7 +74,7 @@ pub enum How {
 }
 
 /// first: one that opens the drive. With `Remove`, the one that goes. second: the new one. With `Remove`, one that stays.
-pub fn password(pc: &Pc, block: &Block, how: How, first: &str, second: &str) -> Result<Fix, String> {
+pub fn password(pc: &Pc, block: &Block, how: How, first: &Secret, second: &Secret) -> Result<Fix, String> {
     let name = block.plain().unwrap_or_default();
     let disk = disk::one(pc, name).ok_or_else(|| tr!("It isn't there any more."))?;
     let now = drives::read(pc).unwrap_or_default();
@@ -100,8 +105,7 @@ pub fn password(pc: &Pc, block: &Block, how: How, first: &str, second: &str) -> 
             tr!("That password doesn't open the drive after that. It is only removed when the other one opens the drive."),
         ),
     };
-    let secret = |text: &str| base64::encode(text.as_bytes());
-    let action = format!("drive-password {word} {name} {} {} {}", disk.mark, secret(first), secret(second));
+    let action = format!("drive-password {word} {name} {} {} {}", disk.mark, first.word(), second.word());
     Ok(Fix { record: "tool".into(), group: String::new(), ..Fix::admin(action, title, note) })
 }
 
@@ -128,6 +132,7 @@ mod tests {
 
     #[test]
     fn a_new_password() {
+        let agreed = |one: &str, two: &str| agreed(&Secret::new(one), &Secret::new(two));
         assert_eq!(agreed("correct horse", "correct horse"), Ok(()));
         for (one, two, part) in [
             ("", "", "first"),
@@ -143,7 +148,9 @@ mod tests {
     fn a_drive_is_set_up() {
         let (_home, pc, all) = pc();
         let of = |path: &str| all.iter().find(|b| b.path == path).unwrap().clone();
-        let fix = set_up(&pc, &of("/dev/sdb"), "ext4", " Photos ", "correct horse").unwrap();
+        let words = Secret::new("correct horse");
+        let set_up = |block: &Block, label: &str| set_up(&pc, block, "ext4", label, &words);
+        let fix = set_up(&of("/dev/sdb"), " Photos ").unwrap();
         let mark = disk::one(&pc, "sdb").unwrap().mark;
         assert_eq!(fix.id, format!("encrypt sdb {mark} ext4 {} {}", base64::encode(b"Photos"), base64::encode(b"correct horse")));
         assert!(fix.twice && fix.root && fix.lost.contains("Example Disk (sdb), 28.6 GB\n    sdb1: Encrypted, locked"), "{}", fix.lost);
@@ -151,13 +158,13 @@ mod tests {
         // the PC runs from it
         assert!(refused(&pc, &of("/dev/sda")).unwrap().starts_with("The system uses it, at /. A drive can't be encrypted while"));
         assert_eq!(refused(&pc, &of("/dev/sdb1")), None);
-        assert_eq!(set_up(&pc, &of("/dev/sda1"), "ext4", "", "correct horse").unwrap_err(), "The system uses it, at /.");
+        assert_eq!(set_up(&of("/dev/sda1"), "").unwrap_err(), "The system uses it, at /.");
         let old = Block { size: 5, ..of("/dev/sdb") };
-        assert!(set_up(&pc, &old, "ext4", "", "x").unwrap_err().starts_with("Another drive is in its place now"));
-        assert!(set_up(&pc, &of("/dev/sdb"), "ext4", "far too long a name", "x").unwrap_err().contains("16 letters"));
-        assert!(set_up(&pc, &of("/dev/sdb"), "ext4", "-x", "x").unwrap_err().contains("hyphen"));
+        assert!(set_up(&old, "").unwrap_err().starts_with("Another drive is in its place now"));
+        assert!(set_up(&of("/dev/sdb"), "far too long a name").unwrap_err().contains("16 letters"));
+        assert!(set_up(&of("/dev/sdb"), "-x").unwrap_err().contains("hyphen"));
         pc.put("/sys/block/sdb/size", "1000000\n");
-        assert_eq!(set_up(&pc, &of("/dev/sdb"), "ext4", "", "x").unwrap_err(), "Example Disk (sdb) is too small for that.");
+        assert_eq!(set_up(&of("/dev/sdb"), "").unwrap_err(), "Example Disk (sdb) is too small for that.");
     }
 
     #[test]
@@ -165,11 +172,12 @@ mod tests {
         let (_home, pc, all) = pc();
         let part = all.iter().find(|b| b.path == "/dev/sdb1").unwrap();
         let mark = disk::one(&pc, "sdb1").unwrap().mark;
-        let (one, two) = (base64::encode(b"one"), base64::encode(b"two"));
+        let [one, two, none] = ["one", "two", ""].map(Secret::new);
         for (how, word) in [(How::Change, "change"), (How::Add, "add"), (How::Remove, "remove")] {
-            assert_eq!(password(&pc, part, how, "one", "two").unwrap().id, format!("drive-password {word} sdb1 {mark} {one} {two}"));
+            let id = format!("drive-password {word} sdb1 {mark} {} {}", base64::encode(b"one"), base64::encode(b"two"));
+            assert_eq!(password(&pc, part, how, &one, &two).unwrap().id, id);
         }
-        assert_eq!(password(&pc, part, How::Change, "one", "one").unwrap_err(), "Both passwords are the same.");
-        assert_eq!(password(&pc, part, How::Remove, "one", "").unwrap_err(), "Type both passwords first.");
+        assert_eq!(password(&pc, part, How::Change, &one, &one).unwrap_err(), "Both passwords are the same.");
+        assert_eq!(password(&pc, part, How::Remove, &one, &none).unwrap_err(), "Type both passwords first.");
     }
 }

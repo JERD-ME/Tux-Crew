@@ -140,7 +140,7 @@ impl Tool for Iscsi {
     fn filled(&mut self, act: Act, item: Option<&Known>, form: &Form) -> Next {
         let made = match (act, item) {
             (Act::Find, _) => serverdrives::find(form.value("address")),
-            (_, Some(Known { target, .. })) => serverdrives::connect(target, form.ticked("start"), form.value("name"), form.value("password")),
+            (_, Some(Known { target, .. })) => serverdrives::connect(target, form.ticked("start"), form.value("name"), &form.secret("password")),
             _ => return Next::Nothing,
         };
         made.map_or_else(Next::Say, Next::from)

@@ -7,6 +7,7 @@ use crew::links::{self, BACKUP, Bond, Ip, Vlan};
 use crew::modem::{self, Internet, Modem};
 use crew::network::{self, Connection, Net};
 use crew::pc::Stopper;
+use crew::secret::Secret;
 use crew::step::{Job, ended};
 
 use crate::bench::{Bench, wait_for};
@@ -50,8 +51,13 @@ pub fn run(b: &mut Bench) {
 
     // ---------- mobile internet, as far as it goes without a modem
     let modem = Modem { port: "cdc-wdm0".into(), ..Modem::default() };
-    let new =
-        Internet { apn: "internet.example".into(), user: "alex".into(), password: "not a real one".into(), at_start: true, ..Internet::default() };
+    let new = Internet {
+        apn: "internet.example".into(),
+        user: "alex".into(),
+        password: Secret::new("not a real one"),
+        at_start: true,
+        ..Internet::default()
+    };
     go(b, "mobile internet without a modem", ended::FAILED, modem::connect(modem.clone(), None, new.clone(), Stopper::default()));
     b.expect("nothing of it stays", same(b), net(b).connections);
     let by_hand = "connection add type gsm con-name Mobile ifname * connection.autoconnect no gsm.apn old.example gsm.username alex gsm.password-flags 0 gsm.password old";
@@ -61,7 +67,7 @@ pub fn run(b: &mut Bench) {
     b.expect("one that is saved", added.0 == 0 && was.is_some() && password(b) == "old.example\nold", (added, &was));
     if let Some(was) = was {
         let others = [
-            ("another access point", Internet { password: String::new(), ..new }),
+            ("another access point", Internet { password: Secret::default(), ..new }),
             ("without a name and a password", Internet { apn: "new.example".into(), ..Internet::default() }),
             ("without an access point", Internet::default()),
         ];

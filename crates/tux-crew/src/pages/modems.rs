@@ -159,30 +159,29 @@ fn pin_form(m: &Modem) -> Form {
 
 /// The step for what was filled in there.
 fn pin(m: &Modem, form: &Form) -> Next {
-    let (old, new) = (form.value("pin"), form.value("new"));
+    let (old, new, puk) = (form.secret("pin"), form.secret("new"), form.secret("puk"));
     let what = form.value("what");
     let changes = m.lock == "sim-puk" || what == "change";
-    let puk = form.value("puk");
-    if (m.lock == "sim-puk" && !(puk.len() == 8 && puk.bytes().all(|b| b.is_ascii_digit()))) || (m.lock != "sim-puk" && !modem::is_pin(old)) {
+    if (m.lock == "sim-puk" && !modem::is_puk(&puk)) || (m.lock != "sim-puk" && !modem::is_pin(&old)) {
         return Next::Say(if m.lock == "sim-puk" { tr!("A PUK has 8 digits. Your provider has it.") } else { modem::pin_wanted() });
     }
-    if changes && !modem::is_pin(new) {
+    if changes && !modem::is_pin(&new) {
         return Next::Say(modem::pin_wanted());
     }
-    if changes && new != form.value("again") {
+    if changes && new != form.secret("again") {
         return Next::Say(tr!("The new PIN isn't the same both times."));
     }
     let (title, note, how) = match () {
-        () if m.lock == "sim-puk" => (tr!("Unlock the SIM with its PUK"), String::new(), Pin::Puk(puk.into(), new.into())),
-        () if !m.lock.is_empty() => (tr!("Unlock the SIM"), String::new(), Pin::Unlock(old.into())),
-        () if changes => (tr!("Change the PIN of the SIM"), String::new(), Pin::Change(old.into(), new.into())),
+        () if m.lock == "sim-puk" => (tr!("Unlock the SIM with its PUK"), String::new(), Pin::Puk(puk, new)),
+        () if !m.lock.is_empty() => (tr!("Unlock the SIM"), String::new(), Pin::Unlock(old)),
+        () if changes => (tr!("Change the PIN of the SIM"), String::new(), Pin::Change(old, new)),
         () if what == "on" => {
-            (tr!("Ask for the PIN of the SIM at each start"), tr!("Whoever finds or steals the SIM can't use it then."), Pin::Ask(old.into(), true))
+            (tr!("Ask for the PIN of the SIM at each start"), tr!("Whoever finds or steals the SIM can't use it then."), Pin::Ask(old, true))
         }
         () => (
             tr!("Don't ask for the PIN of the SIM any more"),
             tr!("Whoever finds or steals the SIM can use it then, and you pay for it."),
-            Pin::Ask(old.into(), false),
+            Pin::Ask(old, false),
         ),
     };
     let (grave, free) = (matches!(how, Pin::Ask(_, false)), !m.lock.is_empty());
@@ -319,15 +318,15 @@ impl Tool for Mobile {
     fn filled(&mut self, act: Act, item: Option<&Item>, form: &Form) -> Next {
         match (act, item) {
             (Act::Internet, Some(Item::Modem(m))) => {
-                if m.lock == "sim-pin" && !modem::is_pin(form.value("pin")) {
+                if m.lock == "sim-pin" && !modem::is_pin(&form.secret("pin")) {
                     return Next::Say(modem::pin_wanted());
                 }
                 let text = |id: &str| form.value(id).trim().to_string();
                 let new = Internet {
                     apn: text("apn"),
                     user: text("user"),
-                    password: form.value("password").into(),
-                    pin: form.value("pin").into(),
+                    password: form.secret("password"),
+                    pin: form.secret("pin"),
                     roaming: form.ticked("roaming"),
                     at_start: form.ticked("start"),
                 };

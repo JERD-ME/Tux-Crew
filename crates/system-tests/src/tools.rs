@@ -7,6 +7,7 @@ use crew::bluetooth;
 use crew::copies::{self, Back, Backup, Gone, Place};
 use crew::network::{self, Dns, Tls};
 use crew::pc::{Pc, Stopper};
+use crew::secret::Secret;
 use crew::step::{Ended, Job, ended};
 use crew::{clock, energy};
 
@@ -82,7 +83,7 @@ fn connections(b: &mut Bench) {
         let done = does(b, network::set_address(wifi.clone(), how.into()));
         b.expect(&format!("the address: {how}"), done.0 == 0 && again(b).address() == how, (&done, again(b)));
     }
-    let done = does(b, network::join("nowhere".into(), "a secret".into(), true, Stopper::default()));
+    let done = does(b, network::join("nowhere".into(), Secret::new("a secret"), true, Stopper::default()));
     b.expect("no network, no connection", done.0 != 0 && !done.1.contains("a secret"), &done);
     for c in [&vpn, &wifi] {
         let done = does(b, network::simple(&["connection", "delete", "uuid", &c.uuid], Stopper::default()));

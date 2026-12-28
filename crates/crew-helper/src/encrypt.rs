@@ -2,6 +2,7 @@
 //! Sets up an encrypted drive with cryptsetup, which erases what is on it, and changes the passwords of one that is there. The passwords go in over a
 //! pipe: everybody can see the words of a command.
 
+use crew_base::secret::Secret;
 use crew_base::{base64, disk, ended};
 
 use crate::erase::{LUKS, can_make, emptied, make, parted, settle};
@@ -12,14 +13,14 @@ use crate::run::{How, Said};
 const PATIENCE: f64 = 300.0;
 
 /// cryptsetup reads no longer one from a person, so one that is longer could never be typed.
-fn password(word: &str) -> Option<String> {
-    let text = String::from_utf8(base64::decode(word)?).ok()?;
-    ((1..=512).contains(&text.len()) && !text.contains(['\n', '\0'])).then_some(text)
+fn password(word: &str) -> Option<Secret> {
+    let good = |text: &str| (1..=512).contains(&text.len()) && !text.contains(['\n', '\0']);
+    Secret::from_word(word).filter(|password| good(password.bare()))
 }
 
 /// What cryptsetup says, with this for it to read. It is never shown.
-fn asked(h: &Helper, cmd: &[&str], input: &str) -> Said {
-    let how = How { join: true, input: input.as_bytes(), limit: PATIENCE, ..How::default() };
+fn asked(h: &Helper, cmd: &[&str], input: &Secret) -> Said {
+    let how = How { join: true, input: input.bare().as_bytes(), limit: PATIENCE, ..How::default() };
     let said = h.ask_how(&[&["cryptsetup"], cmd].concat(), how);
     h.shown(&said);
     said
@@ -92,7 +93,7 @@ pub fn drive_password(h: &mut Helper, words: &[&str]) -> Step {
     }
     let what = if how == "change" { "luksChangeKey" } else { "luksAddKey" };
     // some builds of cryptsetup have rules of their own for passwords, and refuse with the same number as for a wrong one
-    let said = asked(h, &[what, "--batch-mode", "--force-password", &path], &format!("{first}\n{second}\n"));
+    let said = asked(h, &[what, "--batch-mode", "--force-password", &path], &Secret::new(&format!("{}\n{}\n", first.bare(), second.bare())));
     if !said.worked() {
         let why = if said.code == 2 { "Nothing was changed: the password doesn't open this drive." } else { "Nothing was changed." };
         return h.end(ended::FAILED, why);

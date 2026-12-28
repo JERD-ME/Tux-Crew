@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use crew_base::secret::Secret;
 use serde_json::Value;
 
 use crate::links::told;
@@ -272,9 +273,9 @@ pub struct Internet {
     /// The access point of the provider. "": NetworkManager looks it up.
     pub apn: String,
     pub user: String,
-    pub password: String,
+    pub password: Secret,
     /// "" if the SIM doesn't want it.
-    pub pin: String,
+    pub pin: Secret,
     /// Also in networks of other providers.
     pub roaming: bool,
     pub at_start: bool,
@@ -285,8 +286,12 @@ fn one_line(text: &str) -> bool {
     text.len() <= 200 && !text.contains(char::is_control)
 }
 
-pub fn is_pin(text: &str) -> bool {
-    (4..=8).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit())
+pub fn is_pin(pin: &Secret) -> bool {
+    (4..=8).contains(&pin.bare().len()) && pin.bare().bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn is_puk(puk: &Secret) -> bool {
+    puk.bare().len() == 8 && puk.bare().bytes().all(|b| b.is_ascii_digit())
 }
 
 pub fn pin_wanted() -> String {
@@ -295,7 +300,7 @@ pub fn pin_wanted() -> String {
 
 /// Saves how to get into the internet, and connects. was: the connection that is there already. It stays as it is until the new one works.
 pub fn connect(modem: Modem, was: Option<Connection>, new: Internet, stopper: Stopper) -> Result<Job, String> {
-    if ![&new.apn, &new.user, &new.password].into_iter().all(|one| one_line(one)) || new.apn.contains(' ') {
+    if ![&new.apn, &new.user, new.password.bare()].into_iter().all(one_line) || new.apn.contains(' ') {
         return Err(tr!("The access point is one word, such as {example}.", example = "internet.example"));
     }
     if new.apn.is_empty() && !(new.user.is_empty() && new.password.is_empty()) {
@@ -330,7 +335,7 @@ pub fn connect(modem: Modem, was: Option<Connection>, new: Internet, stopper: St
         };
         if !new.pin.is_empty() {
             // once, and not by NetworkManager: that one would try a wrong PIN again
-            if let Err(why) = call(pc, &modem.sim, "Sim", "SendPin", &(&new.pin,)) {
+            if let Err(why) = call(pc, &modem.sim, "Sim", "SendPin", &(new.pin.bare(),)) {
                 emit.line(&why);
                 return ended::FAILED;
             }
@@ -350,7 +355,7 @@ pub fn connect(modem: Modem, was: Option<Connection>, new: Internet, stopper: St
             && (copy.is_none() || told(pc, emit, &calm, &["connection", "modify", "uuid", uuid], &set) == 0)
         {
             // what is secret goes in over a pipe, because everybody can see the words of a command
-            let secret = (!new.password.is_empty()).then(|| format!("gsm.password:{}\n", new.password));
+            let secret = (!new.password.is_empty()).then(|| format!("gsm.password:{}\n", new.password.bare()));
             let mut cmd = vec!["nmcli"];
             cmd.extend(modem.up(uuid));
             cmd.extend(if secret.is_some() { &["passwd-file", "/dev/stdin"][..] } else { &[] });
@@ -403,14 +408,14 @@ fn until_ready(pc: &Pc, modem: &Modem, stopper: &Stopper) {
 // ---------- the SIM ---------------------------------------------------------------
 
 /// What is done with the PIN of a SIM.
-#[derive(Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Pin {
-    Unlock(String),
+    Unlock(Secret),
     /// With the PUK, and a new PIN.
-    Puk(String, String),
+    Puk(Secret, Secret),
     /// Whether it is asked for at each start.
-    Ask(String, bool),
-    Change(String, String),
+    Ask(Secret, bool),
+    Change(Secret, Secret),
 }
 
 /// ModemManager is asked without its tool: that one takes the PIN as a word of its command, which everybody on this PC can see.
@@ -418,10 +423,10 @@ pub fn pin(modem: Modem, what: Pin) -> Job {
     job(move |pc, emit| {
         let sim = &modem.sim;
         let said = match &what {
-            Pin::Unlock(pin) => call(pc, sim, "Sim", "SendPin", &(pin,)),
-            Pin::Puk(puk, pin) => call(pc, sim, "Sim", "SendPuk", &(puk, pin)),
-            Pin::Ask(pin, on) => call(pc, sim, "Sim", "EnablePin", &(pin, on)),
-            Pin::Change(old, new) => call(pc, sim, "Sim", "ChangePin", &(old, new)),
+            Pin::Unlock(pin) => call(pc, sim, "Sim", "SendPin", &(pin.bare(),)),
+            Pin::Puk(puk, pin) => call(pc, sim, "Sim", "SendPuk", &(puk.bare(), pin.bare())),
+            Pin::Ask(pin, on) => call(pc, sim, "Sim", "EnablePin", &(pin.bare(), on)),
+            Pin::Change(old, new) => call(pc, sim, "Sim", "ChangePin", &(old.bare(), new.bare())),
         };
         match said {
             Ok(_) => {
@@ -660,8 +665,13 @@ mod tests {
             })
         });
         let modem = Modem { sim: "SIM".into(), port: "cdc-wdm0".into(), uses: Some("u1".into()), ..Modem::default() };
-        let new =
-            Internet { apn: "web.example".into(), user: "alex".into(), password: "secret words".into(), pin: "4711".into(), ..Internet::default() };
+        let new = Internet {
+            apn: "web.example".into(),
+            user: "alex".into(),
+            password: Secret::new("secret words"),
+            pin: Secret::new("4711"),
+            ..Internet::default()
+        };
         let (code, did_it, _) = done(&pc, &did, connect(modem.clone(), None, new.clone(), Stopper::default()).unwrap());
         assert_eq!(code, ended::FAILED);
         assert_eq!(
@@ -698,7 +708,7 @@ mod tests {
             settings: settings.map(|(a, b)| (a.into(), b.into())).into(),
         };
         let on = Modem { uses: Some("old".into()), ..modem.clone() };
-        let same = Internet { password: String::new(), pin: String::new(), ..new.clone() };
+        let same = Internet { password: Secret::default(), pin: Secret::default(), ..new.clone() };
         let (code, did_it, out) = done(&pc, &did, connect(on.clone(), Some(was.clone()), same.clone(), Stopper::default()).unwrap());
         assert_eq!(code, ended::FAILED);
         assert_eq!(
@@ -715,7 +725,7 @@ mod tests {
         assert_eq!(out[0], "The connection from before didn't connect again, either.");
         *there.lock().unwrap() = (false, 0);
         let (code, did_it, _) =
-            done(&pc, &did, connect(on, Some(was.clone()), Internet { pin: String::new(), ..new.clone() }, Stopper::default()).unwrap());
+            done(&pc, &did, connect(on, Some(was.clone()), Internet { pin: Secret::default(), ..new.clone() }, Stopper::default()).unwrap());
         assert_eq!(code, ended::DONE);
         assert!(did_it[1].ends_with(" gsm.password-flags 0 gsm.password ") && did_it[2].ends_with(" passwd-file /dev/stdin"), "{did_it:#?}");
         assert_eq!(did_it[3..], ["nmcli connection delete uuid old"]);
@@ -735,8 +745,8 @@ mod tests {
         assert!(wrong(Some(Connection { settings: Default::default(), ..was }), new.clone()));
         assert!(wrong(None, Internet { apn: "two words".into(), ..new.clone() }));
         assert!(wrong(None, Internet { apn: String::new(), ..new.clone() }));
-        assert!(wrong(None, Internet { password: "a\nb".into(), ..new.clone() }));
-        assert!(wrong(None, Internet { pin: "12".into(), ..new }));
+        assert!(wrong(None, Internet { password: Secret::new("a\nb"), ..new.clone() }));
+        assert!(wrong(None, Internet { pin: Secret::new("12"), ..new }));
     }
 
     #[test]
@@ -759,6 +769,13 @@ mod tests {
 
     /// Nobody can see it in the list of what runs, nor in the live output.
     #[test]
+    fn what_is_secret_is_never_printed() {
+        let new = Internet { apn: "web.example".into(), password: Secret::new("secret words"), pin: Secret::new("4711"), ..Internet::default() };
+        let shown = format!("{new:?}");
+        assert!(shown.contains("web.example") && !shown.contains("secret words") && !shown.contains("4711"), "it can be printed");
+    }
+
+    #[test]
     fn the_pin_is_in_no_command() {
         let home = Home::new();
         let (pc, did) = a_pc(&home, "locked", "sim-pin", |cmd| match cmd {
@@ -767,13 +784,16 @@ mod tests {
             _ => None,
         });
         let modem = Modem { sim: "SIM".into(), ..Modem::default() };
-        let (code, did_it, out) = done(&pc, &did, pin(modem.clone(), Pin::Unlock("4711".into())));
+        let (code, did_it, out) = done(&pc, &did, pin(modem.clone(), Pin::Unlock(Secret::new("4711"))));
         assert_eq!((code, did_it), (ended::FAILED, vec!["org.freedesktop.ModemManager1 SIM SendPin".to_string()]));
         assert!(out[0].starts_with("That was wrong.") && !out[0].contains("4711"));
-        let (code, did_it, out) = done(&pc, &did, pin(modem, Pin::Change("4711".into(), "1234".into())));
+        let (code, did_it, out) = done(&pc, &did, pin(modem, Pin::Change(Secret::new("4711"), Secret::new("1234"))));
         assert_eq!((code, &*did_it[0], &*out[0]), (ended::DONE, "org.freedesktop.ModemManager1 SIM ChangePin", "The SIM has the new PIN."));
         assert_eq!(did_it[1], "nmcli connection modify uuid u1 gsm.pin ", "an old PIN that is saved there would lock the SIM");
-        assert!(is_pin("4711") && !is_pin("471") && !is_pin("47a1") && !is_pin("123456789"));
+        let good = |pin: &str| is_pin(&Secret::new(pin));
+        assert!(good("4711") && !good("471") && !good("47a1") && !good("123456789"));
+        let good = |puk: &str| is_puk(&Secret::new(puk));
+        assert!(good("12345678") && !good("1234567") && !good("1234567x"));
     }
 
     #[test]

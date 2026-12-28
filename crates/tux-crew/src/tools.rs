@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crew::pc::{Pc, Stopper};
+use crew::secret::Secret;
 use crew::step::{Fix, ended, job};
 use crew::system::Pm;
 use crew::tr;
@@ -392,12 +393,19 @@ impl Form {
     fn field(&self, id: &str) -> Option<&Kind> {
         self.fields.iter().find(|f| f.id == id).map(|f| &f.kind)
     }
-    /// What was written there, or what the choice stands for.
+    /// What was written there, or what the choice stands for. A field for a password has none, see `secret`.
     pub fn value(&self, id: &str) -> &str {
         match self.field(id) {
-            Some(Kind::Text(text) | Kind::Secret(text)) => text,
+            Some(Kind::Text(text)) => text,
             Some(Kind::Choice(names, at)) => names.get(*at).map_or("", |(_, value)| value),
             _ => "",
+        }
+    }
+
+    pub fn secret(&self, id: &str) -> Secret {
+        match self.field(id) {
+            Some(Kind::Secret(text)) => Secret::new(text),
+            _ => Secret::default(),
         }
     }
     pub fn ticked(&self, id: &str) -> bool {
@@ -1353,10 +1361,10 @@ mod tests {
         };
         let [name, word, one, on]: [Field; 4] = fields().try_into().ok().unwrap();
         let old = Form::new("New".into(), "Go".into(), vec![name.value("carl"), word.value("correct horse"), one.value("b"), on.value("yes")]);
-        assert!((old.value("word"), old.value("one"), old.ticked("on")) == ("correct horse", "b", true));
+        assert!((old.secret("word"), old.value("word"), old.value("one"), old.ticked("on")) == (Secret::new("correct horse"), "", "b", true));
         let mut new = Form::new("New".into(), "Go".into(), fields());
         new.fill_from(old);
-        assert!((new.value("name"), new.value("word"), new.value("one"), new.ticked("on")) == ("carl", "", "b", true));
-        assert!((new.value("nothing"), new.ticked("name")) == ("", false));
+        assert!((new.value("name"), new.secret("word"), new.value("one"), new.ticked("on")) == ("carl", Secret::default(), "b", true));
+        assert!((new.value("nothing"), new.secret("name"), new.ticked("name")) == ("", Secret::default(), false));
     }
 }

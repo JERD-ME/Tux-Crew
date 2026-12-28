@@ -1,6 +1,7 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! Encryption, drives at each start, RAIDs, rescuing a failing drive and drives of a server, for real. It needs an emulated PC with a system on
-//! /dev/vda, and four more drives of which each can be erased: /dev/sda to /dev/sdd. Reading /dev/sde fails in one place. Everything on them is lost.
+//! /dev/vda, and five more drives, /dev/sda to /dev/sde. Four are of the same size and can be erased. The fifth is smaller, and reading it fails in
+//! one place. Everything on them is lost.
 
 use std::fs;
 use std::io::Read;
@@ -12,6 +13,7 @@ use crew::erase::Around;
 use crew::raid;
 use crew::raids::{self, Health};
 use crew::rescue;
+use crew::secret::Secret;
 use crew::step::{Fix, ended};
 use crew::{atstart, iscsi, serverdrives};
 
@@ -22,6 +24,14 @@ const FSTAB: &str = "/etc/fstab";
 fn block(b: &Bench, name: &str) -> Block {
     let path = format!("/dev/{name}");
     drives::read(&b.pc).unwrap_or_default().iter().flat_map(Block::all).find(|one| one.path == path).cloned().unwrap_or_default()
+}
+
+/// The names of the five drives, the failing one at the end. Which of them gets which letter is different from start to start.
+fn names() -> [String; 5] {
+    let mut names = ["sda", "sdb", "sdc", "sdd", "sde"].map(String::from);
+    let size = |name: &String| fs::read_to_string(format!("/sys/block/{name}/size")).ok().and_then(|text| text.trim().parse::<u64>().ok());
+    names.sort_by_key(|name| std::cmp::Reverse(size(name)));
+    names
 }
 
 /// Does what the window would do.
@@ -49,44 +59,47 @@ fn mounted(b: &Bench, place: &str) -> bool {
 }
 
 fn encryption(b: &mut Bench) {
-    let sda = block(b, "sda");
-    let made = encrypt::set_up(&b.pc, &sda, "ext4", "Safe", "first secret");
+    let [name, ..] = names();
+    let (drive, part) = (block(b, &name), format!("{name}1"));
+    let path = format!("/dev/{part}");
+    let [first, second, third, fourth, wrong] = ["first secret", "second secret", "third secret", "fourth secret", "wrong secret"].map(Secret::new);
+    let made = encrypt::set_up(&b.pc, &drive, "ext4", "Safe", &first);
     go(b, "encrypted", made);
-    wait_for(10, || block(b, "sda1").holds == "crypto_LUKS");
-    let part = block(b, "sda1");
+    wait_for(10, || block(b, &part).holds == "crypto_LUKS");
+    let part = block(b, &part);
     b.expect("the list says so", part.holds == "crypto_LUKS" && part.can_be_set_up().contains(&Can::Passwords), &part);
     let opens = |b: &Bench, password: &str| {
         put(Path::new("/run/key"), password, 0o600);
-        let code = b.pc.run(["cryptsetup", "open", "--test-passphrase", "--key-file", "/run/key", "/dev/sda1"]).0;
+        let code = b.pc.run(["cryptsetup", "open", "--test-passphrase", "--key-file", "/run/key", &path]).0;
         let _ = fs::remove_file("/run/key");
         code == 0
     };
     b.expect("with this password only", opens(b, "first secret") && !opens(b, "another secret"), ());
-    let fix = encrypt::password(&b.pc, &part, How::Change, "first secret", "second secret");
+    let fix = encrypt::password(&b.pc, &part, How::Change, &first, &second);
     go(b, "another password", fix);
     b.expect("the old one is gone", opens(b, "second secret") && !opens(b, "first secret"), ());
-    let fix = encrypt::password(&b.pc, &part, How::Add, "second secret", "third secret");
+    let fix = encrypt::password(&b.pc, &part, How::Add, &second, &third);
     go(b, "one more", fix);
     b.expect("both work", opens(b, "second secret") && opens(b, "third secret"), ());
-    let fix = encrypt::password(&b.pc, &part, How::Remove, "third secret", "second secret");
+    let fix = encrypt::password(&b.pc, &part, How::Remove, &third, &second);
     go(b, "one less", fix);
     b.expect("the other one still works", opens(b, "second secret") && !opens(b, "third secret"), ());
-    if let Ok(fix) = encrypt::password(&b.pc, &part, How::Remove, "second secret", "third secret") {
+    if let Ok(fix) = encrypt::password(&b.pc, &part, How::Remove, &second, &third) {
         let (code, said) = b.ask(&fix.id);
         b.expect("the last one stays", code != ended::DONE && opens(b, "second secret"), &said);
     }
-    if let Ok(fix) = encrypt::password(&b.pc, &part, How::Change, "wrong secret", "fourth secret") {
+    if let Ok(fix) = encrypt::password(&b.pc, &part, How::Change, &wrong, &fourth) {
         let (code, said) = b.ask(&fix.id);
         println!("{said:?}");
         b.expect("a wrong password", code != ended::DONE && !opens(b, "fourth secret"), &said);
     }
     // what is in it can be used
     put(Path::new("/run/key"), "second secret", 0o600);
-    b.pc.run(["cryptsetup", "open", "--key-file", "/run/key", "/dev/sda1", "safe"]);
+    b.pc.run(["cryptsetup", "open", "--key-file", "/run/key", &path, "safe"]);
     let label = b.sh(&["blkid", "-o", "value", "-s", "LABEL", "/dev/mapper/safe"]);
     b.expect("the files are in it", label == "Safe", &label);
-    let sda = block(b, "sda");
-    let while_open = encrypt::set_up(&b.pc, &sda, "ext4", "", "first secret").and_then(|fix| match b.ask(&fix.id) {
+    let drive = block(b, &name);
+    let while_open = encrypt::set_up(&b.pc, &drive, "ext4", "", &first).and_then(|fix| match b.ask(&fix.id) {
         (ended::DONE, _) => Ok(()),
         (_, said) => Err(said.concat()),
     });
@@ -94,18 +107,19 @@ fn encryption(b: &mut Bench) {
     println!("{while_open:?}");
     b.pc.run(["cryptsetup", "close", "safe"]);
     let vda = block(b, "vda");
-    b.expect("never the system", !vda.path.is_empty() && encrypt::set_up(&b.pc, &vda, "ext4", "", "first secret").is_err(), &vda);
+    b.expect("never the system", !vda.path.is_empty() && encrypt::set_up(&b.pc, &vda, "ext4", "", &first).is_err(), &vda);
 }
 
 fn at_each_start(b: &mut Bench) {
     let before = fs::read_to_string(FSTAB).unwrap_or_default();
-    b.pc.run(["mkfs.ext4", "-F", "-q", "-L", "Photos", "/dev/sdb"]);
+    let [_, name, ..] = names();
+    b.pc.run(["mkfs.ext4", "-F", "-q", "-L", "Photos", &format!("/dev/{name}")]);
     b.pc.run(["udevadm", "settle"]);
-    let sdb = block(b, "sdb");
-    let place = atstart::place(&b.pc, &sdb);
+    let drive = block(b, &name);
+    let place = atstart::place(&b.pc, &drive);
     b.expect("a place", place == "/mnt/Photos", &place);
     let wish = atstart::Wish { place: place.clone(), read_only: false, mine: true, more: String::new() };
-    let fix = atstart::add(&b.pc, &sdb, &wish);
+    let fix = atstart::add(&b.pc, &drive, &wish);
     go(b, "added", fix);
     let text = fs::read_to_string(FSTAB).unwrap_or_default();
     println!("{text}");
@@ -140,10 +154,11 @@ fn at_each_start(b: &mut Bench) {
 }
 
 fn a_raid(b: &mut Bench) {
+    let [_, one, two, three, _] = names();
     let find = |b: &Bench| raid::all(&b.pc).into_iter().next();
     let around = Around::of(&b.pc);
     let words = |around: &Around, b: &Bench, name: &str| around.target(&b.pc, name).map(|t| t.words()).unwrap_or_default();
-    let drives = vec![words(&around, b, "sdb"), words(&around, b, "sdc")];
+    let drives = vec![words(&around, b, &one), words(&around, b, &two)];
     let fix = raids::make(&b.pc, &raids::Wish { name: "safe".into(), level: "1".into(), kind: "ext4".into(), drives });
     go(b, "made", fix);
     let Some(raid) = find(b) else { return b.expect("there is a RAID", false, b.pc.read("/proc/mdstat")) };
@@ -156,8 +171,8 @@ fn a_raid(b: &mut Bench) {
     let raid = find(b).unwrap_or(raid);
     b.expect("its drives are compared", wait_for(280, || find(b).is_some_and(|raid| !raid.is_busy())), find(b));
     let raid = find(b).unwrap_or(raid);
-    let member = raid.members.iter().find(|member| member.name.starts_with("sdc")).cloned();
-    let Some(member) = member else { return b.expect("sdc is in it", false, &raid) };
+    let member = raid.members.iter().find(|member| member.name.starts_with(&two)).cloned();
+    let Some(member) = member else { return b.expect("the second one is in it", false, &raid) };
     let fix = raids::out(&b.pc, &raid, &member);
     go(b, "one is taken out", fix);
     b.expect("the list says that one is missing", !whole(b), find(b));
@@ -165,8 +180,8 @@ fn a_raid(b: &mut Bench) {
     let around = Around::of(&b.pc);
     let free = around.free(&b.pc, true);
     let fits: Vec<String> = raids::fits(&b.pc, &raid, &free).iter().map(|t| t.disk.name.clone()).collect();
-    b.expect("sdd fits, and the one that was in it", fits.contains(&"sdd".into()), &fits);
-    let fix = raids::add(&b.pc, &raid, &words(&around, b, "sdd"));
+    b.expect("the third one fits", fits.contains(&three), &fits);
+    let fix = raids::add(&b.pc, &raid, &words(&around, b, &three));
     go(b, "another one comes in", fix);
     b.expect("it is whole again", wait_for(120, || whole(b)), find(b));
     let raid = find(b).unwrap_or(raid);
@@ -180,7 +195,7 @@ fn a_raid(b: &mut Bench) {
     let Some(raid) = find(b) else { return b.expect("it is back", false, b.pc.read("/proc/mdstat")) };
     let fix = raids::delete(&b.pc, &raid);
     go(b, "deleted", fix);
-    b.expect("nothing of it is left", find(b).is_none() && block(b, "sdb").holds.is_empty() && block(b, "sdd").holds.is_empty(), block(b, "sdb"));
+    b.expect("nothing of it is left", find(b).is_none() && block(b, &one).holds.is_empty() && block(b, &three).holds.is_empty(), block(b, &one));
 }
 
 fn start_of(name: &str, size: usize) -> Vec<u8> {
@@ -190,19 +205,20 @@ fn start_of(name: &str, size: usize) -> Vec<u8> {
 }
 
 fn a_failing_drive(b: &mut Bench) {
-    let sde = block(b, "sde");
+    let [_, _, whole, _, name] = names();
+    let failing = block(b, &name);
     fs::create_dir_all("/home/tester").and_then(|()| std::os::unix::fs::chown("/home/tester", Some(1000), Some(1000))).expect("a home");
     let path = Path::new("/home/tester/a copy.img");
-    let fix = rescue::to_file(&b.pc, &sde, path);
+    let fix = rescue::to_file(&b.pc, &failing, path);
     let said = ends(b, "copied into a file", fix, ended::PARTLY);
     b.expect("it says what is missing", said.iter().any(|line| line.starts_with("1 KB of 200.0 MB couldn't be read")), &said);
     let size = fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    b.expect("as long as the drive", size == sde.size, (size, sde.size));
-    b.expect("its beginning is there", start_of("/dev/sde", 4096) == start_of(&path.to_string_lossy(), 4096), ());
-    let sdc = Around::of(&b.pc).target(&b.pc, "sdc").map(|t| t.words()).unwrap_or_default();
-    let fix = rescue::to_drive(&b.pc, &sde, &sdc);
+    b.expect("as long as the drive", size == failing.size, (size, failing.size));
+    b.expect("its beginning is there", start_of(&failing.path, 4096) == start_of(&path.to_string_lossy(), 4096), ());
+    let target = Around::of(&b.pc).target(&b.pc, &whole).map(|t| t.words()).unwrap_or_default();
+    let fix = rescue::to_drive(&b.pc, &failing, &target);
     ends(b, "copied onto a drive", fix, ended::PARTLY);
-    b.expect("the same is on it", start_of("/dev/sdc", 4096) == start_of("/dev/sde", 4096), ());
+    b.expect("the same is on it", start_of(&format!("/dev/{whole}"), 4096) == start_of(&failing.path, 4096), ());
 }
 
 /// The server is the kernel of the same PC, with a file as its drive.
@@ -251,10 +267,10 @@ fn a_server(b: &mut Bench) {
         return b.expect("it has a drive for this PC", false, &all);
     };
     b.expect("this PC has a name", name.starts_with("iqn."), &name);
-    let wrong = serverdrives::connect(&target, false, "alex", "another password").map(|fix| b.ask(&fix.id));
+    let wrong = serverdrives::connect(&target, false, "alex", &Secret::new("another password")).map(|fix| b.ask(&fix.id));
     b.expect("not with a wrong password", wrong.as_ref().is_ok_and(|(code, _)| *code != ended::DONE), &wrong);
     println!("{wrong:?}");
-    let fix = serverdrives::connect(&target, true, "alex", "secret words 123");
+    let fix = serverdrives::connect(&target, true, "alex", &Secret::new("secret words 123"));
     go(b, "connected", fix);
     let (_, all) = known(b);
     let one = all.iter().find(|one| one.target == target).cloned().unwrap_or_default();

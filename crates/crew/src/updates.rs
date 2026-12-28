@@ -631,7 +631,7 @@ mod tests {
         let _bench = bench();
         assert_eq!(address(), "https://api.github.com/repos/JERD-ME/Tux-Crew/releases?per_page=30");
         assert_eq!(page(), "https://github.com/JERD-ME/Tux-Crew/releases");
-        assert!(env!("CARGO_PKG_VERSION").starts_with(&format!("{}.", names::VERSION)));
+        assert!([names::VERSION.to_string(), format!("{}.0", names::VERSION)].contains(&env!("CARGO_PKG_VERSION").to_string()));
         let top = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         assert!(std::fs::read_to_string(top.join("README.md")).unwrap().contains(names::PROJECT));
         let address = Regex::new(r"github\.com/(?:repos/)?[A-Za-z0-9-]+/Tux-Crew\b").unwrap();

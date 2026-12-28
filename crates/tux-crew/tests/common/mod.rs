@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crew::admin::{Admin, News, Trouble};
+use crew::base64;
 use crew::desk::Desk;
 use crew::pc::{Emit, Pc};
 use crew::settings::Settings;
@@ -360,6 +361,29 @@ impl Rig {
     }
     pub fn output(&self) -> String {
         self.window.state().bridge.out.text()
+    }
+    /// None of these is in the live output, nor in a file that the app has written, such as its logs and the history. Also not in base64, as the
+    /// admin helper gets them. Says how many files there are.
+    pub fn keeps_unseen(&mut self, secrets: &[&str]) -> usize {
+        self.idle();
+        let mut texts = vec![("the live output".to_string(), self.output())];
+        let mut folders = vec![self.pc.home.clone()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(&folder).unwrap().flatten() {
+                match entry.file_type().unwrap() {
+                    kind if kind.is_dir() => folders.push(entry.path()),
+                    kind if kind.is_file() => {
+                        let content = std::fs::read(entry.path()).unwrap();
+                        texts.push((entry.path().display().to_string(), String::from_utf8_lossy(&content).into_owned()));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for (place, text) in &texts {
+            assert!(!secrets.iter().any(|one| text.contains(one) || text.contains(&base64::encode(one.as_bytes()))), "{place}");
+        }
+        texts.len() - 1
     }
     /// The live output has a line with this that stands out as a warning, below what was answered last.
     pub fn warned(&self, text: &str) -> bool {

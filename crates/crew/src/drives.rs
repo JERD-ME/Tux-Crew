@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use crew_base::disk::{COMES_AND_GOES, No};
+use crew_base::secret::Secret;
 use serde_json::Value;
 
 use crate::cleanup::shown;
@@ -286,12 +287,12 @@ pub fn unmount(b: Block) -> Job {
 }
 
 /// The password goes in over a pipe, because everybody can see the words of a command.
-pub fn unlock(b: Block, password: String) -> Job {
+pub fn unlock(b: Block, password: Secret) -> Job {
     job(move |pc, emit| {
         if still(pc, &b, emit).is_none() {
             return ended::FAILED;
         }
-        let done = udisks(pc, emit, &["unlock", "-b", &b.path, "--key-file", "/dev/stdin"], Some(&password));
+        let done = udisks(pc, emit, &["unlock", "-b", &b.path, "--key-file", "/dev/stdin"], Some(password.bare()));
         if done {
             return ended::DONE;
         }
@@ -486,7 +487,7 @@ mod tests {
         let (_home, pc, asked) = pc();
         let old = Block { size: 5, ..of(&pc, "/dev/sda1") };
         let gone = Block { path: "/dev/sdz".into(), ..old.clone() };
-        let jobs = |b: &Block| [mount(b.clone()), unmount(b.clone()), lock(b.clone()), unlock(b.clone(), "x".into()), take_away(b.clone())];
+        let jobs = |b: &Block| [mount(b.clone()), unmount(b.clone()), lock(b.clone()), unlock(b.clone(), Secret::new("x")), take_away(b.clone())];
         for (b, words) in [(old, "Another drive is in its place now"), (gone, "It isn't there any more.")] {
             for job in jobs(&b) {
                 let mut said: Vec<String> = vec![];

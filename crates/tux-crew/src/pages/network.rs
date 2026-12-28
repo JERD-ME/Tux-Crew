@@ -4,6 +4,7 @@
 use crew::links::{self, BACKUP, Bond, Ip, Vlan};
 use crew::network::{self, Connection, Device, Dns, ETHERNET, Net, PROVIDERS, Spot, Tls};
 use crew::pc::Stopper;
+use crew::secret::Secret;
 use crew::step::{Fix, Job};
 use crew::system::Pm;
 use crew::text::capital;
@@ -339,12 +340,12 @@ fn connect(name: &str, uuid: &str) -> Next {
     Fix { free: true, record: String::new(), ..step(tr!("Connect to {name}", name), String::new(), work, Some(stopper)) }.into()
 }
 
-fn join(name: &str, password: &str, hidden: bool) -> Next {
-    let stopper = Stopper::default();
-    let work = network::join(name.into(), password.into(), hidden, stopper.clone());
-    let open = Part::Warn(tr!("This network has no password. Everybody nearby can read along what isn't encrypted by itself."));
-    let note = if password.is_empty() { open } else { String::new().into() };
-    Fix { free: !password.is_empty(), record: String::new(), ..step(tr!("Connect to {name}", name), note, work, Some(stopper)) }.into()
+fn join(name: &str, password: Secret, hidden: bool) -> Next {
+    let (stopper, open) = (Stopper::default(), password.is_empty());
+    let work = network::join(name.into(), password, hidden, stopper.clone());
+    let warning = Part::Warn(tr!("This network has no password. Everybody nearby can read along what isn't encrypted by itself."));
+    let note = if open { warning } else { String::new().into() };
+    Fix { free: !open, record: String::new(), ..step(tr!("Connect to {name}", name), note, work, Some(stopper)) }.into()
 }
 
 impl Tool for Wires {
@@ -417,7 +418,7 @@ impl Tool for Wires {
             (Act::Connect, Some(Item::Saved(c))) => connect(&c.name, &c.uuid),
             (Act::Connect, Some(Item::Spot(s))) => match &s.saved {
                 Some(uuid) => connect(&s.name, uuid),
-                None if s.guard.is_empty() => join(&s.name, "", false),
+                None if s.guard.is_empty() => join(&s.name, Secret::default(), false),
                 None => Next::Fill(Form::new(tr!("Connect to {name}", name = s.name), tr!("Connect"), vec![password()])),
             },
             (Act::Disconnect, Some(Item::Saved(c))) => run(
@@ -529,13 +530,13 @@ impl Tool for Wires {
 
     fn filled(&mut self, act: Act, item: Option<&Item>, form: &Form) -> Next {
         match (act, item) {
-            (Act::Connect, Some(Item::Spot(s))) => match form.value("password") {
-                "" => Next::Say(tr!("Type the password first.")),
+            (Act::Connect, Some(Item::Spot(s))) => match form.secret("password") {
+                password if password.is_empty() => Next::Say(tr!("Type the password first.")),
                 password => join(&s.name, password, false),
             },
             (Act::Hidden, _) => match form.value("name").trim() {
                 "" => Next::Say(tr!("Type the name first.")),
-                name => join(name, form.value("password"), true),
+                name => join(name, form.secret("password"), true),
             },
             (Act::NewVlan, _) => set_vlan(&self.net, None, form),
             (Act::NewBond, _) => set_bond(&self.net, None, form),

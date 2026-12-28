@@ -3,7 +3,8 @@
 //! for it: everybody can see the words of a command.
 
 use crew_base::iscsi::{self, Session, Target};
-use crew_base::{base64, disk, ended};
+use crew_base::secret::Secret;
+use crew_base::{disk, ended};
 
 use crate::erase::{unmount, why};
 use crate::helper::{Helper, Step, WRONG};
@@ -68,9 +69,9 @@ fn node(h: &Helper, target: &Target, more: &[&str]) -> Step {
 }
 
 /// Writes the name and the password into the file of this target.
-fn sign_in(h: &Helper, target: &Target, user: &str, password: &str) -> Step {
+fn sign_in(h: &Helper, target: &Target, user: &str, password: &Secret) -> Step {
     let plain = |text: &str| (1..=255).contains(&text.len()) && !text.contains(char::is_control) && text.trim() == text;
-    if !plain(user) || !plain(password) {
+    if !plain(user) || !plain(password.bare()) {
         return h.end(WRONG, "Refused: that can't be a name and a password.");
     }
     let Some(top) = NODES.into_iter().find(|path| h.pc.exists(format!("{path}/{}", target.name))) else {
@@ -89,7 +90,7 @@ fn sign_in(h: &Helper, target: &Target, user: &str, password: &str) -> Step {
             };
             let old = text.lines().filter(|line| !ours(line));
             let mut lines: Vec<String> = old.map(String::from).collect();
-            let new = ["authmethod = CHAP".into(), format!("username = {user}"), format!("password = {password}")];
+            let new = ["authmethod = CHAP".into(), format!("username = {user}"), format!("password = {}", password.bare())];
             // before the end of the record
             let at = lines.iter().position(|line| line.starts_with("# END RECORD")).unwrap_or(lines.len());
             lines.splice(at..at, new.iter().map(|line| format!("node.session.auth.{line}")));
@@ -101,12 +102,11 @@ fn sign_in(h: &Helper, target: &Target, user: &str, password: &str) -> Step {
 }
 
 fn connect(h: &Helper, target: &Target, start: bool, secret: &[&str]) -> Step {
-    let plain = |word: &str| base64::decode(word).and_then(|bytes| String::from_utf8(bytes).ok());
     match *secret {
         [] => {} // what is stored counts
         [name, password] => {
-            let (Some(name), Some(password)) = (plain(name), plain(password)) else { return h.unsupported() };
-            sign_in(h, target, &name, &password)?;
+            let (Some(name), Some(password)) = (Secret::from_word(name), Secret::from_word(password)) else { return h.unsupported() };
+            sign_in(h, target, name.bare(), &password)?;
         }
         _ => return h.unsupported(),
     }
@@ -172,6 +172,7 @@ pub fn look(h: &mut Helper, _: &[&str]) -> Step {
 mod tests {
     use super::*;
     use crate::testing::Bench;
+    use crew_base::base64;
     use crew_base::stick::made_up;
 
     const NAME: &str = "iqn.2003-01.org.example:files";

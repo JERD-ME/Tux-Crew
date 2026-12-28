@@ -7,6 +7,7 @@
 use std::collections::BTreeSet;
 
 use crew::accounts::{self, Change, Group, Key, Look, Password, Person, Rule, SignIn};
+use crew::secret::Secret;
 use crew::step::Fix;
 use crew::text::{capital, date};
 use crew::{tr, trn};
@@ -260,8 +261,8 @@ impl Who {
 }
 
 /// `make` gets the password in the form that the system keeps. Making that takes a moment on purpose, so it is done in the background.
-fn with_password(form: &Form, make: impl FnOnce(&str) -> Option<Fix> + Send + 'static) -> Next {
-    let (new, again) = (form.value("password").to_string(), form.value("again").to_string());
+fn with_password(form: &Form, make: impl FnOnce(&Secret) -> Option<Fix> + Send + 'static) -> Next {
+    let (new, again) = (form.secret("password"), form.secret("again"));
     Next::Later(Box::new(move |_| make(&accounts::password(&new, &again)?).ok_or_else(|| tr!("That didn't work."))))
 }
 

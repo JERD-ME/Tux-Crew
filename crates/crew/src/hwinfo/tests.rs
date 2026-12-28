@@ -111,9 +111,9 @@ fn with_password_and_export() {
     assert_eq!(value(&pages, "Motherboard", "Characteristics"), Some("PCI is supported, UEFI is supported"));
     assert!(pages.iter().any(|p| p.sections.iter().any(|s| s.title == "System Slot: PCIEX16")));
     let (open, hidden) = (report(&made.pc, &pages, true, &[]), report(&made.pc, &pages, false, &[]));
-    for secret in ["SN-", "aa:bb:cc", "192.168.1", "aaaaaaaa-", "GPU-1111", "AAAA-BBBB", "sample-pc"] {
-        assert!(open.contains(secret), "{secret}");
-        assert!(!hidden.contains(secret), "{secret}");
+    for word in ["SN-", "aa:bb:cc", "192.168.1", "aaaaaaaa-", "GPU-1111", "AAAA-BBBB", "sample-pc"] {
+        assert!(open.contains(word), "{word}");
+        assert!(!hidden.contains(word), "{word}");
     }
     assert!(hidden.contains("MAG B550 TOMAHAWK (MS-7C91)"));
     assert!(hidden.starts_with("Tux Crew: System Info\n"));

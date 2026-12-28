@@ -323,7 +323,7 @@ impl Tool for Blocks {
             let action = format!("{} {} {}", selftest::ACTION, form.value("kind"), b.tested().unwrap_or_default());
             return by_admin(action, tr!("Test {name}", name = drives::name(b)), note.join("\n")).into();
         }
-        let (b, password) = (b.clone(), form.value("password").to_string());
+        let (b, password) = (b.clone(), form.secret("password"));
         if act == Can::Rescue {
             let to = form.value("to").to_string();
             if !to.is_empty() {
@@ -336,7 +336,7 @@ impl Tool for Blocks {
         }
         if act == Can::Encrypt {
             let (kind, label) = (form.value("kind").to_string(), form.value("label").to_string());
-            return match encrypt::agreed(&password, form.value("again")) {
+            return match encrypt::agreed(&password, &form.secret("again")) {
                 Err(why) => Next::Say(why),
                 Ok(()) => Next::Later(Box::new(move |pc| encrypt::set_up(pc, &b, &kind, &label, &password))),
             };
@@ -347,11 +347,10 @@ impl Tool for Blocks {
                 "add" => How::Add,
                 _ => How::Change,
             };
-            let (one, two) = if how == How::Remove { (form.value("goes"), form.value("stays")) } else { (&*password, form.value("new")) };
-            if let (true, Err(why)) = (how != How::Remove, encrypt::agreed(two, form.value("again"))) {
+            let (one, two) = if how == How::Remove { (form.secret("goes"), form.secret("stays")) } else { (password, form.secret("new")) };
+            if let (true, Err(why)) = (how != How::Remove, encrypt::agreed(&two, &form.secret("again"))) {
                 return Next::Say(why);
             }
-            let (one, two) = (one.to_string(), two.to_string());
             return Next::Later(Box::new(move |pc| encrypt::password(pc, &b, how, &one, &two)));
         }
         if password.is_empty() {

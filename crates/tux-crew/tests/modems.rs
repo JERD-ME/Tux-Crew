@@ -129,7 +129,7 @@ fn the_internet() {
         "{all}"
     );
     assert!(all.ends_with("nmcli --wait 90 connection up uuid u2 ifname cdc-wdm0 passwd-file /dev/stdin\nnmcli connection delete uuid u1"), "{all}");
-    assert!(!rig.output().contains("secret words"));
+    assert!(rig.keeps_unseen(&["secret words"]) > 0, "the history is written");
     rig.press("Turn mobile networks off…");
     rig.asks("Turn mobile networks off?");
     rig.answer("y");
@@ -147,15 +147,16 @@ fn the_pin() {
     rig.write("PIN of the SIM", "47");
     rig.press("Unlock");
     assert!(rig.sees("A PIN has 4 to 8 digits."));
-    rig.write("PIN of the SIM", "4711");
+    rig.write("PIN of the SIM", "90817263");
     rig.press("Unlock");
     assert_eq!(last(&mut rig, &did), "org.freedesktop.ModemManager1 /org/freedesktop/ModemManager1/SIM/0 SendPin");
-    assert!(rig.output().contains("The SIM is unlocked.") && !rig.output().contains("4711"), "{}", rig.output());
+    assert!(rig.output().contains("The SIM is unlocked."), "{}", rig.output());
+    rig.keeps_unseen(&["90817263"]);
     let (mut rig, did) = page(true, "registered", "sim-pin2");
     rig.read("the modem is there", |lines| lines.len() > 2);
     rig.choose("Example LTE Stick");
     rig.press("PIN of the SIM…");
-    rig.write("PIN of the SIM", "4711");
+    rig.write("PIN of the SIM", "90817263");
     rig.press("Go on…");
     rig.asks("Don't ask for the PIN of the SIM any more?");
     assert!(rig.warned("Whoever finds or steals the SIM can use it then"));
@@ -164,17 +165,18 @@ fn the_pin() {
     rig.choose("Example LTE Stick");
     rig.press("PIN of the SIM…");
     rig.take("What to do", "Change the PIN");
-    rig.write("PIN of the SIM", "4711");
-    rig.write("New PIN", "1234");
-    rig.write("New PIN again", "1243");
+    rig.write("PIN of the SIM", "90817263");
+    rig.write("New PIN", "27182818");
+    rig.write("New PIN again", "27182881");
     rig.press("Go on…");
     assert!(rig.sees("The new PIN isn't the same both times."));
-    rig.write("New PIN again", "1234");
+    rig.write("New PIN again", "27182818");
     rig.picture("modem4");
     rig.press("Go on…");
     rig.asks("Change the PIN of the SIM?");
     rig.answer("y");
     assert!(last(&mut rig, &did).ends_with(" ChangePin\nnmcli connection modify uuid u1 gsm.pin "));
+    assert!(rig.keeps_unseen(&["90817263", "27182818"]) > 0, "the history is written");
 }
 
 #[test]
