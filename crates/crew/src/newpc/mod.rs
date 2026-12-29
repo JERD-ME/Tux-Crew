@@ -15,7 +15,7 @@ use crate::apps::{self, Kind};
 use crate::leftovers::is_app_id;
 use crate::pc::{Pc, Said};
 use crate::sources::{self, Tool};
-use crate::step::Fix;
+use crate::step::{Fix, job};
 use crate::system::{Pm, System};
 use crate::text::printable;
 use crate::{codecs, files, names, newapps, text, tr, trn, uninstall, words};
@@ -360,12 +360,9 @@ impl Saved {
             let moved = place.clone().moved(&self.home, home);
             let all = || here.iter().filter(|s| moved.is(s));
             if let Some(same) = all().find(|s| s.on).or_else(|| all().next()) {
-                match &same.switch {
+                match turn_on(same, &place.name) {
                     _ if same.on => found.here += 1,
-                    Some(switch) => found.fixes.push(source_step(
-                        Fix::admin(switch, tr!("Turn on {name}", name = place.name), String::new()),
-                        vec![place.address.clone(), tr!("It is set up here, but turned off.")],
-                    )),
+                    Some(fix) => found.fixes.push(fix),
                     None => found.by_hand.push(tr!("The source {name} is turned off. Turn it on by hand if you need it.", name = place.name)),
                 }
                 continue;
@@ -384,13 +381,16 @@ impl Saved {
                 }
                 (Some(collection), ..) => codecs::set_up(pc, collection).ok_or(Why::Other),
                 (None, Some(action), _) => {
+                    let mut note = vec![moved.target().to_string()];
                     let keys = moved.keys();
-                    let key = match keys.is_empty() {
-                        true => tr!("Its key came along in the file."),
-                        false => tr!("Its key is loaded from {address}.", address = keys.join(", ")),
-                    };
+                    if !keys.is_empty() {
+                        note.push(tr!("Its key is loaded from {address}.", address = keys.join(", ")));
+                    }
+                    if moved.brings_key() {
+                        note.push(tr!("Its key came along in the file."));
+                    }
                     let title = tr!("Set up {name}", name = moved.name);
-                    Ok(source_step(Fix::admin(action, title, String::new()), vec![moved.address.clone(), key]))
+                    Ok(source_step(Fix::admin(action, title, String::new()), note))
                 }
                 (None, None, Err(why)) => Err(*why),
                 (None, None, Ok(_)) => Err(Why::Other),
@@ -431,18 +431,19 @@ impl Saved {
                 found.here += 1;
             } else if let Some(remote) = all.iter().find(|s| s.mine == app.mine).or(all.first()) {
                 let fix = newapps::known(&app.whole(), &app.name, &app.from, remote.mine);
-                let mut note = vec![tr!("{id}, from {store}", id = app.id, store = app.from)];
-                if !remote.checked {
-                    note.push(tr!("Its packages aren't checked. Whoever controls that server, or the way to it, controls this PC."));
-                }
-                found.fixes.push(Fix { note: note.join("\n"), group: FLATPAKS.into(), ..fix });
+                let note = tr!("{id}, from {store}", id = app.id, store = app.from);
+                let confirm = if remote.checked { String::new() } else { unchecked() };
+                let note = [&note, &confirm].into_iter().filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join("\n");
+                found.fixes.push(Fix { note, confirm, group: FLATPAKS.into(), ..fix });
             } else {
                 nowhere.entry(&app.from).or_default().push(app);
             }
         }
         for (from, apps) in nowhere {
-            if from == "flathub" {
-                let fix = newapps::flathub(apps.iter().all(|app| app.mine));
+            let off: Vec<&sources::Source> = here.iter().filter(|s| s.tool == Tool::Flatpak && !s.on && s.id == from).collect();
+            let off = off.iter().find(|s| apps.iter().any(|app| app.mine == s.mine)).or(off.first()).and_then(|s| turn_on(s, &s.name));
+            // Flatpak leaves one that is here as it is, also when it is turned off
+            if let Some(fix) = off.or_else(|| (from == "flathub").then(|| newapps::flathub(apps.iter().all(|app| app.mine)))) {
                 let about = trn!(
                     "{n} app of the list comes from there. It is shown afterwards.",
                     "{n} apps of the list come from there. They are shown afterwards.",
@@ -476,10 +477,11 @@ impl Saved {
             if snap.channel != USUAL {
                 note.push(tr!("From the channel {channel}", channel = snap.channel));
             }
+            let mut fix = newapps::known_snap(&snap.name, &snap.channel, snap.classic);
             if snap.classic {
                 note.push(tr!("It runs without a sandbox, so it can reach everything that you can."));
+                fix.confirm = tr!("{name} runs without a sandbox, so it can reach everything that you can.", name = snap.name);
             }
-            let fix = newapps::known_snap(&snap.name, &snap.channel, snap.classic);
             found.fixes.push(Fix { note: note.join("\n"), group: SNAPS.into(), ..fix });
         }
         Ok(())
@@ -526,6 +528,31 @@ impl Saved {
 
 fn name_of_package(name: &Value) -> Option<String> {
     name.as_str().filter(|name| apps::is_package_name(name) && !name.starts_with('-') && name.len() <= NAME).map(String::from)
+}
+
+fn unchecked() -> String {
+    tr!("Its packages aren't checked. Whoever controls that server, or the way to it, controls this PC.")
+}
+
+/// None: it is on, or somebody has to do it by hand. The address is the one here, which can be another one than that in the list.
+fn turn_on(s: &sources::Source, name: &str) -> Option<Fix> {
+    if s.on {
+        return None;
+    }
+    let title = tr!("Turn on {name}", name);
+    let fix = match s.own_command() {
+        Some(command) => Fix::own("flatpak-remote", title, "", job(move |pc, emit| pc.stream(&command, emit))),
+        None => Fix::admin(s.switch.as_ref()?, title, String::new()),
+    };
+    let fine = s.checked && !s.loose;
+    let mut note = vec![s.address.clone(), tr!("It is set up here, but turned off.")];
+    if s.together > 1 {
+        note.push(tr!("All {n} sources in the file {file} go with it.", n = s.together, file = s.file));
+    }
+    if !fine {
+        note.push(unchecked());
+    }
+    Some(source_step(Fix { confirm: if fine { String::new() } else { unchecked() }, ..fix }, note))
 }
 
 fn source_step(fix: Fix, note: Vec<String>) -> Fix {
@@ -731,6 +758,33 @@ mod tests {
         // no answer isn't the same as nothing
         let (_room, pc) = bench("fedora");
         assert!(saved.missing(&pc, &on(Pm::Dnf)).is_err());
+    }
+
+    /// Adding it once more would leave it off.
+    #[test]
+    fn a_flathub_that_is_turned_off() {
+        let (_room, saved) = old();
+        let saved = Saved { places: vec![], packages: vec![], snaps: vec![], ..saved };
+        let (_room, pc) = bench("steamos");
+        let off =
+            "flathub\tFlathub\thttps://dl.flathub.org/repo/\tsystem,disabled\nmore\tMore\thttps://example.org/repo/\tuser,disabled,no-gpg-verify\n";
+        let pc = pc.programs(&[("flatpak list --app", 0, ""), ("flatpak remotes", 0, off), ("flatpak", 0, "")]);
+        let found = saved.missing(&pc, &on(Pm::None)).unwrap();
+        let all: Vec<(&str, &str, bool)> = found.fixes.iter().map(|fix| (&fix.title[..], &fix.id[..], fix.confirm.is_empty())).collect();
+        assert_eq!(all, [("Turn on Flathub", "source flatpak on flathub", true), ("Turn on More", "flatpak-remote", false)]);
+        assert!(found.fixes[0].note.starts_with("1 app of the list comes from there. It is shown afterwards.\nhttps://dl.flathub.org/repo/\n"));
+    }
+
+    /// Whoever says yes sees the address and the keys that are used.
+    #[test]
+    fn a_list_that_says_two_things() {
+        let (_room, saved) = old();
+        let how = ["baseurl=https://example.com/other", "signed=packages", "key=https://example.org/k", "keytext=aw=="].map(String::from);
+        let place = Place { how: Ok(how.into()), address: "https://example.org/fine".into(), ..saved.places[0].clone() };
+        let saved = Saved { places: vec![place], packages: vec![], flatpaks: vec![], snaps: vec![], ..saved };
+        let (_room, pc) = bench("fedora");
+        let found = saved.missing(&pc.programs(&[("dnf --dump-repo-config=*", 0, "")]), &on(Pm::Dnf)).unwrap();
+        assert_eq!(found.fixes[0].note, "https://example.com/other\nIts key is loaded from https://example.org/k.\nIts key came along in the file.");
     }
 
     #[test]

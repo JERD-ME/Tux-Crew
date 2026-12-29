@@ -308,6 +308,14 @@ pub fn look(h: &mut Helper, _: &[&str]) -> Step {
         }
         _ => {}
     }
+    let strangers = if on { vec![] } else { h.nft_strangers() };
+    if !strangers.is_empty() {
+        h.say("@@ strangers");
+        strangers.iter().for_each(|name| h.say(name));
+    }
+    if (kind, on) == (Kind::Firewalld, true) && system::has_systemd(&h.pc) && !comes(h, "firewalld.service") {
+        h.say("@@ once");
+    }
     h.say("@@ listens");
     h.out.lines(h.ask(&["ss", "-Htulnp"]).lines());
     Ok(())
@@ -327,6 +335,9 @@ pub fn on(h: &mut Helper, _: &[&str]) -> Step {
     }
     let first = h.have("firewall-cmd") && !(h.have("ufw") && h.pc.exists("/etc/ufw/ufw.conf"));
     let firewalld = first && h.ask(&["systemctl", "cat", "firewalld.service"]).worked();
+    if (found.kind, found.on) == (Kind::Firewalld, true) && !firewalld {
+        return h.end(ended::FAILED, "Refused: firewalld is on already, and two firewalls get in each other's way.");
+    }
     if (firewalld || h.have("ufw"))
         && let Some(rival) = rival_of(h, firewalld, found.iptables.as_ref())
     {
@@ -534,7 +545,9 @@ fn ahead(h: &Helper, wish: &Wish, ports: Option<&[Span]>) -> Vec<String> {
     let way = if wish.way == Way::In { "IN" } else { "OUT" };
     let decides = |row: &Row| {
         let place = row.card.is_none() || row.card.as_deref() == wish.card;
-        if !place || row.from != "Anywhere" || row.way != way || !others.contains(&&row.how[..]) {
+        // one for all of these addresses, too
+        let about = row.from == "Anywhere" || row.way == "IN" && wish.who.is_some_and(|(who, _)| crew_base::nft::within(who, &row.from));
+        if !place || !about || row.way != way || !others.contains(&&row.how[..]) {
             return false;
         }
         let (Some(ports), false) = (ports, row.to == "Anywhere") else { return row.to == "Anywhere" };
@@ -649,9 +662,29 @@ fn add_firewalld(h: &Helper, wish: &Wish) -> Step {
         return h.end(WRONG, "Refused: firewalld has no rule for everything from everybody. That is what the usual answer of a zone is for.");
     }
     let mut gone = vec![];
-    for zone in zones.iter().filter(|_| wish.how == "limit") {
+    for zone in zones.iter().filter(|_| lets) {
         for kept in [false, true].into_iter().filter(|kept| wish.kept || !kept) {
-            gone.extend(unlimited(h, zone, wish, kept)?.into_iter().map(|rule| (zone, kept, rule)));
+            let rich = h.ask(&firewall_cmd(kept, &[&format!("--zone={zone}"), "--list-rich-rules"])).text();
+            for rule in rich.lines().map(str::trim) {
+                let same = parts.iter().any(|(_, part)| rule == format!("rule{who}{part} accept"));
+                match rich_about(rule, wish) {
+                    Some(Rich::Blocks) => {
+                        let text = format!(
+                            "Refused: a rule of the zone {zone} blocks this, and such a rule goes before all that let something in. Remove it first: {rule}"
+                        );
+                        return h.end(ended::FAILED, text);
+                    }
+                    Some(Rich::Lets) if wish.how == "limit" && same => gone.push((zone, kept, format!("rich-rule={rule}"))),
+                    Some(Rich::Lets) if wish.how == "limit" => {
+                        let text = format!("Refused: a rule of the zone {zone} lets this in without a limit. Remove it first: {rule}");
+                        return h.end(ended::FAILED, text);
+                    }
+                    _ => {}
+                }
+            }
+            if wish.how == "limit" {
+                gone.extend(unlimited(h, zone, wish, kept)?.into_iter().map(|rule| (zone, kept, rule)));
+            }
         }
     }
     if wish.card.is_none() {
@@ -677,6 +710,49 @@ fn range(text: &str) -> Option<(u16, u16, &str)> {
     let (ports, protocol) = text.split_once('/')?;
     let (first, last) = ports.split_once('-').unwrap_or((ports, ports));
     Some((first.parse().ok()?, last.parse().ok()?, protocol))
+}
+
+/// What a rich rule does.
+enum Rich {
+    Lets,
+    Blocks,
+}
+
+/// Does this rich rule decide about all that the user wants to let in? "rule family="ipv4" source address="192.0.2.0/24" port port="22"
+/// protocol="tcp" accept". One with something else in it is passed over: it can be about less.
+fn rich_about(rule: &str, wish: &Wish) -> Option<Rich> {
+    let mut rest = rule.strip_prefix("rule")?.trim();
+    let mut take = |name: &str| {
+        let (value, more) = rest.strip_prefix(name)?.strip_prefix("=\"")?.split_once('"')?;
+        rest = more.trim_start();
+        Some(value.to_string())
+    };
+    let kind = take("family");
+    let from = take("source address");
+    let service = take("service name");
+    let (port, protocol) = (take("port port"), take("protocol"));
+    let does = match rest {
+        "accept" => Rich::Lets,
+        _ if rest == "drop" || rest == "reject" || rest.starts_with("reject type") && !rest.contains(" limit ") => Rich::Blocks,
+        _ => return None,
+    };
+    let kind = kind.is_none_or(|kind| wish.who.is_some_and(|(_, who)| who == kind));
+    let from = from.is_none_or(|from| wish.who.is_some_and(|(who, _)| crew_base::nft::within(who, &from)));
+    let what = match &wish.what {
+        _ if service.is_none() && port.is_none() => protocol.is_none(),
+        What::Service(name) => service.as_deref() == Some(name),
+        What::Ports(all) => {
+            let theirs = port.zip(protocol).map(|(port, protocol)| format!("{port}/{protocol}"));
+            let its = theirs.as_deref().and_then(range);
+            let within = |wanted: &Port| {
+                let wanted = format!("{}/{}", wanted.ports, wanted.protocol);
+                its.zip(range(&wanted)).is_some_and(|(a, b)| a.2 == b.2 && a.0 <= b.0 && b.1 <= a.1)
+            };
+            all.iter().any(within)
+        }
+        What::All | What::App(_) => false,
+    };
+    (kind && from && what).then_some(does)
 }
 
 /// The plain rules of a zone that let the same in as often as it likes, such as "service=ssh" for port 22. They have to go, or a limit does nothing.
@@ -907,8 +983,11 @@ mod tests {
         assert_eq!(does(&b, "firewall-on"), (Ok(()), "UFW --force enable\nDID enable --now ufw.service\nufw is on.\n".into()));
         firewalld(&b);
         assert_eq!(does(&b, "firewall-on"), (Ok(()), "DID enable --now firewalld.service\nfirewalld is on. Its zone: public\n".into()));
-        // with both here, the one that has settings
+        // with both here, the one that has settings, but never two of them
         b.pc.put("/etc/ufw/ufw.conf", "");
+        let (end, said) = does(&b, "firewall-on");
+        assert!(end == Err(ended::FAILED) && said.starts_with("Refused: firewalld is on already"), "{said}");
+        b.program("firewall-cmd", "exit 252");
         assert_eq!(does(&b, "firewall-on"), (Ok(()), "UFW --force enable\nDID enable --now ufw.service\nufw is on.\n".into()));
         b.program("systemctl", "case \"$*\" in *tables*|*netfilter*|*shorewall*|is-enabled*) exit 3 ;; enable*) exit 1 ;; esac");
         assert_eq!(does(&b, "firewall-on"), (Err(ended::FAILED), "UFW --force enable\n".into()));
@@ -1049,6 +1128,17 @@ mod tests {
             ("allow in tcp:443 any any", "insert 7 allow"),
             ("allow in any 10.0.0.1 any", "allow"),
             ("limit in app=T3BlblNTSA== any any", "insert 2 limit"),
+            ("allow in tcp:22 192.0.2.7 any", "insert 1 allow"),
+            ("allow in tcp:22 192.0.2.0/24 any", "allow"),
+        ] {
+            assert_eq!(place(words), first, "{words}");
+        }
+        rows("[ 1] 22/tcp                     ALLOW IN    192.168.1.0/24\n[ 2] 3389                       DENY IN     192.168.0.0/16\n");
+        for (words, first) in [
+            ("limit in tcp:22 192.168.1.0/24 any", "insert 1 limit"),
+            ("limit in tcp:22 192.168.1.9 any", "insert 1 limit"),
+            ("limit in tcp:22 any any", "limit"),
+            ("allow in tcp:3389 192.168.1.0/24 any", "insert 2 allow"),
         ] {
             assert_eq!(place(words), first, "{words}");
         }
@@ -1096,6 +1186,41 @@ mod tests {
         assert_eq!(does(&b, "firewall rule deny in any 192.0.2.7 any kept").1, "DID deny in from 192.0.2.7 to any\n");
     }
 
+    /// Rules in the rich language that already decide about the same.
+    #[test]
+    fn rich_rules_of_firewalld_that_are_there() {
+        let b = Bench::new();
+        let with = |rich: &str| {
+            let script = "case \"$*\" in --state) ;; --get-active-zones) printf 'home\\n  interfaces: eth0\\n' ;; *--list-rich-rules) echo 'RICH' ;; \
+                          *--list-*|*--info-*) ;; *) echo \"DID $*\" ;; esac";
+            b.program("firewall-cmd", &script.replace("RICH", rich));
+        };
+        let own = "rule family=\"ipv4\" source address=\"192.168.1.0/24\" port port=\"3389\" protocol=\"tcp\" accept";
+        with(own);
+        let limit = "firewall rule limit in tcp:3389 192.168.1.0/24 any now";
+        let (end, said) = does(&b, limit);
+        assert_eq!(end, Ok(()));
+        assert!(
+            said.ends_with(&format!("DID --zone=home --add-rich-rule={own} limit value=\"6/m\"\nDID --zone=home --remove-rich-rule={own}\n")),
+            "{said}"
+        );
+        for (there, words, does_it) in [
+            (own.replace("192.168.1.0/24", "192.168.0.0/16"), limit, false),
+            (own.replace("3389", "3000-4000"), limit, false),
+            (own.replace("192.168.1.0/24", "10.0.0.0/8"), limit, true),
+            (own.replace("accept", "accept limit value=\"6/m\""), limit, true),
+            (own.replace("accept", "drop"), limit, false),
+            (own.replace("accept", "reject type=\"tcp-reset\""), "firewall rule allow in tcp:3389 192.168.1.7 any now", false),
+            (own.replace("accept", "drop"), "firewall rule allow in tcp:3389 any any now", true),
+            (own.replace("accept", "drop"), "firewall rule deny in tcp:3389 192.168.1.7 any now", true),
+        ] {
+            with(&there);
+            let (end, said) = does(&b, words);
+            assert_eq!((end.is_ok(), said.contains("DID")), (does_it, does_it), "{there}: {said}");
+            assert!(does_it || said.contains(&there), "{said}");
+        }
+    }
+
     #[test]
     fn rules_for_firewalld() {
         let b = Bench::new();
@@ -1133,7 +1258,8 @@ mod tests {
                 "limit in tcp:8005 any any now",
                 "the rule for the ports 8000-8010/tcp of the zone home lets this in without a limit, and other ports, too",
             ),
-            ("limit in tcp:22 192.168.1.0/24 any kept", "already lets this in from everywhere"),
+            ("limit in tcp:22 fe80::/10 any kept", "already lets this in from everywhere"),
+            ("limit in tcp:22 192.168.1.0/24 any kept", "lets this in without a limit. Remove it first: rule family=\"ipv4\" accept"),
         ] {
             let (end, said) = add(words);
             assert!(end == Err(ended::FAILED) && said.contains(why) && !said.contains("DID"), "{said}");

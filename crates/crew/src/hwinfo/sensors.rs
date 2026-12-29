@@ -80,6 +80,8 @@ pub struct Sensors {
     /// Cards that could turn themselves off and had nothing to do: when each was asked, and what it said.
     idle: HashMap<PathBuf, (f64, Vec<Sensor>)>,
     cards: nvml::Cards,
+    /// What each of those is called here: its address, its name, and its number among those with this name.
+    called: BTreeMap<String, (String, usize)>,
 }
 
 /// How long such a card is left alone, in seconds.
@@ -196,6 +198,18 @@ impl Sensors {
         let mut used: HashMap<String, usize> = HashMap::new();
         for h in folder(&pc.path("/sys/class/hwmon")) {
             let chip = text(&h.join("name"));
+            // each has its number, also while one before it isn't asked
+            let mut group = if matches!(chip.as_str(), "nvme" | "drivetemp") {
+                let model = Some(text(&h.join("device/model"))).filter(|m| !m.is_empty());
+                real(h.join("device")).and_then(|place| drives.get(&place).cloned()).or(model).unwrap_or("Drive".into())
+            } else {
+                group_of(&chip, &h)
+            };
+            let n = used.entry(group.clone()).or_default();
+            *n += 1;
+            if *n > 1 {
+                group = format!("{group} {n}");
+            }
             let graphics = matches!(chip.as_str(), "amdgpu" | "radeon" | "nouveau" | "xe" | "i915");
             if graphics && !matches!(text(&h.join("device/power/runtime_status")).as_str(), "active" | "unsupported" | "") {
                 continue; // it is off to save power, and a question would turn it on
@@ -208,17 +222,6 @@ impl Sensors {
             let rests = graphics && may_turn_off(&h.join("device")) && number(&h.join("device/gpu_busy_percent")).is_none_or(|busy| busy == 0);
             let start = out.len();
             let spins = chip == "drivetemp" && folder(&h.join("device/block")).iter().any(|b| text(&b.join("queue/rotational")) != "0");
-            let mut group = if matches!(chip.as_str(), "nvme" | "drivetemp") {
-                let model = Some(text(&h.join("device/model"))).filter(|m| !m.is_empty());
-                real(h.join("device")).and_then(|place| drives.get(&place).cloned()).or(model).unwrap_or("Drive".into())
-            } else {
-                group_of(&chip, &h)
-            };
-            let n = used.entry(group.clone()).or_default();
-            *n += 1;
-            if *n > 1 {
-                group = format!("{group} {n}");
-            }
             for f in folder(&h) {
                 let file = name_of(&f);
                 let Some((kind, n, end)) = measured(&file) else { continue };
@@ -256,10 +259,10 @@ impl Sensors {
 
     fn nvidia(&mut self, pc: &Pc) -> Vec<Sensor> {
         let mut out = vec![];
-        let mut used: HashMap<String, usize> = HashMap::new();
         for card in self.cards.read(pc) {
-            let n = used.entry(card.name.clone()).or_default();
-            *n += 1;
+            // one that sleeps isn't in the list, and must not give its name to another one
+            let same = self.called.values().filter(|(name, _)| *name == card.name).count();
+            let (_, n) = self.called.entry(card.address.clone()).or_insert_with(|| (card.name.clone(), same + 1));
             let group = if *n > 1 { format!("{} {n}", card.name) } else { card.name.clone() };
             let whole = |n: Option<u32>| n.map(f64::from);
             let mut rows: Vec<(String, Option<f64>, &'static str)> = vec![("Temperature".into(), whole(card.heat), "°C")];

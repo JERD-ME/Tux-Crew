@@ -89,6 +89,8 @@ pub struct Source {
     pub remove: Option<String>,
     /// How many sources go with it, because all of them stand in one file. 1: only this one.
     pub together: usize,
+    /// Is one of them not checked?
+    pub loose: bool,
     /// What was installed from it, as far as that keeps it from being removed.
     pub used: usize,
 }
@@ -111,6 +113,7 @@ impl Source {
             switch: None,
             remove: None,
             together: 1,
+            loose: false,
             used: 0,
         }
     }
@@ -217,7 +220,8 @@ pub fn sections(text: &str) -> Vec<(String, HashMap<String, String>)> {
     let mut found: Vec<(String, HashMap<String, String>)> = vec![];
     let mut last = String::new();
     for line in text.lines().filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with(['#', ';'])) {
-        if let Some(name) = line.trim().strip_prefix('[').and_then(|rest| rest.strip_suffix(']')) {
+        let head = line.trim().strip_prefix('[').and_then(|rest| rest.split_once(']'));
+        if let Some((name, _)) = head.filter(|(_, rest)| rest.is_empty() || rest.trim_start().starts_with(['#', ';'])) {
             found.push((name.into(), HashMap::new()));
             last.clear();
             continue;
@@ -360,8 +364,8 @@ pub fn apt(pc: &Pc) -> Vec<Source> {
             let switch = whole.then(|| format!("source apt {} {id}", if on { "off" } else { "on" }));
             // not somebody else's together with those of the distribution
             let alike = here.iter().all(|s| s.ours) || !here.iter().any(|s| s.ours);
-            let together = here.len();
-            here = here.into_iter().map(|s| Source { switch: switch.clone(), together, ..s }).collect();
+            let (together, loose) = (here.len(), here.iter().any(|s| !s.checked));
+            here = here.into_iter().map(|s| Source { switch: switch.clone(), together, loose, ..s }).collect();
             if alike {
                 here = here.into_iter().map(Source::removable).collect();
             }

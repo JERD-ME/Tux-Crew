@@ -123,9 +123,12 @@ impl Clocks {
             return Next::Say(why);
         }
         let mut note = tr!("It runs this with your own rights, without asking:\n{command}", command = new.command.trim());
-        if often == Often::Start && !cron {
+        if !cron {
             note += "\n\n";
-            note += &tr!("It also runs once right away if you have been signed in for more than a minute.");
+            note += &match often {
+                Often::Start => tr!("It also runs once right away if you have been signed in for more than a minute."),
+                _ => tr!("It only runs while you are signed in. What it missed, it does at the next login."),
+            };
         }
         let title = tr!("Make the job {name}", name = new.name.trim());
         own_step("timer-new", title, note, timers::add(new))

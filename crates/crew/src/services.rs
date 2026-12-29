@@ -505,6 +505,11 @@ pub fn warning(service: &Service, what: Do) -> Option<String> {
         } else if what == Do::Start && service.starts == Starts::WhenNeeded {
             found.push(tr!("The system starts this by itself when it is needed. Starting it by hand is seldom useful."));
         }
+    } else if what == Do::Disable {
+        // it goes on until then
+        let lost =
+            if is_desktop(name) { Some(tr!("Parts of your desktop can be missing, or you can't sign in to it any more.")) } else { without(name) };
+        found.extend(lost.map(|text| tr!("From the next start on: {text}", text)));
     } else {
         found.extend(without(name));
         if !service.triggers.is_empty() && matches!(what, Do::Stop | Do::Force) {
@@ -958,6 +963,9 @@ mod tests {
             for what in [Do::Stop, Do::Disable] {
                 assert!(warning(&service(unit, "active", &[]), what).unwrap().contains(words), "{unit}");
             }
+            // it goes on until the next start
+            let later = warning(&service(unit, "active", &[]), Do::Disable).unwrap();
+            assert!(later.starts_with("From the next start on: ") && !later.contains("Save your work"), "{later}");
         }
         assert_eq!(warning(&service("cups.service", "active", &[]), Do::Stop), None);
         assert!(warning(&service("sshd.service", "inactive", &[]), Do::Start).unwrap().contains("network"));

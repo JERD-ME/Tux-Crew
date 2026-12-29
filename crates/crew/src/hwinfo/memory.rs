@@ -302,7 +302,12 @@ pub fn memory_pages(pc: &Pc, facts: &Facts) -> Vec<Page> {
         chips.sections.extend(ddr4_chip(&raw).into_iter().map(|part| Section { title: format!("Module {at}: {}", part.title), ..part }));
     }
     if chips.sections.is_empty() {
-        let why = word!("Not available: the driver for the modules' own chips isn't active on this PC");
+        let newer = pc.list("/sys/bus/i2c/drivers/spd5118").iter().any(|chip| module_number(chip).is_some());
+        let why = if newer {
+            word!("Not available: this app can only read the profiles of DDR4 modules")
+        } else {
+            word!("Not available: the driver for the modules' own chips isn't active on this PC")
+        };
         chips.section("Rated speeds and timings").add("Profiles", why);
     }
     pages.push(chips);

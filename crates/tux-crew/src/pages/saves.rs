@@ -175,7 +175,7 @@ impl Tool for Games {
             let (mut things, mut none, mut seen) = (vec![], vec![], Seen { place: place.clone(), ..Seen::default() });
             for game in &games {
                 let copies = there.as_ref().map(|place| saves::copies(place, game)).unwrap_or_default();
-                let state = saves::state(game, copies.first(), &open);
+                let state = saves::state(game, &copies, &open);
                 match state {
                     State::Nothing if copies.is_empty() => {
                         if game.installed {
@@ -190,7 +190,8 @@ impl Tool for Games {
                 things.push(line(game, copies, state, place.is_some() && there.is_none()));
             }
             // those of another PC, or of a game that is gone with all its files
-            for copy in there.as_ref().map(|place| saves::list(place)).unwrap_or_default() {
+            for copies in there.as_ref().map(|place| saves::list(place)).unwrap_or_default() {
+                let copy = &copies[0];
                 if games.iter().all(|game| game.id != copy.id) {
                     let cells = [copy.name.clone(), String::new(), String::new(), copy.day.clone()];
                     let other = games.iter().any(|game| game.number == copy.number && game.installed);
@@ -200,7 +201,7 @@ impl Tool for Games {
                         tr!("It has copies, but isn't on this PC. Install it in Steam and start it once. Then you can bring its saves back.")
                     };
                     let id = copy.id.clone();
-                    let item = Item { id: id.clone(), name: copy.name.clone(), copies: vec![copy] };
+                    let item = Item { id: id.clone(), name: copy.name.clone(), copies };
                     things.push(Thing::new(id, cells).more(more).can(item, vec![Act::Back, Act::Open]));
                 }
             }

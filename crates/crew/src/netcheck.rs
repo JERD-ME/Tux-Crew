@@ -125,6 +125,16 @@ fn routes(pc: &Pc) -> Vec<Route> {
     found
 }
 
+/// The cards that lead to the internet, without tunnels.
+pub fn ways_out(pc: &Pc) -> Vec<String> {
+    routes(pc).into_iter().map(|way| way.card).filter(|card| !is_tunnel(pc, card)).collect()
+}
+
+/// The routers that they lead to.
+pub fn routers(pc: &Pc) -> Vec<IpAddr> {
+    routes(pc).into_iter().filter(|way| !is_tunnel(pc, &way.card)).filter_map(|way| way.gateway).collect()
+}
+
 /// A tunnel, such as that of a VPN.
 fn is_tunnel(pc: &Pc, card: &str) -> bool {
     let at = pc.path("/sys/class/net").join(card);

@@ -56,6 +56,8 @@ pub const TOOLS: &[Tool] = &[
     offered(tool("rclone", &["rclone"], "BACKUPS")),
     tool("NetworkManager", &["nmcli"], "NETWORK"),
     tool("ModemManager", &["mmcli"], "MOBILE MODEM"),
+    tool("Nmap", &["nmap"], "DEVICES & PORTS"),
+    tool("Ncat", &["ncat"], "DEVICES & PORTS"),
     tool("BlueZ", &["bluetoothctl"], "BLUETOOTH"),
     tool("CUPS", &["lpstat"], "PRINTERS"),
     tool("chrony", &["chronyc"], "DATE & TIME"),

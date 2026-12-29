@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use crate::base64;
 use crate::hwinfo::kernel::{Known, PROTECTION, SPEED, below, private};
 use crate::pc::Pc;
-use crate::step::Fix;
+use crate::step::{self, Fix};
 use crate::sysctl::{self, Ours};
 use crate::{tr, words};
 
@@ -161,6 +161,9 @@ fn about(s: &Setting, value: &str, kept: bool) -> (String, bool) {
     if let Some(other) = sysctl::pair(&s.place).filter(|_| s.now != value) {
         note.push(tr!("Only one of the two counts, so the kernel sets {name} to 0 with it.", name = sysctl::name(other)));
     }
+    if s.now != value && sysctl::for_all_cards(&s.place).is_some() {
+        note.push(tr!("The kernel gives this value to every network card, and so does putting it back later."));
+    }
     if one_way {
         note.push(tr!("The kernel doesn't go back from this value until the PC is started again."));
     } else if s.now != value && !sysctl::is_harmless(&s.place, value) {
@@ -178,14 +181,18 @@ pub fn set(s: &Setting, value: &str, kept: bool) -> Fix {
     let (note, grave) = about(s, value, kept);
     let id = format!("{ACTION} set {} {} {}", s.name(), base64::encode(value.as_bytes()), if kept { "kept" } else { "now" });
     let title = tr!("Set {name} to {value}", name = s.name(), value = s.worded(value));
-    Fix { record: "tool".into(), grave, ..Fix::admin(id, title, note) }
+    Fix { record: "tool".into(), partly: step::in_part(), grave, ..Fix::admin(id, title, note) }
 }
 
 /// None: it wasn't changed here.
 pub fn back(s: &Setting) -> Option<Fix> {
     let ours = s.ours.as_ref()?;
     let step = |note: String| {
-        Some(Fix { record: "tool".into(), ..Fix::admin(format!("{ACTION} back {}", s.name()), tr!("Put {name} back", name = s.name()), note) })
+        Some(Fix {
+            record: "tool".into(),
+            partly: step::in_part(),
+            ..Fix::admin(format!("{ACTION} back {}", s.name()), tr!("Put {name} back", name = s.name()), note)
+        })
     };
     if !s.there {
         return step(tr!("This kernel doesn't have it, so only the line for it is taken out of the file."));

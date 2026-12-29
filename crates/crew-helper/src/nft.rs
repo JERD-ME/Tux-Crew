@@ -230,8 +230,11 @@ impl Helper {
         let text = std::fs::read(self.pc.path(&path)).ok().map(|text| String::from_utf8_lossy(&text).into_owned());
         let mut start = Start { path, text, tables: vec![], others: vec![], wrong: String::new() };
         if start.text.is_some() {
+            // one of the user can have a rule of iptables or of a program in it by now. Then it is left alone at work, and stays in the file as it is
+            let live = self.nft_rules().unwrap_or_default();
+            let shared = |t: &Table| find(&live, t).is_some_and(|now| now.taken);
             match self.nft_loaded(&start.path) {
-                Ok(tables) => (start.others, start.tables) = tables.into_iter().partition(|t| t.taken),
+                Ok(tables) => (start.others, start.tables) = tables.into_iter().partition(|t| t.taken || shared(t)),
                 Err(why) => start.wrong = why,
             }
         }
@@ -270,6 +273,15 @@ impl Helper {
             Ok(all) => Ok(all.into_iter().filter(|t| !t.taken && find(&start.tables, t).is_some()).collect()),
             Err(why) => self.end(ended::FAILED, why),
         }
+    }
+
+    /// Firewalls of nftables at work that aren't in the start file, as "inet mine". Somebody has loaded them by hand or with a program of their own.
+    pub fn nft_strangers(&self) -> Vec<String> {
+        if !self.have("nft") {
+            return vec![];
+        }
+        let all = self.nft_rules().unwrap_or_default();
+        all.iter().filter(|t| t.is_firewall()).map(|t| format!("{} {}", t.family, t.name)).collect()
     }
 
     /// Does a table of the user decide here what comes in or goes out?
@@ -506,7 +518,7 @@ fn usual(h: &Helper, own: &[Table], words: &[&str]) -> Result<(String, Vec<Strin
             if sees.contains(&"inet") || sees.contains(&family) {
                 continue;
             }
-            let Some(table) = ["inet", family].into_iter().find_map(|kind| own.iter().find(|t| t.family == kind)) else {
+            let Some(table) = [family, "inet"].into_iter().find_map(|kind| own.iter().find(|t| t.family == kind)) else {
                 lines.push(format!("! {family}")); // it stays open there
                 continue;
             };
@@ -514,7 +526,10 @@ fn usual(h: &Helper, own: &[Table], words: &[&str]) -> Result<(String, Vec<Strin
             let (chain, name) = new_chain(table, hook, drops);
             script += &chain;
             lines.extend([place(table, &name), format!("+ policy {policy}")]);
-            for text in nft::basics(table, &Chain::default(), hook == "output") {
+            // it sees both kinds of address, and another chain decides about one of them already
+            let other = if family == "ip" { ("ip6", "meta nfproto ipv6 accept") } else { ("ip", "meta nfproto ipv4 accept") };
+            let passes = (table.family == "inet" && sees.contains(&other.0)).then_some(other.1);
+            for text in passes.into_iter().chain(nft::basics(table, &Chain::default(), hook == "output")) {
                 put(&mut script, table, &name, None, text);
                 lines.push(format!("+ {text}"));
                 needs = true;
@@ -575,6 +590,35 @@ fn differs(old: Option<&Table>, new: &Table) -> Vec<String> {
         }
     }
     found
+}
+
+/// The cards that these rules name in a way that only works while the card is there: "iif" and "oif" in place of "iifname" and "oifname".
+fn needed_cards<'a>(text: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut found: Vec<String> = vec![];
+    for line in text {
+        let words: Vec<&str> = line.split([' ', '\t', ',']).filter(|word| !word.is_empty()).collect();
+        for (at, _) in words.iter().enumerate().filter(|(_, word)| ["iif", "oif"].contains(word)) {
+            let names =
+                words[at + 1..].iter().skip_while(|word| ["!=", "{"].contains(word)).map_while(|word| word.strip_prefix('"')?.strip_suffix('"'));
+            found.extend(names.filter(|name| *name != "lo").map(String::from));
+        }
+    }
+    found.sort();
+    found.dedup();
+    found
+}
+
+/// The same rules, but they also load when a card is missing by now.
+fn by_name(script: &str) -> String {
+    let line = |line: &str| {
+        let words = line.split(' ').map(|word| match word.trim_start() {
+            "iif" => word.replace("iif", "iifname"),
+            "oif" => word.replace("oif", "oifname"),
+            _ => word.into(),
+        });
+        words.collect::<Vec<_>>().join(" ")
+    };
+    script.lines().map(|text| line(text) + "\n").collect()
 }
 
 /// All tables of the user as they are in this list, and no others.
@@ -714,6 +758,14 @@ fn change(h: &Helper, start: &Start, words: &[&str], asked: Option<&Wish>) -> Re
     }
     let anew = then == Then::Save || then == Then::TurnOn && start.tables.is_empty();
     lines.extend((anew && start.brings_others()).then(|| "! includes".into()));
+    if then == Then::Save {
+        // the file is loaded before the network is there, and then nft takes none of it
+        let new = lines.iter().filter_map(|line| line.strip_prefix("+ "));
+        let there = needed_cards(start.tables.iter().chain(&start.others).flat_map(|t| t.text.lines()));
+        let cards =
+            needed_cards(own.iter().flat_map(|t| t.text.lines()).chain(new)).into_iter().filter(|card| !there.contains(card)).collect::<Vec<_>>();
+        lines.extend((!cards.is_empty()).then(|| format!("! cards {}", cards.join(", "))));
+    }
     lines.extend(careful);
     Ok(Change { script, back, lines, then })
 }
@@ -755,7 +807,8 @@ pub fn run(h: &mut Helper, words: &[&str], asked: Option<&Wish>) -> Step {
         h.nft_load(&script)?;
         h.say("The new rules are at work.");
         if !stays(h) {
-            if h.nft_load(&back).is_err() {
+            // a card that a rule names can be gone by now, such as that of a VPN
+            if h.nft_load(&back).is_err() && h.nft_load(&by_name(&back)).is_err() {
                 let next = match h.systemd_says("is-enabled", UNIT) {
                     true => "The next start of the PC loads them again.",
                     false => "They aren't loaded at the start of this PC either, so load them yourself.",
@@ -1173,8 +1226,9 @@ mod tests {
         assert_eq!(
             one("usual in=deny"),
             said(
-                "- policy accept\n+ policy drop\n+ meta l4proto ipv6-icmp accept\n! needs\n",
-                "chain I { policy drop; }\ninsert rule I handle 8 meta l4proto ipv6-icmp accept\n"
+                "- policy accept\n+ policy drop\n+ meta l4proto ipv6-icmp accept\n+ ip6 saddr fe80::/10 udp dport 546 accept\n! needs\n",
+                "chain I { policy drop; }\ninsert rule I handle 8 meta l4proto ipv6-icmp accept\n\
+                 insert rule I handle 8 ip6 saddr fe80::/10 udp dport 546 accept\n"
             )
         );
         let h = handle(8, ssh);
@@ -1201,6 +1255,46 @@ mod tests {
             let (list, end, ..) = tries(&b, words, "stay");
             assert_eq!((list.as_str(), end), (why, Err(ended::FAILED)), "{words}");
         }
+    }
+
+    /// Something has used iptables, and its rule went into a table of the user. The file must not lose that table with the next change.
+    #[test]
+    fn a_table_that_iptables_uses_as_well() {
+        let nat = |more: &str| {
+            format!(
+                "table ip nat {{ # handle 7\n\tchain postrouting {{ # handle 1\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n\t\tmasquerade # handle 2\n\t}}\n{more}}}\n"
+            )
+        };
+        let theirs = "\tchain POSTROUTING { # handle 3\n\t\ttype nat hook postrouting priority srcnat; policy accept;\n\t\toifname \"wg0\" masquerade # handle 4\n\t}\n";
+        let b = bench(&(RULES.to_string() + &nat(theirs)));
+        b.pc.put("/t/file", RULES.to_string() + &nat(""));
+        assert!((b.helper().act("look-firewall"), b.said()).1.contains(&format!("@@ start {FILE} same enabled\n")));
+        let (list, end, said, _) = tries(&b, "rule allow in tcp:80 any any kept", "stay");
+        assert_eq!((list.as_str(), end), ("@ inet filter input\n+ tcp dport 80 accept\n", Ok(())));
+        assert!(said.contains("What the file had for ip nat stays in it.\n"), "{said}");
+        let file = b.pc.word(FILE);
+        assert!(file.contains("\tchain postrouting {\n") && !file.contains("POSTROUTING"), "{file}");
+    }
+
+    /// The file is loaded before the network is there.
+    #[test]
+    fn a_card_that_can_be_missing() {
+        let rule = |text: &str, time: &str| format!("nft write inet filter input last {} {time}", base64::encode(text.as_bytes()));
+        let b = bench(RULES);
+        assert!(tries(&b, &rule("iif \"wg0\" accept", "kept"), "no").0.ends_with("+ iif \"wg0\" accept\n! cards wg0\n"));
+        for (text, time) in [("iif \"wg0\" accept", "now"), ("iifname \"wg0\" accept", "kept"), ("oif \"lo\" accept", "kept")] {
+            assert!(!tries(&b, &rule(text, time), "no").0.contains("! cards"), "{text}");
+        }
+        assert_eq!(needed_cards(["iif { \"a\", \"b\" } oif != \"c\" accept"].into_iter()), ["a", "b", "c"]);
+        // it went away while the new rules were on trial
+        let b = bench(&RULES.replace("iif \"lo\"", "iif \"wg0\""));
+        b.pc.put("/t/file", RULES.replace("iif \"lo\"", "iif \"wg0\""));
+        let nft = std::fs::read_to_string(b.bin().join("nft")).unwrap();
+        let gone = "'-f -') /bin/cat >now; if [ -e loaded ] && /bin/grep -q 'iif ' now; then exit 1; fi; /bin/cat now >>loaded; echo == >>loaded ;;";
+        b.program("nft", &nft.replace("'-f -') /bin/cat >>loaded; echo == >>loaded ;;", gone));
+        let (_, end, said, scripts) = tries(&b, "rule allow in tcp:80 any any now", "no");
+        assert!(end == Err(ended::STOPPED) && said.ends_with("The old rules are back.\n"), "{said}");
+        assert!(scripts[1].contains("\t\tiifname \"wg0\" accept\n"), "{scripts:?}");
     }
 
     /// The file itself makes a table with a name of iptables. At work it could be from iptables, but in the file it must not get lost.
@@ -1255,8 +1349,11 @@ mod tests {
         // what is for bridges isn't touched, and the other kind of address gets a chain of its own
         let more = "table arp filter { # handle 8\n\tchain input { # handle 1\n\t\ttype filter hook input priority filter; policy accept;\n\t}\n}\ntable ip6 mine { # handle 9\n}\n";
         let shut = "@ ip filter input\n- policy accept\n+ policy drop\n";
-        let new =
-            "@ ip6 mine input\n+ policy drop\n+ ct state established,related accept\n+ iif \"lo\" accept\n+ meta l4proto ipv6-icmp accept\n! needs\n";
+        let new = "@ ip6 mine input\n+ policy drop\n+ ct state established,related accept\n+ iif \"lo\" accept\n+ meta l4proto ipv6-icmp accept\n+ ip6 saddr fe80::/10 udp dport 546 accept\n! needs\n";
+        assert_eq!(see(&ip(more), "usual in=deny now"), format!("{shut}{new}"));
+        // in a table for both kinds, the other one goes on to its own chain
+        let more = "table inet mine { # handle 9\n}\n";
+        let new = new.replace("ip6 mine", "inet mine").replace("+ ct state", "+ meta nfproto ipv4 accept\n+ ct state");
         assert_eq!(see(&ip(more), "usual in=deny now"), format!("{shut}{new}"));
     }
 
@@ -1267,7 +1364,7 @@ mod tests {
             tries(&b, "usual in=deny out=deny now", "").0,
             format!(
                 "{PLACE}- policy accept\n+ policy drop\n+ ct state established,related accept\n+ meta l4proto ipv6-icmp accept\n\
-                 @ inet filter output\n+ policy drop\n+ ct state established,related accept\n+ oif \"lo\" accept\n+ meta l4proto ipv6-icmp accept\n\
+                 + ip6 saddr fe80::/10 udp dport 546 accept\n@ inet filter output\n+ policy drop\n+ ct state established,related accept\n+ oif \"lo\" accept\n+ meta l4proto ipv6-icmp accept\n\
                  ! needs\n"
             )
         );

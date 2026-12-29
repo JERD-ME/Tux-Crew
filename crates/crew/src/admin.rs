@@ -52,7 +52,7 @@ pub trait Admin: Send + Sync {
     fn start(&self, pc: &Pc) -> Result<(), Trouble>;
     /// Runs one action and says how it ended, as in `step::ended`.
     fn act(&self, pc: &Pc, action: &str, emit: &mut dyn Emit, news: News) -> Result<i32, Trouble>;
-    /// Asks the running action to stop. Only the disk scrub and downloads listen to this.
+    /// Asks the running action to stop. Those that can be stopped in the middle listen to this.
     fn cancel(&self);
     /// What the running action tries out can stay. Without this, it takes it back by itself.
     fn stay(&self) {}

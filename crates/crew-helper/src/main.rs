@@ -43,6 +43,7 @@ mod removals;
 mod rescue;
 mod run;
 mod sandboxes;
+mod scan;
 mod schedule;
 mod services;
 mod sources;

@@ -2691,6 +2691,7 @@ mod tests {
             marked: false,
             through: false,
             clean: false,
+            inside: vec![],
         };
         put(&pc, one.clone()).unwrap();
         made.expect(Mark::Info, &["Tux Crew is set up, but has never finished a backup"]);

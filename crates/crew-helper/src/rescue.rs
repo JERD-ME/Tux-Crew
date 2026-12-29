@@ -15,7 +15,7 @@ use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
 use nix::sys::signal::Signal;
 use nix::unistd::{Gid, Uid, setfsgid, setfsuid};
 
-use crate::erase::{emptied, held, taken, unmount, why};
+use crate::erase::{emptied, held, let_go, taken, why};
 use crate::helper::{CHANGED, Helper, Step, WRONG};
 use crate::own::Own;
 use crate::run::end_group;
@@ -70,7 +70,7 @@ fn source(h: &Helper, name: &str, mark: &str) -> Result<(Disk, File), i32> {
     if let Some(no @ (No::Used(_) | No::Swap | No::Held(_) | No::Raid(_))) = &from.no {
         return h.end(WRONG, format!("Refused: {}. A copy would not fit together.", why(no)));
     }
-    unmount(h, &from.places, &[])?;
+    let_go(h, &from.places)?; // it stays as it is, so the never-touch list has nothing against that
     let file = held(h, name, &from.number)?;
     Ok((from, file))
 }
@@ -101,6 +101,10 @@ fn as_user<T>(h: &Helper, work: impl FnOnce() -> T) -> T {
 
 fn file(h: &Helper, from: &Disk, path: &str) -> Result<Target, i32> {
     let real = h.pc.path(path);
+    let folder = real.parent().and_then(|folder| std::fs::canonicalize(folder).ok()).map(|folder| h.pc.shown(&folder));
+    if folder.is_some_and(|folder| disk::drives_of(&h.pc, &folder).contains(&from.drive)) {
+        return h.end(WRONG, "Refused: this folder is on the failing drive itself.");
+    }
     let id = format!("file {path}");
     let open = |new: bool| {
         let mut how = OpenOptions::new();
@@ -251,7 +255,8 @@ fn copy(h: &mut Helper, from: &Disk, held: &File, to: Target) -> Step {
         return h.end(ended::STOPPED, again);
     }
     if code != 0 || !synced {
-        return h.end(ended::FAILED, "The copy isn't complete. When the reason is gone, start the same copy again, and it goes on where it was.");
+        let again = "The copy isn't complete. When the reason is gone, start the same copy again, and it goes on where it was.";
+        return h.end(ended::FAILED, if name == "last.map" { "The copy isn't complete." } else { again });
     }
     let Some((bad, open)) = state else { return h.end(ended::FAILED, "The copy has ended, but its map can't be read.") };
     if bad + open == 0 {
@@ -334,6 +339,32 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_on_the_failing_drive_itself() {
+        let b = bench(GOOD);
+        // the home folders are in an encrypted part of it
+        made_up::drive(&b.pc, "sdb", "ata1", 60_062_500, 2);
+        for (file, text) in [("dev", "253:0\n"), ("dm/name", "luks-1\n"), ("slaves/sdb2/x", "")] {
+            b.pc.put(&format!("/sys/block/dm-0/{file}"), text);
+        }
+        made_up::mounts(&b.pc, &[("253:0", "/dev/mapper/luks-1", "/home")]);
+        let line = to_file(&b, "sdb1");
+        assert_eq!(b.helper().act(&line), Err(WRONG));
+        assert_eq!(b.said(), "Refused: this folder is on the failing drive itself.\n");
+        assert!(!b.pc.exists("/home/alex/old disk.img"));
+    }
+
+    /// It is only read, so the list of what has to stay has nothing against it.
+    #[test]
+    fn a_failing_drive_on_the_never_touch_list() {
+        let b = bench(GOOD);
+        made_up::mounts(&b.pc, &[("8:17", "/dev/sdb1", "/run/media/alex/Old")]);
+        b.pc.put("/run/media/alex/Old/x", "");
+        let mut h = b.helper();
+        h.never = crate::guard::Never::read(&crate::testing::words(&["f/run/media/alex/Old"]));
+        assert_eq!(h.act(&to_file(&b, "sdb")), Ok(()), "{}", b.said());
+    }
+
+    #[test]
     fn what_couldnt_be_read_is_tried_again() {
         let b = bench(BAD);
         assert_eq!(b.helper().act(&to_file(&b, "sdb")), Err(ended::PARTLY));
@@ -348,6 +379,19 @@ mod tests {
         b.said();
         assert_eq!(b.helper().act(&to_file(&b, "sdb")), Err(ended::PARTLY));
         assert!(!b.said().contains("This goes on"));
+    }
+
+    /// A drive that says nothing about itself can't be known again, so there is nothing to go on with.
+    #[test]
+    fn what_it_says_when_it_ends_early() {
+        let b = bench(BAD);
+        b.program("ddrescue", &format!("for x; do last=$x; done; printf '{BAD}' >$last; exit 1"));
+        assert_eq!(b.helper().act(&to_file(&b, "sdb")), Err(ended::FAILED));
+        assert!(b.said().ends_with("When the reason is gone, start the same copy again, and it goes on where it was.\n"));
+        std::fs::remove_file(b.pc.path("/home/alex/old disk.img")).unwrap();
+        std::fs::remove_file(b.pc.path("/run/udev/data/b8:16")).unwrap();
+        assert_eq!(b.helper().act(&to_file(&b, "sdb")), Err(ended::FAILED));
+        assert!(b.said().ends_with("The copy isn't complete.\n"));
     }
 
     #[test]

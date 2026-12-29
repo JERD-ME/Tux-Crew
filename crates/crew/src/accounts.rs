@@ -49,6 +49,8 @@ pub struct Person {
     pub home: String,
     pub shell: String,
     pub groups: BTreeSet<String>,
+    /// The one of these that belongs to the account itself. Nobody can be taken out of it.
+    pub main: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -167,6 +169,7 @@ pub fn people(passwd: &str, group: &str) -> Vec<Person> {
             home: shown(fields[5]),
             shell: shown(shell),
             groups: inside.get(fields[0]).cloned().unwrap_or_default().into_iter().chain(first.map(|name| shown(name))).collect(),
+            main: first.map(|name| shown(name)).unwrap_or_default(),
         })
     };
     let mut found: Vec<Person> = rows(passwd, 7).filter_map(person).collect();
@@ -206,6 +209,11 @@ fn member_of(group: &str) -> Person {
 
 /// Do the rules of sudo or doas give all rights to this person?
 pub fn may_do_everything(p: &Person, rules: &[Rule]) -> bool {
+    gives_everything(p, rules).is_some()
+}
+
+/// The first rule that does.
+pub fn gives_everything<'a>(p: &Person, rules: &'a [Rule]) -> Option<&'a Rule> {
     let is = |who: &str| is_named(p, who);
     // the last one that fits counts: "ALL, !ann" is all but one
     let is_meant = |r: &Rule| {
@@ -215,7 +223,7 @@ pub fn may_do_everything(p: &Person, rules: &[Rule]) -> bool {
         });
         fits.unwrap_or(false)
     };
-    rules.iter().any(|r| r.what == "ALL" && r.here && !r.asks_root(p) && is_meant(r))
+    rules.iter().find(|r| r.what == "ALL" && r.here && !r.asks_root(p) && is_meant(r))
 }
 
 /// The group whose members may administer the PC.
@@ -861,7 +869,8 @@ audio:x:63:
     #[test]
     fn who_may_do_everything() {
         let groups = ["ann", "staff"].map(String::from).into();
-        let ann = Person { name: "ann".into(), uid: 1001, full: String::new(), home: String::new(), shell: String::new(), groups };
+        let ann =
+            Person { name: "ann".into(), uid: 1001, full: String::new(), home: String::new(), shell: String::new(), groups, main: String::new() };
         for (text, all) in [
             ("ann ALL=(ALL) ALL", true),
             ("%staff ALL=(ALL:ALL) NOPASSWD: ALL", true),

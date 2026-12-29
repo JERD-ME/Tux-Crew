@@ -1,4 +1,4 @@
-# Tux Crew 1.2.1
+# Tux Crew 1.3
 
 Check-ups, cleanup, updates and hardware controls for Linux desktops, in one window and one file, without an installation. It shows what will happen and asks before it deletes, removes or installs anything.
 
@@ -37,7 +37,7 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops, in one win
 - **Startup**, timers and default apps. **Power** profiles, batteries and TLP.
 - **Drives:** mounting, self-tests, encryption (LUKS 2) and its passwords, and rescuing the data of a failing drive with ddrescue. **At each start** adds drives to fstab, and tries each line out before it stays. **RAID** with mdadm. **Server drives** with iSCSI.
 - **Write a USB stick** with the image of a Linux system, and compare it afterwards. Built-in drives are never offered.
-- **Connections:** Wi-Fi, VPN, encrypted DNS, VLANs, bonding, a network check, Bluetooth and printers. **Mobile modem:** the internet, text messages and the PIN of the SIM. **Date & Time.**
+- **Connections:** Wi-Fi, VPN, encrypted DNS, VLANs, bonding, a network check, Bluetooth and printers. **Devices & ports:** who is in the network and which ports are open, with nmap, and single ports, with ncat. **Mobile modem:** the internet, text messages and the PIN of the SIM. **Date & Time.**
 
 **On time**
 - **Schedule:** the steps you choose, daily, weekly or monthly, with one menu at the top for all of them. Off until you turn it on. **Profiles** run a set of steps under one name.
@@ -52,6 +52,6 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops, in one win
 
 **Good to know**
 - Make a backup of what you can't lose before you use it. What is deleted is gone.
-- Encryption, a new RAID, a USB stick and a rescued copy onto another drive erase whole drives. You are asked twice. The drive that the system runs from can't be encrypted afterwards, by no program.
-- It was tested almost only by automatic tests and in copies of 14 distros, not on many real PCs. The file for ARM ran only in an emulator, the page Gaming only with made-up files of Steam, no real USB stick was written yet, and RAID, encryption, rescue, iSCSI, VLANs and bonds ran in emulated PCs. Mobile modems were only tried with a made-up one. [What was tested and what wasn't](docs/manual.md#what-was-tested)
+- Encryption, a new RAID, a USB stick and a rescued copy onto another drive erase whole drives. You are asked twice. This app can't encrypt the drive that the system runs from. That is best chosen when Linux is installed.
+- It was tested mostly by automatic tests and in copies of 14 distros, not on many real PCs. The file for ARM ran only in an emulator, the page Gaming only with made-up files of Steam, no real USB stick was written yet, and RAID, encryption, rescue, iSCSI, VLANs and bonds ran in emulated PCs. Mobile modems were only tried with a made-up one. [What was tested and what wasn't](docs/manual.md#what-was-tested)
 - It runs on 64-bit systems with glibc 2.28 or newer. [Where it runs](README.md#where-it-runs)

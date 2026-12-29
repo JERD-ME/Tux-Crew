@@ -76,7 +76,8 @@ fn messages_and_networks() {
     rig.write("Text", "Thank you, it's fine");
     rig.picture("modem2");
     rig.press("Send…");
-    rig.asks("Send a text message to +15550111?");
+    rig.asks("Send a text message?");
+    assert!(rig.output().contains("It goes to +15550111."), "{}", rig.output());
     rig.answer("y");
     let all = last(&mut rig, &did);
     assert_eq!(
@@ -85,11 +86,17 @@ fn messages_and_networks() {
     );
     rig.choose("+15550111");
     rig.press("Delete the message…");
-    rig.asks("Delete the message of 2026-12-01 10:11, +15550111?");
+    rig.asks("Delete this message?");
+    assert!(rig.output().contains("The message of 2026-12-01 10:11, +15550111"), "{}", rig.output());
     rig.answer("y");
     rig.asks("Delete it for good?");
     rig.answer("y");
     assert!(last(&mut rig, &did).ends_with("--messaging-delete-sms=/org/freedesktop/ModemManager1/SMS/1"));
+    // who writes to whom isn't written down
+    for run in crew::history::runs(&rig.pc) {
+        let log = std::fs::read_to_string(&run.log).unwrap_or_default();
+        assert!(![&run.headline, &run.text, &log].iter().any(|text| text.contains("5550111") || text.contains("10:11")), "{run:?}\n{log}");
+    }
     rig.choose("Example LTE Stick");
     rig.press("2G to 5G…");
     rig.take("Networks to use", "4G");

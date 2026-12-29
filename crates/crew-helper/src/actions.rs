@@ -4,8 +4,8 @@
 use crate::helper::{Helper, Step};
 use crate::{
     accounts, busy, confine, containers, crashes, disks, drivers, earlier, encrypt, firewall, firmware, fstab, gear, goback, guard, installs, iscsi,
-    kernel, look, newsources, packages, points, printers, privacy, raid, removals, rescue, sandboxes, schedule, services, sources, sticks, uninstall,
-    updates, virus,
+    kernel, look, newsources, packages, points, printers, privacy, raid, removals, rescue, sandboxes, scan, schedule, services, sources, sticks,
+    uninstall, updates, virus,
 };
 
 pub struct Action {
@@ -119,6 +119,8 @@ const ACTIONS: &[Action] = &[
     Action::new("write-stick", sticks::write_stick).words(),
     Action::new(crew_base::fstab::ACTION, fstab::change).words(),
     Action::new("rescue", rescue::rescue).words(),
+    // other devices
+    Action::new(crew_base::scan::ACTION, scan::scan).words().free(),
     Action::new(crew_base::iscsi::ACTION, iscsi::iscsi).words(),
     Action::new(crew_base::iscsi::LOOK, iscsi::look).free(),
     Action::new("encrypt", encrypt::encrypt).words(),

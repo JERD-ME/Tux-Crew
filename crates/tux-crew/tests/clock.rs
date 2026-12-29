@@ -6,12 +6,16 @@ mod common;
 use common::{Rig, rig_with};
 
 fn page(ntp: &'static str) -> Rig {
+    page_in("America/Chicago", ntp)
+}
+
+fn page_in(zone: &'static str, ntp: &'static str) -> Rig {
     let mut rig = rig_with(
         move |pc| {
             pc.put("/run/systemd/system/x", "");
             pc.answers(move |cmd| {
                 Some(match cmd {
-                    ["timedatectl", "show"] => (0, format!("Timezone=America/Chicago\nLocalRTC=no\nCanNTP=yes\nNTP={ntp}\nNTPSynchronized=no\n")),
+                    ["timedatectl", "show"] => (0, format!("Timezone={zone}\nLocalRTC=no\nCanNTP=yes\nNTP={ntp}\nNTPSynchronized=no\n")),
                     ["timedatectl", "list-timezones"] => (0, "America/Chicago\nAmerica/New_York\nEurope/Berlin\nEurope/London\nUTC\n".into()),
                     ["timedatectl", ..] => (0, String::new()),
                     _ => return None,
@@ -49,6 +53,18 @@ fn another_time_zone() {
     rig.press("Use it");
     rig.asks("Change the time zone to Europe/London?");
     asked(&mut rig, "time zone Europe/London");
+}
+
+/// None of these is in the list.
+#[test]
+fn a_time_zone_without_a_region_or_with_an_old_name() {
+    for zone in ["CET", "Europe/Old_Town"] {
+        let mut rig = page_in(zone, "yes");
+        rig.choose(&format!("Time zone, {zone}"));
+        rig.press("Change the time zone…");
+        rig.press("Use it");
+        assert!(rig.sees("This time zone is in use already."), "{zone}");
+    }
 }
 
 /// It looks every ten seconds. Told each time, that would push everything else out of the live output.

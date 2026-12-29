@@ -69,6 +69,14 @@ impl Table {
         self.family == family && self.name == name
     }
 
+    /// It keeps out what it doesn't let in, and no program is known for it. So it is a firewall that somebody has set up here. iptables can have a
+    /// rule in the same table.
+    pub fn is_firewall(&self) -> bool {
+        let of_program =
+            OF_PROGRAMS.contains(&self.name.as_str()) || self.text.lines().any(|line| line.starts_with("\tflags") && line.contains("owner"));
+        !of_program && self.filters("input").any(|chain| !BUILT_IN.contains(&chain.name.as_str()) && shuts(self, chain))
+    }
+
     /// Chains that decide what may pass there.
     pub fn filters<'a>(&'a self, hook: &'a str) -> impl Iterator<Item = &'a Chain> {
         self.chains.iter().filter(move |c| c.base.as_ref().is_some_and(|b| b.kind == "filter" && b.hook == hook))
@@ -130,6 +138,12 @@ pub fn meet(one: &str, other: &str) -> bool {
     let ((a, kind), (b, other)) = (number(a), number(b));
     let rest = 128 - x.min(y);
     kind == other && (rest == 128 || a >> rest == b >> rest)
+}
+
+/// Is every address of this network in the other one, too?
+pub fn within(one: &str, other: &str) -> bool {
+    let (Some((_, narrow)), Some((_, wide))) = (network(one), network(other)) else { return false };
+    narrow >= wide && meet(one, other)
 }
 
 /// All tables with their chains and rules.
@@ -342,6 +356,11 @@ pub fn basics(table: &Table, chain: &Chain, out: bool) -> Vec<&'static str> {
     if table.family != "ip" && !lets_neighbours_in(table, chain, out) {
         found.push("meta l4proto ipv6-icmp accept");
     }
+    // the question for an address goes to all, so what comes back doesn't count as an answer
+    let gives_addresses = |text: &str| words(text).contains(&"546") || words(text).contains(&"dhcpv6-client");
+    if table.family != "ip" && !out && !is_let_in(table, chain, gives_addresses) {
+        found.push("ip6 saddr fe80::/10 udp dport 546 accept");
+    }
     found
 }
 
@@ -360,10 +379,15 @@ mod tests {
     fn a_narrow_rule_is_no_rule_for_all() {
         let answers = "ct state established,related accept";
         let (lo, find) = ("iif \"lo\" accept", "meta l4proto ipv6-icmp accept");
+        let address = "ip6 saddr fe80::/10 udp dport 546 accept";
         let needs = |rules: &[&str]| {
             let table = with(rules);
-            basics(&table, &table.chains[0], false)
+            let mut all = basics(&table, &table.chains[0], false);
+            assert_eq!(all.pop(), Some(address));
+            all
         };
+        let table = with(&[address]);
+        assert_eq!(basics(&table, &table.chains[0], false), [answers, lo, find]);
         assert_eq!(needs(&["tcp dport 22 ct state new,established accept", "ct state established tcp sport 443 accept"]), [answers, lo, find]);
         assert_eq!(needs(&["ct state { established, related } counter packets 5 bytes 9 accept comment \"x y\"", lo]), [find]);
         assert_eq!(needs(&["ct state vmap { established : accept, related : accept, invalid : drop }", lo]), [find]);
@@ -394,6 +418,39 @@ mod tests {
         ] {
             let table = with(&[rule]);
             assert_eq!(before_the_end(&table, &table.chains[0], None).is_some(), stops, "{rule}");
+        }
+    }
+
+    #[test]
+    fn a_firewall_that_somebody_has_set_up() {
+        let text = |table: &str, chain: &str, policy: &str| {
+            format!(
+                "table {table} {{ # handle 1\n\tchain {chain} {{ # handle 1\n\t\ttype filter hook input priority filter; policy {policy};\n\t}}\n}}\n"
+            )
+        };
+        for (table, chain, policy, is) in [
+            ("inet mine", "input", "drop", true),
+            ("inet mine", "input", "accept", false),
+            ("ip filter", "input", "drop", true),
+            ("ip filter", "INPUT", "drop", false),
+            ("inet firewalld", "input", "drop", false),
+        ] {
+            assert_eq!(read(&text(table, chain, policy))[0].is_firewall(), is, "{table} {chain} {policy}");
+        }
+    }
+
+    #[test]
+    fn a_network_in_another_one() {
+        for (one, other, is) in [
+            ("192.168.1.0/24", "192.168.0.0/16", true),
+            ("192.168.1.7", "192.168.1.0/24", true),
+            ("192.168.0.0/16", "192.168.1.0/24", false),
+            ("192.168.1.0/24", "192.168.1.0/24", true),
+            ("10.0.0.0/8", "192.168.1.0/24", false),
+            ("fe80::1", "192.168.1.0/24", false),
+            ("192.168.1.7", "Anywhere", false),
+        ] {
+            assert_eq!(within(one, other), is, "{one} in {other}");
         }
     }
 
@@ -553,8 +610,11 @@ table ip docker-bridges { # handle 12
         assert!(has(&[all, block], all, true) && !has(&["reject", all], all, true));
         // what is missing when all else is dropped
         let missing = |rules: &[&str]| basics(table, &chain(rules), false);
-        assert_eq!(missing(&[]), ["ct state established,related accept", "iif \"lo\" accept", "meta l4proto ipv6-icmp accept"]);
-        assert!(missing(&["ct state { established, related } accept", "iif \"lo\" accept", "meta l4proto { icmp, ipv6-icmp } accept"]).is_empty());
+        let lease = "ip6 saddr fe80::/10 udp dport 546 accept";
+        assert_eq!(missing(&[]), ["ct state established,related accept", "iif \"lo\" accept", "meta l4proto ipv6-icmp accept", lease]);
+        let all =
+            ["ct state { established, related } accept", "iif \"lo\" accept", "meta l4proto { icmp, ipv6-icmp } accept", "udp dport 546 accept"];
+        assert!(missing(&all).is_empty() && missing(&all[..3]) == [lease]);
         assert_eq!(basics(&Table { family: "ip".into(), ..Table::default() }, &chain(&["ct state established accept"]), true), ["oif \"lo\" accept"]);
     }
 

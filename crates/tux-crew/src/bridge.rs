@@ -9,7 +9,7 @@ use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -21,11 +21,11 @@ use crew::hwinfo::Screen;
 use crew::live::{self, Watch};
 use crew::pc::{Pc, Stopper};
 use crew::settings::Settings;
-use crew::step::{ended, verb};
+use crew::step::{Closing, Fix, ended, verb};
 use crew::system::System;
 use crew::text::date;
 use crew::typed::Typist;
-use crew::{instance, schedrun, sticks, tr};
+use crew::{instance, rescue, scan, schedrun, sticks, tr};
 use egui::Context;
 
 use crate::app::App;
@@ -68,8 +68,51 @@ pub struct Work {
     stop: Arc<AtomicBool>,
     /// Shows the commands. None: nobody wants to see them.
     shell: Option<Arc<Shell>>,
+    /// What a step printed since the window last had time for it.
+    printed: Arc<Mutex<Vec<String>>>,
 }
+
+fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
+    what.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Nobody reads more lines at once, and a package manager doesn't print so many.
+const MOST_PRINTED: usize = 1000;
+
+/// What becomes of a step when the window closes in the middle of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cut {
+    /// Its download was called off, so nothing is installed.
+    Cancelled,
+    Stopped,
+    /// It goes on without the window.
+    Finishes,
+}
+
 impl Work {
+    /// A step hears itself. Only one message about it is on its way to the window at a time, however fast it prints.
+    pub fn printed(&self, line: &str) {
+        let mut lines = lock(&self.printed);
+        if lines.len() < MOST_PRINTED {
+            lines.push(line.to_string());
+        }
+        if lines.len() > 1 {
+            return;
+        }
+        drop(lines);
+        let printed = self.printed.clone();
+        self.act(move |app| {
+            let lines = std::mem::take(&mut *lock(&printed));
+            let now = app.bridge.pc.steady();
+            if let Some(job) = &mut app.bridge.job {
+                job.heard = Instant::now();
+                if let Some(download) = &mut job.download {
+                    lines.iter().for_each(|line| download.line(line, now));
+                }
+            }
+        });
+    }
+
     /// What the next commands are for, in the live output. "": the step says that itself.
     pub fn heading(&self, text: &str) {
         if let Some(shell) = &self.shell {
@@ -209,9 +252,10 @@ pub struct Job {
     /// That step belongs to the helper, which finishes it without the window.
     pub root_step: bool,
     pub fix: String,
+    closing: Closing,
     pub stopper: Option<Stopper>,
     /// Writes the running steps into the history when the window closes.
-    cut_short: Option<Box<dyn Fn(&str, bool)>>,
+    cut_short: Option<Box<dyn Fn(&str, Cut)>>,
     thread: Option<JoinHandle<()>>,
 }
 impl Job {
@@ -222,9 +266,30 @@ impl Job {
     pub fn can_be_called_off(&self) -> bool {
         self.download.is_some() || self.loads
     }
+    /// The admin helper can stop this step in the middle.
+    fn hears_stop(&self) -> bool {
+        ["scrub", sticks::WRITE, rescue::RESCUE, scan::ACTION].contains(&verb(&self.fix)) || self.can_be_called_off()
+    }
+    fn cut(&self) -> Cut {
+        match self.closing {
+            _ if self.can_be_called_off() => Cut::Cancelled,
+            Closing::Finishes => Cut::Finishes,
+            Closing::Stops | Closing::Pauses => Cut::Stopped,
+        }
+    }
+    /// What closing the window would do now.
+    pub fn when_closed(&self) -> String {
+        match self.closing {
+            _ if self.can_be_called_off() => tr!("If you close now, the download is cancelled and nothing gets installed."),
+            Closing::Finishes => tr!("If you close now, the current step finishes in the background and the rest are skipped."),
+            Closing::Stops => tr!("If you close now, it is stopped."),
+            Closing::Pauses => tr!("If you close now, it is stopped. Start it again later, and it goes on from there."),
+        }
+    }
     /// From now on this step runs. The button may have been pressed a moment before.
-    pub fn follow(&mut self, stopper: Option<Stopper>) {
-        self.stopper = stopper;
+    pub fn follow(&mut self, fix: &Fix) {
+        self.fix.clone_from(&fix.id);
+        (self.root_step, self.closing, self.stopper) = (fix.root, fix.closing, fix.stop.clone());
         if let (true, Some(stopper)) = (self.stopping, &self.stopper) {
             stopper.stop();
         }
@@ -593,6 +658,7 @@ impl Bridge {
             changing: false,
             root_step: false,
             fix: String::new(),
+            closing: Closing::default(),
             stopper: None,
             cut_short: None,
             thread: None,
@@ -615,14 +681,15 @@ impl Bridge {
     pub fn leave(&mut self) {
         let Some(mut job) = self.job.take() else { return };
         job.stop.store(true, Ordering::SeqCst);
-        if job.can_be_called_off() {
+        let cut = job.cut();
+        if cut != Cut::Finishes {
             self.admin.cancel();
         }
         if let (true, true, Some(note)) = (job.changing, job.root_step, &job.cut_short) {
-            note(&job.fix, job.can_be_called_off());
+            note(&job.fix, cut);
         }
-        if let Some(stopper) = job.stopper.as_ref().filter(|_| ["virus-scan", "download-check"].contains(&&job.fix[..])) {
-            stopper.stop(); // it only reads, and can take hours
+        if let Some(stopper) = job.stopper.as_ref().filter(|_| cut == Cut::Stopped) {
+            stopper.stop();
         }
         if job.changing
             && !job.root_step
@@ -641,7 +708,15 @@ impl Bridge {
     fn elsewhere(&self, shell: Option<Shell>) -> Work {
         let shell = shell.map(Arc::new);
         let pc = self.pc.clone().typing(shell.clone().map(|shell| shell as Arc<dyn Typist>));
-        Work { pc, system: self.system.clone(), admin: self.admin.clone(), hand: self.hand.clone(), stop: Arc::default(), shell }
+        Work {
+            pc,
+            system: self.system.clone(),
+            admin: self.admin.clone(),
+            hand: self.hand.clone(),
+            stop: Arc::default(),
+            shell,
+            printed: Arc::default(),
+        }
     }
 
     /// The same for what a page looks up by itself, next to the job. It can't be stopped.
@@ -651,6 +726,19 @@ impl Bridge {
         done: impl FnOnce(&mut App, Result<T, String>) + Send + 'static,
     ) {
         self.beside(self.tells(), work, done);
+    }
+
+    /// The same for what writes something down: closing the window waits for it.
+    pub fn saves<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&Work) -> T + Send + 'static,
+        done: impl FnOnce(&mut App, Result<T, String>) + Send + 'static,
+    ) {
+        let there = self.elsewhere(self.tells().then(|| self.terminal.other_shell()));
+        self.finish_first(move || {
+            let result = there.whole(work);
+            there.act(move |app| done(app, result));
+        });
     }
 
     /// The same for what comes back every now and then. The live output says nothing about it.
@@ -774,8 +862,8 @@ impl Bridge {
         self.turn.is_some()
     }
 
-    /// What writes the running step down when the window closes. It hears which one that is, and whether a download was cancelled.
-    pub fn on_close(&mut self, note: impl Fn(&str, bool) + 'static) {
+    /// What writes the running step down when the window closes. It hears which one that is, and what becomes of it.
+    pub fn on_close(&mut self, note: impl Fn(&str, Cut) + 'static) {
         if let Some(job) = &mut self.job {
             job.cut_short = Some(Box::new(note));
         }
@@ -806,7 +894,7 @@ impl Bridge {
         let Some(job) = &mut self.job else { return };
         job.stop.store(true, Ordering::SeqCst);
         job.stopping = true;
-        if ["scrub", sticks::WRITE].contains(&verb(&job.fix)) || job.can_be_called_off() {
+        if job.hears_stop() {
             self.admin.cancel();
         }
         if let Some(stopper) = &job.stopper {
@@ -865,6 +953,9 @@ impl Bridge {
         let steady = self.pc.steady();
         let mut lines = vec![];
         let Some(job) = &mut self.job else { return };
+        if job.stopping && job.hears_stop() {
+            self.admin.cancel(); // the helper forgets one that comes before the step
+        }
         if let Some(download) = &job.download {
             if download.quiet(steady) && !job.told_quiet {
                 job.told_quiet = true;

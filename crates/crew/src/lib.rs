@@ -1,7 +1,9 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! What the app checks and what it can fix. No window code in here.
 
-pub use crew_base::{base64, boot, disk, files, fstab, goback, iscsi, names, pc, raid, secret, stick, sysctl, system, term, text, typed, units};
+pub use crew_base::{
+    base64, boot, disk, files, fstab, goback, iscsi, names, pc, raid, scan, secret, stick, sysctl, system, term, text, typed, units,
+};
 
 pub mod accounts;
 pub mod admin;
@@ -65,6 +67,7 @@ pub mod menuentry;
 pub mod modem;
 pub mod moving;
 pub mod netcheck;
+pub mod netscan;
 pub mod network;
 pub mod newapps;
 pub mod newpc;

@@ -762,7 +762,7 @@ fn cells(ui: &Ui, look: &Look, drawn: &mut Drawn, history: &History, part: &Part
         };
         let (x, y) = (n % across, n / across);
         let mut room = Rect::from_min_max(at(x, y), at(x + 1, y + 1) - vec2(5.0, 5.0)).round();
-        let words = format!("{n}: {}", load.words);
+        let words = format!("{}: {}", load.thread, load.words);
         if room.height() > look.line + 14.0 && widest <= room.width() {
             ui.painter().galley(room.min, letters(ui, &words, look.font(), look.shades.dim, room.width(), false), look.shades.dim);
             room.min.y += look.line;

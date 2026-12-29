@@ -66,6 +66,17 @@ pub struct Printing {
     pub printers: Vec<Printer>,
 }
 
+impl Printing {
+    /// Why something can be missing in it.
+    pub fn unsure(&self) -> Option<String> {
+        match () {
+            () if !self.runs => Some(tr!("The print service doesn't answer.")),
+            () if self.slow => Some(tr!("The print service didn't answer in time, so something can be missing in this list.")),
+            () => None,
+        }
+    }
+}
+
 pub fn any(pc: &Pc) -> bool {
     pc.have("lpstat")
 }
@@ -94,7 +105,9 @@ pub fn read(pc: &Pc) -> Printing {
         return Printing::default();
     }
     let said = answer(pc, &["lpstat", "-l", "-p"]);
-    let mut slow = said.is_none();
+    // without the list of those that are set up, nobody knows which ones aren't
+    let known = said.is_some();
+    let mut slow = !known;
     let mut printers = printers(&said.unwrap_or_default());
     let default = ask(pc, &["lpstat", "-d"]).lines().find_map(|line| Some(line.split_once("destination: ")?.1.trim().to_string()));
     let ways = ask(pc, &["lpstat", "-v"]);
@@ -102,10 +115,11 @@ pub fn read(pc: &Pc) -> Printing {
     let closed = ask(pc, &["lpstat", "-a"]);
     let closed: Vec<&str> = closed.lines().filter_map(|line| Some(line.split_once(" not accepting requests")?.0)).collect();
     let papers = papers(pc);
+    slow |= papers.is_none();
+    let papers = papers.unwrap_or_default();
     let near = answer(pc, &["lpstat", "-e"]);
     slow |= near.is_none();
-    // without the list of those that are set up, nobody knows which ones aren't
-    for name in near.filter(|_| !slow).unwrap_or_default().lines().map(str::trim).filter(|name| is_name(name)) {
+    for name in near.filter(|_| known).unwrap_or_default().lines().map(str::trim).filter(|name| is_name(name)) {
         if !printers.iter().any(|p| p.name == name) {
             printers.push(Printer { name: name.into(), state: State::Near, ..Printer::default() });
         }
@@ -169,9 +183,9 @@ fn printers(out: &str) -> Vec<Printer> {
     all
 }
 
-/// "office-12               alex              1024   Mon 01 Jan 2026 10:00:00 AM CET"
-fn papers(pc: &Pc) -> Vec<Paper> {
-    let out = ask(pc, &["lpstat", "-o"]);
+/// "office-12               alex              1024   Mon 01 Jan 2026 10:00:00 AM CET". None: it took too long.
+fn papers(pc: &Pc) -> Option<Vec<Paper>> {
+    let out = answer(pc, &["lpstat", "-o"])?;
     let me = pc.run_for(SOON, ["id", "-un"]).1;
     let titles = if out.trim().is_empty() || !pc.have("lpq") { HashMap::new() } else { titles(&ask(pc, &["lpq", "-a"])) };
     let one = |line: &str| {
@@ -189,7 +203,7 @@ fn papers(pc: &Pc) -> Vec<Paper> {
             title: titles.get(&number).cloned().unwrap_or_default(),
         })
     };
-    out.lines().filter(|line| !line.starts_with(char::is_whitespace)).filter_map(one).collect()
+    Some(out.lines().filter(|line| !line.starts_with(char::is_whitespace)).filter_map(one).collect())
 }
 
 /// "active  alex    12      Report.pdf                      1024 bytes"

@@ -182,7 +182,14 @@ pub fn removal(engine: Engine, kind: Kind, name: &str, ask: Ask) -> Vec<Vec<Stri
     let line = |words: &[&str]| words.iter().map(|w| w.to_string()).collect::<Vec<_>>();
     let me = engine.word();
     match kind {
-        Kind::Cache if engine == Engine::Docker => vec![line(&[me, "builder", "prune", "--all", "--force"])],
+        Kind::Cache if engine == Engine::Docker => {
+            // each context has a builder with its name. Another one can be chosen for builds, also one on another machine
+            let context = ask(&[me, "context", "show"]).1;
+            let context =
+                Some(context.trim()).filter(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)));
+            let builder = format!("BUILDX_BUILDER={}", context.unwrap_or("default"));
+            vec![line(&["env", &builder, me, "builder", "prune", "--all", "--force"])]
+        }
         Kind::Cache => vec![],
         Kind::Container | Kind::Volume => vec![line(&[me, kind.word(), "rm", name])],
         Kind::Image => {
@@ -283,7 +290,10 @@ mod tests {
             of(Engine::Docker, Kind::Image, "alpine:latest\nmy/app:1\n--force\n\n"),
             ["docker image rm alpine:latest", "docker image rm my/app:1"]
         );
-        assert_eq!(of(Engine::Docker, Kind::Cache, ""), ["docker builder prune --all --force"]); // that one only answers its question
+        // that one only answers its question. Another builder can be chosen, also one on another machine
+        assert_eq!(of(Engine::Docker, Kind::Cache, ""), ["env BUILDX_BUILDER=default docker builder prune --all --force"]);
+        let own = removal(Engine::Docker, Kind::Cache, "", &answers(&[("docker context show", true, "rootless\n")]));
+        assert_eq!(own.concat()[1], "BUILDX_BUILDER=rootless");
         assert!(of(Engine::Podman, Kind::Cache, "").is_empty());
     }
 

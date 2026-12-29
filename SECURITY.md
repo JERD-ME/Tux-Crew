@@ -37,7 +37,7 @@ For crashes, wrong texts and steps that don't work, a normal [issue](https://git
 
 - The window runs with your own rights. Don't start it with `sudo`.
 - Steps that need more go through the admin helper, a small program inside the app. Your system's password window (`pkexec`) starts it, and the app never sees that password.
-- The helper only takes words from a fixed list, never commands, and checks by itself what it is asked to do. Before it erases a drive, it looks again whether it is still the same one and whether the system uses it.
+- The helper only knows a fixed list of actions, never runs a command that it is given, and checks every name, address and value by itself. Before it erases a drive, it looks again whether it is still the same one and whether the system uses it.
 - Scheduled admin steps ask for your password each time, unless you choose "Run without asking". Then the administrator keeps a copy of the helper and the plan in places that your account can't change. There is no `sudo` rule and no polkit rule.
 
 What this can't do: a program that already runs under your account can change your files, and the app is one of them. Download it only from the [releases of this project](https://github.com/JERD-ME/Tux-Crew/releases), and compare it with `SHA256SUMS`. The checksum shows a damaged download, but not whether somebody got into the project's account.

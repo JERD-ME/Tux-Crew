@@ -190,6 +190,9 @@ fn compare(h: &mut Helper, image: &str, stick: &Stick, drive: &File, size: u64) 
     if ended.stopped {
         return h.end(ended::STOPPED, "The image was written, but it wasn't compared to its end.");
     }
+    if ended.code > 1 {
+        return h.end(ended::PARTLY, "The image was written, but it couldn't be compared with the drive.");
+    }
     if ended.code != 0 || !ended.first {
         let text = "What the drive gives back isn't what was written to it. It is broken, or smaller than it says. Don't rely on it.";
         return h.end(ended::FAILED, text);
@@ -339,6 +342,12 @@ mod tests {
         d.b.program("cmp", "echo '- /x differ: byte 5, line 1'; exit 1");
         assert_eq!(h.act(&d.line()), Err(ended::FAILED));
         assert!(d.b.said().contains("isn't what was written to it. It is broken"));
+        // the image is gone, for which the stick can do nothing
+        d.dd("");
+        d.b.program("cmp", "echo 'cmp: my linux.iso: No such file or directory' >&2; exit 2");
+        assert_eq!(h.act(&d.line()), Err(ended::PARTLY));
+        let said = d.b.said();
+        assert!(said.contains("No such file") && said.ends_with("The image was written, but it couldn't be compared with the drive.\n"), "{said}");
         // it can't take it
         let part = format!("echo ' 9 0 8 0 9 0 88 0 0 0 0' > {}", d.b.pc.path("/sys/block/sdb/stat").display());
         d.dd(&format!("{part}; echo 'dd: error writing: Input/output error' >&2; exit 1"));

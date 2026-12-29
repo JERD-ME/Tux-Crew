@@ -840,6 +840,10 @@ msgid "the text size and other choices of the page Settings"
 msgstr "la taille du texte et d'autres choix de la page Réglages"
 
 #: carry.rs
+msgid "no restore points before updates"
+msgstr "pas de points de restauration avant les mises à jour"
+
+#: carry.rs
 msgid "{n} entry for the never-touch list"
 msgid_plural "{n} entries for the never-touch list"
 msgstr[0] "{n} entrée pour la liste « Ne pas toucher »"
@@ -854,6 +858,10 @@ msgstr[1] "{n} profils"
 #: carry.rs
 msgid "the temperatures of the alerts"
 msgstr "les températures des alertes"
+
+#: carry.rs
+msgid "Language"
+msgstr "Langue"
 
 #: carry.rs
 msgid "Never touch"
@@ -1210,6 +1218,10 @@ msgstr ""
 "La page « Gestionnaire des tâches » montre pourquoi, sous Services, et peut les redémarrer."
 
 #: checks.rs
+msgid "What isn't on that page says why in a terminal, with commands like this one: {command}"
+msgstr "Ce qui n'est pas sur cette page dit pourquoi dans un terminal, avec des commandes comme celle-ci : {command}"
+
+#: checks.rs
 msgid "Startup items that failed, usually harmless:"
 msgstr "Éléments de démarrage en échec, généralement sans gravité :"
 
@@ -1306,12 +1318,20 @@ msgstr[0] "{n} mise à jour en attente"
 msgstr[1] "{n} mises à jour en attente"
 
 #: checks.rs
+msgid "Not known: the system last looked for updates {when}"
+msgstr "Inconnu : le système a cherché des mises à jour pour la dernière fois {when}"
+
+#: checks.rs
+msgid "The step \"Install system updates\" on the Check-up page looks for them."
+msgstr "L'étape « Installer les mises à jour du système » de la page « Contrôle » les recherche."
+
+#: checks.rs
 msgid "Up to date"
 msgstr "À jour"
 
 #: checks.rs
-msgid " as of the last time the system looked"
-msgstr " d'après la dernière vérification du système"
+msgid " as of the last time the system looked: {when}"
+msgstr " (selon la dernière recherche du système : {when})"
 
 #: checks.rs
 msgid ", and firmware updates are available"
@@ -1520,6 +1540,10 @@ msgstr[1] "{name} : {n} entrées sont toujours là, car elles sont épinglées o
 #: clipboard.rs
 msgid "This is about the first tab of {name}. What is in its other tabs stays."
 msgstr "Cela concerne le premier onglet de {name}. Ce qui est dans les autres onglets reste."
+
+#: clipboard.rs
+msgid "The history has changed since you looked, so nothing was deleted. Show it again, and choose the entry there."
+msgstr "L'historique a changé depuis que vous l'avez regardé, donc rien n'a été supprimé. Affichez-le de nouveau et choisissez-y l'entrée."
 
 #: clipboard.rs
 msgid "The entry is gone."
@@ -1938,8 +1962,16 @@ msgid "It isn't known whether a container uses it"
 msgstr "On ne sait pas si un conteneur l'utilise"
 
 #: containers.rs
+msgid "a connection of its own"
+msgstr "d'une connexion à part"
+
+#: containers.rs
 msgid "{name} is set to be reached at {host}, which can be another PC, so nothing of it is listed or deleted here."
 msgstr "{name} est réglé pour être joint à l'adresse {host}, qui peut être un autre PC, rien n'en est donc listé ni supprimé ici."
+
+#: containers.rs
+msgid "it isn't known whether it runs on this PC"
+msgstr "on ne sait pas s'il tourne sur ce PC"
 
 #: containers.rs
 msgid "{name} couldn't be asked, so nothing of it is listed: {why}"
@@ -2210,6 +2242,10 @@ msgid "Files with the same names are there already. They are replaced and can't 
 msgstr "Des fichiers portant les mêmes noms sont déjà là. Ils sont remplacés et ne peuvent pas être récupérés."
 
 #: copies.rs
+msgid "The drive that belongs into {places} isn't mounted, so its files only seem to be deleted."
+msgstr "Le disque qui va dans {places} n'est pas monté, donc ses fichiers semblent seulement supprimés."
+
+#: copies.rs
 msgid "That is more than half of the backup. Look whether the folder is still what you think it is."
 msgstr "C'est plus de la moitié de la sauvegarde. Vérifiez que le dossier est toujours celui que vous croyez."
 
@@ -2236,6 +2272,14 @@ msgstr[0] "{n} élément ne peut pas être lu et ne sera pas sauvegardé :"
 msgstr[1] "{n} éléments ne peuvent pas être lus et ne seront pas sauvegardés :"
 
 #: copies.rs
+msgid "The drive that belongs into {places} isn't mounted, so it waits for you. Its files would be taken out of the copy."
+msgstr "Le disque qui va dans {places} n'est pas monté, donc cela vous attend. Ses fichiers seraient retirés de la copie."
+
+#: copies.rs
+msgid "Nothing of this backup is there any more, so it waits for you. Is the drive of the other computer connected?"
+msgstr "Il ne reste plus rien de cette sauvegarde, donc cela vous attend. Le disque de l'autre ordinateur est-il connecté ?"
+
+#: copies.rs
 msgid "There is a folder with this name there already, with other files in it, so it waits for you. Start it on the page Backups if they may go."
 msgstr "Il y a déjà là un dossier de ce nom, avec d'autres fichiers dedans, la sauvegarde vous attend donc. Lancez-la sur la page « Sauvegardes » si ces fichiers peuvent disparaître."
 
@@ -2260,6 +2304,12 @@ msgid "{n} backup is up to date"
 msgid_plural "{n} backups are up to date"
 msgstr[0] "{n} sauvegarde est à jour"
 msgstr[1] "{n} sauvegardes sont à jour"
+
+#: copies.rs
+msgid "{n} lacks some files, and the output says why"
+msgid_plural "{n} lack some files, and the output says why"
+msgstr[0] "il manque des fichiers à {n}, et la sortie dit pourquoi"
+msgstr[1] "il manque des fichiers à {n}, et la sortie dit pourquoi"
 
 #: copies.rs
 msgid "{n} didn't work"
@@ -2790,6 +2840,10 @@ msgstr "Ce qui a été compilé auparavant. La prochaine compilation de chaque p
 #: devfiles.rs
 msgid "What it has downloaded before. Projects of Yarn 2 and newer can run right out of this folder, and then they don't work until \"yarn install\" was run there again."
 msgstr "Ce qu'il a déjà téléchargé. Les projets avec Yarn 2 ou plus récent peuvent tourner directement depuis ce dossier, et ne marchent alors plus tant que \"yarn install\" n'y a pas été relancé."
+
+#: devfiles.rs
+msgid "What it has downloaded before. Projects can be set up to run right out of this folder, and then they don't work until \"pnpm install\" was run there again."
+msgstr "Ce qu'il a téléchargé auparavant. Des projets peuvent être réglés pour tourner directement depuis ce dossier, et ils ne marchent alors plus tant que « pnpm install » n'y a pas été relancé."
 
 #: devfiles.rs
 msgid "What it has downloaded or built before. It gets that again when a project needs it, which takes time and data."
@@ -3504,6 +3558,10 @@ msgid "It couldn't be found out what is on it."
 msgstr "Impossible de savoir ce qu'il contient."
 
 #: erase.rs
+msgid "Nobody can say whether a backup of yours is on it: {why}"
+msgstr "Impossible de dire si une de vos sauvegardes s'y trouve : {why}"
+
+#: erase.rs
 msgid "Your backup \"{name}\" is on it."
 msgstr "Votre sauvegarde « {name} » est dessus."
 
@@ -3544,12 +3602,12 @@ msgid "xfs: fast with large files"
 msgstr "xfs : rapide avec les gros fichiers"
 
 #: erase.rs
-msgid "The name is too long. With {kind}, it can have {n} letters."
-msgstr "Le nom est trop long. Avec {kind}, il peut avoir {n} lettres."
-
-#: erase.rs
 msgid "The name can't have a slash in it, or start with a hyphen or a blank."
 msgstr "Le nom ne peut pas contenir de barre oblique, ni commencer par un tiret ou une espace."
+
+#: erase.rs
+msgid "The name is too long. With {kind}, it can have {n} letters."
+msgstr "Le nom est trop long. Avec {kind}, il peut avoir {n} lettres."
 
 #: erase.rs
 msgid "The whole drive is erased, and nothing brings back what is on it now:"
@@ -3794,6 +3852,10 @@ msgstr "Certaines de ces règles s'ajoutent d'elles-mêmes : pour les réponses 
 #: change.rs
 msgid "Nothing on this PC loads rules for {name} at its start, so those are gone then."
 msgstr "Sur ce PC, rien ne charge de règles pour {name} au démarrage, celles-ci disparaissent donc à ce moment-là."
+
+#: change.rs
+msgid "These rules name {name} with \"iif\" or \"oif\". That only works while the network card is there, and the rules are loaded before the network is: if it is missing then, none of them are. Write \"iifname\" or \"oifname\" in its place."
+msgstr "Ces règles nomment {name} avec « iif » ou « oif ». Cela ne marche que tant que la carte réseau est là, et les règles sont chargées avant le réseau : si elle manque alors, aucune ne l'est. Écrivez plutôt « iifname » ou « oifname »."
 
 #: change.rs
 msgid "One of your rules looks into the set {name}. iptables doesn't save sets: if nothing else makes this one at the start of the PC, none of the rules in the file are loaded."
@@ -5732,10 +5794,6 @@ msgid "No"
 msgstr "Non"
 
 #: machine.rs
-msgid "Language"
-msgstr "Langue"
-
-#: machine.rs
 msgid "Time zone"
 msgstr "Fuseau horaire"
 
@@ -6180,6 +6238,10 @@ msgid "Profiles of the modules"
 msgstr "Profils des modules"
 
 #: memory.rs
+msgid "Not available: this app can only read the profiles of DDR4 modules"
+msgstr "Non disponible : cette application ne sait lire que les profils des barrettes DDR4"
+
+#: memory.rs
 msgid "Not available: the driver for the modules' own chips isn't active on this PC"
 msgstr "Non disponible : le pilote des puces des modules n'est pas actif sur ce PC"
 
@@ -6452,6 +6514,10 @@ msgid "Only one of the two counts, so the kernel sets {name} to 0 with it."
 msgstr "Un seul des deux compte, le noyau met donc {name} à 0 en même temps."
 
 #: kernelset.rs
+msgid "The kernel gives this value to every network card, and so does putting it back later."
+msgstr "Le noyau donne cette valeur à toutes les cartes réseau, et la remettre plus tard fait de même."
+
+#: kernelset.rs
 msgid "The kernel doesn't go back from this value until the PC is started again."
 msgstr "Le noyau ne revient pas en arrière depuis cette valeur avant un redémarrage du PC."
 
@@ -6550,6 +6616,10 @@ msgstr "Un programme a des fichiers ouverts dans {path}, il reste donc."
 #: leftovers.rs
 msgid "Another disk or folder is mounted in {path}, so it stays."
 msgstr "Un autre disque ou dossier est monté dans {path}, il reste donc."
+
+#: leftovers.rs
+msgid "The installed games are in it, and what they have saved in Proton's folders, which often is nowhere else."
+msgstr "Les jeux installés s'y trouvent, et ce qu'ils ont sauvegardé dans les dossiers de Proton, qui souvent n'est nulle part ailleurs."
 
 #: leftovers.rs
 msgid "{path} is not the folder that was shown, so it stays."
@@ -7309,6 +7379,10 @@ msgstr "Installateur"
 msgid "Installer for Windows"
 msgstr "Installateur pour Windows"
 
+#: loose.rs
+msgid "it is in a part of the disk without a Trash of its own. Your file manager can delete it"
+msgstr "il se trouve dans une partie du disque sans corbeille propre. Votre gestionnaire de fichiers peut le supprimer"
+
 #: modem.rs
 msgid "Getting ready"
 msgstr "Se prépare"
@@ -7444,6 +7518,10 @@ msgstr "On ne sait pas si le message a été envoyé. Demandez avant de l'envoye
 #: modem.rs
 msgid "The message wasn't sent."
 msgstr "Le message n'a pas été envoyé."
+
+#: modem.rs
+msgid "This message isn't at its place any more. Read the list again."
+msgstr "Ce message n'est plus à sa place. Relisez la liste."
 
 #: moving.rs
 msgid "the never-touch list"
@@ -7753,6 +7831,216 @@ msgstr "Le réseau marche, pour autant qu'on puisse en juger. Seule la page de t
 msgid "The connection works, but web pages don't open. A firewall or a proxy can be in the way."
 msgstr "La connexion marche, mais les pages web ne s'ouvrent pas. Un pare-feu ou un proxy peut faire obstacle."
 
+#: netscan.rs
+msgid "Files (FTP). Names and passwords go through the network unencrypted."
+msgstr "Fichiers (FTP). Les noms et mots de passe passent en clair sur le réseau."
+
+#: netscan.rs
+msgid "Sign-in from another device, encrypted (SSH)."
+msgstr "Connexion depuis un autre appareil, chiffrée (SSH)."
+
+#: netscan.rs
+msgid "Sign-in from another device without encryption (Telnet). Better turned off."
+msgstr "Connexion depuis un autre appareil sans chiffrement (Telnet). Mieux vaut la désactiver."
+
+#: netscan.rs
+msgid "Takes mail (SMTP)."
+msgstr "Reçoit le courrier (SMTP)."
+
+#: netscan.rs
+msgid "Looks up names (DNS). A router has this."
+msgstr "Résout les noms (DNS). Un routeur a cela."
+
+#: netscan.rs
+msgid "A web page. Many devices have their settings there."
+msgstr "Une page web. Beaucoup d'appareils y ont leurs réglages."
+
+#: netscan.rs
+msgid "Shared folders (NFS)."
+msgstr "Dossiers partagés (NFS)."
+
+#: netscan.rs
+msgid "Shared folders (Windows or Samba)."
+msgstr "Dossiers partagés (Windows ou Samba)."
+
+#: netscan.rs
+msgid "A printer."
+msgstr "Une imprimante."
+
+#: netscan.rs
+msgid "Video, such as that of a camera (RTSP)."
+msgstr "De la vidéo, par exemple celle d'une caméra (RTSP)."
+
+#: netscan.rs
+msgid "Devices find each other, and can open ports in the router (UPnP)."
+msgstr "Les appareils se trouvent entre eux et peuvent ouvrir des ports dans le routeur (UPnP)."
+
+#: netscan.rs
+msgid "Messages between the devices of a smart home (MQTT)."
+msgstr "Messages entre les appareils d'une maison connectée (MQTT)."
+
+#: netscan.rs
+msgid "A database. The whole network shouldn't reach it."
+msgstr "Une base de données. Tout le réseau ne devrait pas pouvoir l'atteindre."
+
+#: netscan.rs
+msgid "The desktop from another device (RDP)."
+msgstr "Le bureau depuis un autre appareil (RDP)."
+
+#: netscan.rs
+msgid "The desktop from another device (VNC)."
+msgstr "Le bureau depuis un autre appareil (VNC)."
+
+#: netscan.rs
+msgid "Devices find each other by name (mDNS)."
+msgstr "Les appareils se trouvent par leur nom (mDNS)."
+
+#: netscan.rs
+msgid "Takes music and video from other devices."
+msgstr "Reçoit la musique et la vidéo d'autres appareils."
+
+#: netscan.rs
+msgid "Open (port)"
+msgstr "Ouvert (port)"
+
+#: netscan.rs
+msgid "Closed"
+msgstr "Fermé"
+
+#: netscan.rs
+msgid "No answer, most likely a firewall"
+msgstr "Pas de réponse, très probablement un pare-feu"
+
+#: netscan.rs
+msgid "Open, or a firewall keeps quiet"
+msgstr "Ouvert, ou un pare-feu reste muet"
+
+#: netscan.rs
+msgid "The names of the devices can't be looked up. Once more, without them."
+msgstr "Les noms des appareils ne peuvent pas être recherchés. Encore une fois, sans eux."
+
+#: netscan.rs
+msgid "This isn't in your own network. Only scan what is yours, or whose owner agreed: others can take a scan as an attack, and in many countries it isn't allowed."
+msgstr "Cela n'est pas dans votre propre réseau. N'analysez que ce qui est à vous ou dont le propriétaire est d'accord : d'autres peuvent prendre une analyse pour une attaque, et dans beaucoup de pays elle n'est pas permise."
+
+#: netscan.rs
+msgid "This isn't in your own network. Only connect to what is meant for you or everybody, or whose owner agreed: others can take it as an attack."
+msgstr "Ce n'est pas dans votre propre réseau. Ne vous connectez qu'à ce qui est prévu pour vous ou pour tous, ou dont le propriétaire est d'accord : d'autres peuvent y voir une attaque."
+
+#: netscan.rs
+msgid "Nobody knows the name {name}"
+msgstr "Personne ne connaît le nom {name}"
+
+#: netscan.rs
+msgid "That is too much for one go. Take a part of it, such as {example}"
+msgstr "C'est trop en une fois. Prenez-en une partie, par exemple {example}"
+
+#: netscan.rs
+msgid "Find devices in {network}"
+msgstr "Chercher les appareils dans {network}"
+
+#: netscan.rs
+msgid "Nothing answered there"
+msgstr "Rien n'a répondu à cet endroit"
+
+#: netscan.rs
+msgid "{n} device found"
+msgid_plural "{n} devices found"
+msgstr[0] "{n} appareil trouvé"
+msgstr[1] "{n} appareils trouvés"
+
+#: netscan.rs
+msgid "Scan the ports of {device}"
+msgstr "Analyser les ports de {device}"
+
+#: netscan.rs
+msgid "Nothing answered there. The device is off, or it keeps quiet. The tick “Also what seems to be off” looks at its ports anyway"
+msgstr "Rien n'a répondu à cet endroit. L'appareil est éteint, ou il reste muet. Avec la case « Aussi ce qui semble éteint », ses ports sont examinés quand même"
+
+#: netscan.rs
+msgid "No open port found"
+msgstr "Aucun port ouvert trouvé"
+
+#: netscan.rs
+msgid "{n} open port found"
+msgid_plural "{n} open ports found"
+msgstr[0] "{n} port ouvert trouvé"
+msgstr[1] "{n} ports ouverts trouvés"
+
+#: netscan.rs
+msgid "Type one address or name, such as {address} or {name}"
+msgstr "Saisissez une seule adresse ou un nom, par exemple {address} ou {name}"
+
+#: netscan.rs
+msgid "A port is a number from 1 to 65535."
+msgstr "Un port est un nombre de 1 à 65535."
+
+#: netscan.rs
+msgid "Port {port} of {device} is open: something there answers"
+msgstr "Le port {port} de {device} est ouvert : quelque chose y répond"
+
+#: netscan.rs
+msgid "Port {port} of {device} is closed: the device is there, but nothing on it takes a connection"
+msgstr "Le port {port} de {device} est fermé : l'appareil est là, mais rien n'y accepte de connexion"
+
+#: netscan.rs
+msgid "Port {port} of {device} doesn't answer: a firewall keeps quiet, or the device is off"
+msgstr "Le port {port} de {device} ne répond pas : un pare-feu reste muet, ou l'appareil est éteint"
+
+#: netscan.rs
+msgid "{device} can't be reached from here: it is off, or in another network"
+msgstr "{device} ne peut pas être atteint d'ici : il est éteint, ou dans un autre réseau"
+
+#: netscan.rs
+msgid "Check port {port} of {device}"
+msgstr "Vérifier le port {port} de {device}"
+
+#: netscan.rs
+msgid "UDP port {port} of {device} didn't refuse. It is open, or a firewall keeps quiet: UDP doesn't say more"
+msgstr "Le port UDP {port} de {device} n'a pas refusé. Il est ouvert, ou un pare-feu reste muet : UDP n'en dit pas plus"
+
+#: netscan.rs
+msgid "Connect to port {port} of {device}"
+msgstr "Se connecter au port {port} de {device}"
+
+#: netscan.rs
+msgid "Nothing more came for {n} second"
+msgid_plural "Nothing more came for {n} seconds"
+msgstr[0] "Plus rien n'est arrivé pendant {n} seconde"
+msgstr[1] "Plus rien n'est arrivé pendant {n} secondes"
+
+#: netscan.rs
+msgid "The connection is closed again"
+msgstr "La connexion est de nouveau fermée"
+
+#: netscan.rs
+msgid "Ports below {first} belong to the administrator. Take a higher one, such as {example}"
+msgstr "Les ports en dessous de {first} sont réservés à l'administrateur. Prenez-en un plus élevé, par exemple {example}"
+
+#: netscan.rs
+msgid "Type an address in numbers, such as {address}"
+msgstr "Saisissez une adresse en chiffres, par exemple {address}"
+
+#: netscan.rs
+msgid "Only {address} may connect while this runs"
+msgstr "Seul {address} peut se connecter pendant ce temps"
+
+#: netscan.rs
+msgid "Everybody who reaches this PC can connect while this runs"
+msgstr "Quiconque atteint ce PC peut se connecter pendant ce temps"
+
+#: netscan.rs
+msgid "{who}. What comes is shown here and goes nowhere else. The firewall of this PC may keep it out: open the port on the page Firewall for that time."
+msgstr "{who}. Ce qui arrive est affiché ici et ne va nulle part ailleurs. Le pare-feu de ce PC peut le bloquer : ouvrez le port pendant ce temps sur la page Pare-feu."
+
+#: netscan.rs
+msgid "Wait for a connection to port {port}"
+msgstr "Attendre une connexion au port {port}"
+
+#: netscan.rs
+msgid "Another program on this PC uses port {port} already"
+msgstr "Un autre programme de ce PC utilise déjà le port {port}"
+
 #: network.rs
 msgid "Way out"
 msgstr "Sortie"
@@ -8034,10 +8322,6 @@ msgid "{system}, saved on {day}"
 msgstr "{system}, enregistrée le {day}"
 
 #: mod.rs
-msgid "It is set up here, but turned off."
-msgstr "Elle est configurée ici, mais désactivée."
-
-#: mod.rs
 msgid "The source {name} is turned off. Turn it on by hand if you need it."
 msgstr "La source {name} est désactivée. Activez-la à la main si vous en avez besoin."
 
@@ -8050,12 +8334,12 @@ msgid "Packages that Fedora's volunteers build for this system. It comes with a 
 msgstr "Des paquets que les bénévoles de Fedora construisent pour ce système. Elle vient avec un paquet de la distribution."
 
 #: mod.rs
-msgid "Its key came along in the file."
-msgstr "Sa clé est venue dans le fichier."
-
-#: mod.rs
 msgid "Its key is loaded from {address}."
 msgstr "Sa clé est chargée depuis {address}."
+
+#: mod.rs
+msgid "Its key came along in the file."
+msgstr "Sa clé est venue dans le fichier."
 
 #: mod.rs
 msgid "The list is from another system, so its sources don't fit here: {names}. Look on their web pages for one that does."
@@ -8094,6 +8378,10 @@ msgid "It runs without a sandbox, so it can reach everything that you can."
 msgstr "Elle fonctionne sans bac à sable et peut donc accéder à tout ce à quoi vous avez accès."
 
 #: mod.rs
+msgid "{name} runs without a sandbox, so it can reach everything that you can."
+msgstr "{name} tourne sans bac à sable et peut donc atteindre tout ce que vous pouvez atteindre."
+
+#: mod.rs
 msgid "These packages came from no source, so they have to be built or downloaded again: {names}."
 msgstr "Ces paquets ne venaient d'aucune source, il faut donc les construire ou les télécharger à nouveau : {names}."
 
@@ -8112,6 +8400,14 @@ msgstr "le gestionnaire de paquets ne dit pas ce qui est installé"
 #: mod.rs
 msgid "The whole list"
 msgstr "La liste complète"
+
+#: mod.rs
+msgid "It is set up here, but turned off."
+msgstr "Elle est configurée ici, mais désactivée."
+
+#: mod.rs
+msgid "All {n} sources in the file {file} go with it."
+msgstr "Les {n} sources du fichier {file} partent avec elle."
 
 #: mod.rs
 msgid "Install {n} package"
@@ -8142,6 +8438,10 @@ msgstr "elle appartient à la distribution, qui ne l'active pas d'elle-même"
 #: places.rs
 msgid "its address is for another version of the system"
 msgstr "son adresse est prévue pour une autre version du système"
+
+#: places.rs
+msgid "its file says which packages may come from there, or before which others, and this list doesn't keep that"
+msgstr "son fichier dit quels paquets peuvent en venir, ou avant quels autres, et cette liste ne garde pas cela"
 
 #: places.rs
 msgid "the app doesn't know how"
@@ -8910,6 +9210,14 @@ msgstr[0] "{n} ligne de la réponse n'a pas pu être comprise et n'est pas compt
 msgstr[1] "{n} lignes de la réponse n'ont pas pu être comprises et ne sont pas comptées ici."
 
 #: printers.rs
+msgid "The print service doesn't answer."
+msgstr "Le service d'impression ne répond pas."
+
+#: printers.rs
+msgid "The print service didn't answer in time, so something can be missing in this list."
+msgstr "Le service d'impression n'a pas répondu à temps, il peut donc manquer quelque chose dans cette liste."
+
+#: printers.rs
 msgid "Ready"
 msgstr "Prêt"
 
@@ -9372,6 +9680,10 @@ msgid "Works"
 msgstr "Fonctionne"
 
 #: raids.rs
+msgid "Keeps the journal of the RAID"
+msgstr "Contient le journal du RAID"
+
+#: raids.rs
 msgid "Is being filled"
 msgstr "En cours de remplissage"
 
@@ -9434,6 +9746,10 @@ msgstr "Ajouter {drive} au RAID {name}"
 #: raids.rs
 msgid "The RAID doesn't run. Start it first."
 msgstr "Le RAID ne tourne pas. Démarrez-le d'abord."
+
+#: raids.rs
+msgid "All that is written to this RAID goes through this drive first. Without it, nothing more could be written."
+msgstr "Tout ce qui est écrit sur ce RAID passe d'abord par ce disque. Sans lui, plus rien ne pourrait être écrit."
 
 #: raids.rs
 msgid "The RAID is at work. Wait until that is done."
@@ -9754,6 +10070,10 @@ msgid "For {size}, that can take from some minutes to days. You can stop it at a
 msgstr "Pour {size}, cela peut prendre de quelques minutes à plusieurs jours. Vous pouvez l'arrêter à tout moment : relancez la même copie, et elle reprend où elle en était."
 
 #: rescue.rs
+msgid "For {size}, that can take from some minutes to days. Don't stop it before it is done: there is no serial number to know the drive by, so a copy that was stopped has to begin again."
+msgstr "Pour {size}, cela peut prendre de quelques minutes à plusieurs jours. Ne l'arrêtez pas avant la fin : il n'y a pas de numéro de série pour reconnaître le disque, donc une copie arrêtée doit tout recommencer."
+
+#: rescue.rs
 msgid "Copy {name} with ddrescue"
 msgstr "Copier {name} avec ddrescue"
 
@@ -9980,6 +10300,10 @@ msgstr "Impossible de chercher les anciennes versions : {error}"
 #: sandboxes.rs
 msgid "Flatpak doesn't say where {name} came from."
 msgstr "Flatpak ne dit pas d'où vient {name}."
+
+#: sandboxes.rs
+msgid "The store doesn't know the version that is installed, so nobody can say which ones are older."
+msgstr "Le magasin ne connaît pas la version installée, donc impossible de dire lesquelles sont plus anciennes."
 
 #: sandboxes.rs
 msgid "{version} (revision {revision})"
@@ -10692,6 +11016,10 @@ msgstr ""
 "  sudo firewall-cmd --set-default-zone=public"
 
 #: security.rs
+msgid "On (firewalld), but it didn't say what its zones let in"
+msgstr "Activé (firewalld), mais il n'a pas dit ce que ses zones laissent entrer"
+
+#: security.rs
 msgid ""
 "The network card {card} is in it. For a stricter zone:\n"
 "  sudo firewall-cmd --permanent --zone=public --change-interface={card}"
@@ -10774,20 +11102,30 @@ msgid "Couldn't look for them. Is the PC online?"
 msgstr "Impossible de les chercher. Le PC est-il connecté à Internet ?"
 
 #: security.rs
+msgid "{n} is held back"
+msgid_plural "{n} are held back"
+msgstr[0] "{n} est retenu"
+msgstr[1] "{n} sont retenus"
+
+#: security.rs
+msgid "The step \"Install system updates\" leaves them as they are: they are held, or they need other packages to go. \"apt-mark showhold\" lists those that somebody has held."
+msgstr "L'étape « Installer les mises à jour du système » les laisse tels quels : ils sont retenus, ou d'autres paquets devraient partir pour eux. « apt-mark showhold » liste ceux que quelqu'un a retenus."
+
+#: security.rs
 msgid "{n} waiting: tick \"Install system updates\" on the Check-up page"
 msgstr "{n} en attente : cochez « Installer les mises à jour du système » sur la page « Contrôle »"
 
 #: security.rs
-msgid "Not known: the system last looked for updates {when}"
-msgstr "Inconnu : le système a cherché des mises à jour pour la dernière fois {when}"
-
-#: security.rs
-msgid "The step \"Install system updates\" on the Check-up page looks for them."
-msgstr "L'étape « Installer les mises à jour du système » de la page « Contrôle » les recherche."
+msgid "Held back, so the step leaves it as it is: {names}"
+msgstr "Retenu, donc l'étape le laisse tel quel : {names}"
 
 #: security.rs
 msgid "None waiting"
 msgstr "Aucune en attente"
+
+#: security.rs
+msgid " as of the last time the system looked"
+msgstr " d'après la dernière vérification du système"
 
 #: security.rs
 msgid "On for your files, off for the system itself"
@@ -11330,6 +11668,14 @@ msgstr "systemd éteint ou redémarre le PC quand il se termine."
 #: services.rs
 msgid "The system starts this by itself when it is needed. Starting it by hand is seldom useful."
 msgstr "Le système le démarre de lui-même quand il en a besoin. Le démarrer à la main est rarement utile."
+
+#: services.rs
+msgid "Parts of your desktop can be missing, or you can't sign in to it any more."
+msgstr "Des parties de votre bureau peuvent manquer, ou vous ne pouvez plus y ouvrir de session."
+
+#: services.rs
+msgid "From the next start on: {text}"
+msgstr "À partir du prochain démarrage : {text}"
 
 #: services.rs
 msgid "It is started again when something needs it: {names}."
@@ -11972,6 +12318,10 @@ msgid "the library {path} isn't there. Connect its drive, or remove it from Stea
 msgstr "la bibliothèque {path} n'est pas là. Branchez son disque ou retirez-la dans les paramètres de Steam, Stockage"
 
 #: left.rs
+msgid "another library was in the place {path} before, and it isn't there now. Connect its drive or card"
+msgstr "une autre bibliothèque était à la place {path} auparavant, et elle n'y est plus. Connectez son disque ou sa carte"
+
+#: left.rs
 msgid "the library {path} was there before, and Steam doesn't list it now. Connect its drive or card"
 msgstr "la bibliothèque {path} était là avant, et Steam ne la liste plus. Connectez son disque ou sa carte"
 
@@ -12080,6 +12430,10 @@ msgid "{program} is in there already, with other settings"
 msgstr "{program} y est déjà, avec d'autres réglages"
 
 #: step.rs
+msgid "Done in part. The output says what is missing."
+msgstr "Fait en partie. La sortie dit ce qui manque."
+
+#: step.rs
 msgid "Done, no program files changed"
 msgstr "Terminé, aucun fichier de programme modifié"
 
@@ -12172,6 +12526,10 @@ msgid "Erase {drive} and write {image} to it"
 msgstr "Effacer {drive} et y écrire {image}"
 
 #: support.rs
+msgid "This version of the system gets no security updates any more, since {until}"
+msgstr "Cette version du système ne reçoit plus de mises à jour de sécurité depuis le {until}"
+
+#: support.rs
 msgid "Security updates until {until}"
 msgstr "Mises à jour de sécurité jusqu'au {until}"
 
@@ -12182,10 +12540,6 @@ msgstr "Depuis le {first}, une équipe plus petite s'en occupe, et seulement des
 #: support.rs
 msgid "Upgrade to its next version, and make a backup first. This app doesn't do that: follow the instructions of your distribution."
 msgstr "Passez à sa version suivante, et faites d'abord une sauvegarde. Cette application ne le fait pas : suivez les instructions de votre distribution."
-
-#: support.rs
-msgid "This version of the system gets no security updates any more, since {until}"
-msgstr "Cette version du système ne reçoit plus de mises à jour de sécurité depuis le {until}"
 
 #: support.rs
 msgid "This version of the system only gets security updates for {n} more day"
@@ -13031,6 +13385,10 @@ msgstr "Disques de serveur (iSCSI)"
 msgid "Mobile modem"
 msgstr "Modem mobile"
 
+#: words.rs
+msgid "Devices & ports"
+msgstr "Appareils et ports"
+
 #: about.rs
 msgid "Copyright (C) 2026 JERD-ME. Tux Crew is free software: you may use, share and change it under the GNU General Public License, version 3 or any later version (GPL-3.0-or-later). It comes without any warranty."
 msgstr "Copyright (C) 2026 JERD-ME. Tux Crew est un logiciel libre : vous pouvez l'utiliser, le partager et le modifier selon la GNU General Public License, version 3 ou toute version ultérieure (GPL-3.0-or-later). Il est fourni sans aucune garantie."
@@ -13122,20 +13480,28 @@ msgid "Open the log"
 msgstr "Ouvrir le journal"
 
 #: app.rs
-msgid "If you close now, the download is cancelled and nothing gets installed."
-msgstr "Si vous fermez maintenant, le téléchargement est annulé et rien n'est installé."
-
-#: app.rs
-msgid "If you close now, the current step finishes in the background and the rest are skipped."
-msgstr "Si vous fermez maintenant, l'étape en cours se termine en arrière-plan et les autres sont ignorées."
-
-#: app.rs
 msgid "Close anyway?"
 msgstr "Fermer quand même ?"
 
 #: app.rs
 msgid "A step is still running."
 msgstr "Une étape est encore en cours."
+
+#: bridge.rs
+msgid "If you close now, the download is cancelled and nothing gets installed."
+msgstr "Si vous fermez maintenant, le téléchargement est annulé et rien n'est installé."
+
+#: bridge.rs
+msgid "If you close now, the current step finishes in the background and the rest are skipped."
+msgstr "Si vous fermez maintenant, l'étape en cours se termine en arrière-plan et les autres sont ignorées."
+
+#: bridge.rs
+msgid "If you close now, it is stopped."
+msgstr "Si vous fermez maintenant, elle est arrêtée."
+
+#: bridge.rs
+msgid "If you close now, it is stopped. Start it again later, and it goes on from there."
+msgstr "Si vous fermez maintenant, elle est arrêtée. Relancez-la plus tard, et elle reprend là où elle en était."
 
 #: bridge.rs
 msgid " OF THE RUN ON {time}"
@@ -13292,6 +13658,10 @@ msgstr "ÉCHEC"
 #: look.rs
 msgid "SKIP"
 msgstr "IGNORÉ"
+
+#: main.rs
+msgid "Start Tux Crew as yourself, not as root or with sudo. It asks for your password when it needs it."
+msgstr "Lancez Tux Crew avec votre propre compte, pas en root ni avec sudo. Il demande votre mot de passe quand il en a besoin."
 
 #: menu.rs
 msgid "open"
@@ -13524,6 +13894,10 @@ msgid "The log has so many sign-ins that only those since {when} are shown."
 msgstr "Le journal contient tant de connexions que seules celles depuis {when} sont affichées."
 
 #: accounts.rs
+msgid "The rules for administrators, the keys of other accounts and the sign-ins need your password."
+msgstr "Les règles des administrateurs, les clés des autres comptes et les connexions demandent votre mot de passe."
+
+#: accounts.rs
 msgid "The rules for administrators, the keys of other accounts and failed sign-ins need your password."
 msgstr "Les règles des administrateurs, les clés des autres comptes et les connexions échouées demandent votre mot de passe."
 
@@ -13712,6 +14086,10 @@ msgid "Make {name} an administrator"
 msgstr "Rendre {name} administrateur"
 
 #: accounts.rs
+msgid "A rule in {file} still gives this account all rights. This page only takes it out of the group {group}, and doesn't change such rules."
+msgstr "Une règle dans {file} donne toujours tous les droits à ce compte. Cette page ne fait que le retirer du groupe {group} et ne change pas ces règles."
+
+#: accounts.rs
 msgid "Take the admin rights of {name} away"
 msgstr "Retirer à {name} les droits d'administrateur"
 
@@ -13728,12 +14106,12 @@ msgid "Unlock the account {name}"
 msgstr "Déverrouiller le compte {name}"
 
 #: accounts.rs
-msgid "It can sign in again with its old password."
-msgstr "Il peut de nouveau se connecter avec son ancien mot de passe."
+msgid "It can sign in again as before."
+msgstr "Il peut de nouveau ouvrir une session comme avant."
 
 #: accounts.rs
-msgid "The account can't be brought back. Its files stay in {path}."
-msgstr "Le compte ne peut pas être récupéré. Ses fichiers restent dans {path}."
+msgid "The account can't be brought back. Its files stay in {path}. The next new account can get the same number, and these files with it. Move them away first, or delete them, if that isn't what you want."
+msgstr "Le compte ne peut pas être récupéré. Ses fichiers restent dans {path}. Le prochain nouveau compte peut recevoir le même numéro, et ces fichiers avec. Déplacez-les d'abord, ou supprimez-les, si ce n'est pas ce que vous voulez."
 
 #: accounts.rs
 msgid "Delete the account {name}"
@@ -13952,6 +14330,10 @@ msgid "Take out…"
 msgstr "Retirer…"
 
 #: atstart.rs
+msgid "The file {file} can't be read, so its lines are missing here: {why}"
+msgstr "Le fichier {file} ne peut pas être lu, donc ses lignes manquent ici : {why}"
+
+#: atstart.rs
 msgid "The file fstab has no lines."
 msgstr "Le fichier fstab n'a pas de lignes."
 
@@ -13962,6 +14344,10 @@ msgstr "Il n'y a pas d'autre disque avec des fichiers ici. Branchez-le d'abord. 
 #: atstart.rs
 msgid "Mount a drive at each start"
 msgstr "Monter un disque à chaque démarrage"
+
+#: atstart.rs
+msgid "There is a password in this line. Change it by hand, in the file {file}."
+msgstr "Il y a un mot de passe dans cette ligne. Changez-la à la main, dans le fichier {file}."
 
 #: atstart.rs
 msgid "Options"
@@ -14214,6 +14600,10 @@ msgstr "Elle n'est plus faite. La copie reste où elle est : {place}"
 #: backups.rs
 msgid "Add {name}"
 msgstr "Ajouter {name}"
+
+#: backups.rs
+msgid "Your backups are on the schedule. So what you change or delete in this folder is replaced or deleted in the copy too, for good and without another question."
+msgstr "Vos sauvegardes sont dans la planification. Ce que vous changez ou supprimez dans ce dossier est donc aussi remplacé ou supprimé dans la copie, définitivement et sans autre question."
 
 #: bigfiles.rs
 msgid "Shows the largest files and folders. It only looks: nothing here deletes anything."
@@ -15050,6 +15440,10 @@ msgstr "Désactiver {name}"
 #: confine.rs
 msgid "{name} doesn't protect against this one program any more: what it isn't allowed to do is only written down, now and after each start. All others stay protected. That is much better than turning {name} off, but undo it when you don't need it."
 msgstr "{name} ne protège plus contre ce seul programme : ce qu'il n'a pas le droit de faire est seulement noté, maintenant et après chaque démarrage. Tous les autres restent sous protection. C'est bien mieux que de désactiver {name}, mais annulez-le quand vous n'en avez plus besoin."
+
+#: confine.rs
+msgid "The same goes for what else has its rules in the same file."
+msgstr "Il en va de même pour ce qui a aussi ses règles dans le même fichier."
 
 #: confine.rs
 msgid "Only log what {rules} does"
@@ -15894,8 +16288,16 @@ msgstr[0] "{n} ne vient pas de la boutique officielle de son navigateur."
 msgstr[1] "{n} ne viennent pas de la boutique officielle de leur navigateur."
 
 #: firewall.rs
+msgid "No firewall that this page knows is in charge here. nftables is there, but no service loads its rules at the start of the PC."
+msgstr "Aucun pare-feu que cette page connaît n'est aux commandes ici. nftables est là, mais aucun service ne charge ses règles au démarrage du PC."
+
+#: firewall.rs
 msgid "No firewall is installed on this PC: ufw, firewalld, nftables and iptables weren't found."
 msgstr "Aucun pare-feu n'est installé sur ce PC : ufw, firewalld, nftables et iptables sont introuvables."
+
+#: firewall.rs
+msgid "But rules of nftables are at work that nothing on this page has loaded, and they keep things out: {names}. A firewall that you turn on here comes on top of them."
+msgstr "Mais des règles de nftables sont à l'œuvre, que rien sur cette page n'a chargées, et elles bloquent des choses : {names}. Un pare-feu que vous activez ici s'y ajoute."
 
 #: firewall.rs
 msgid "Zone {zone}"
@@ -15994,6 +16396,10 @@ msgid "Programs that wait for others"
 msgstr "Programmes qui attendent les autres"
 
 #: firewall.rs
+msgid "This is a port of a container. Docker and Podman pass it on before the rules for what comes in are asked, so a rule of this page can't block it. To keep others out, publish it only for this PC (127.0.0.1:8080:80), or write a rule into the chain DOCKER-USER of iptables."
+msgstr "C'est un port d'un conteneur. Docker et Podman le transmettent avant que les règles pour ce qui entre soient consultées, donc une règle de cette page ne peut pas le bloquer. Pour tenir les autres à l'écart, publiez-le seulement pour ce PC (127.0.0.1:8080:80), ou écrivez une règle dans la chaîne DOCKER-USER d'iptables."
+
+#: firewall.rs
 msgid "This program waits for a connection. Whether another computer gets through to it is up to the rules above."
 msgstr "Ce programme attend une connexion. Savoir si un autre ordinateur arrive jusqu'à lui dépend des règles ci-dessus."
 
@@ -16020,6 +16426,10 @@ msgstr "Le fichier {path} ne contient que des tables dont les noms sont utilisé
 #: firewall.rs
 msgid "The firewall is off, so its rules don't count."
 msgstr "Le pare-feu est désactivé, ses règles ne comptent donc pas."
+
+#: firewall.rs
+msgid "firewalld is on, but the next start of the PC doesn't turn it on."
+msgstr "firewalld est activé, mais le prochain démarrage du PC ne l'active pas."
 
 #: firewall.rs
 msgid "Its rules can only be read with your password."
@@ -17874,8 +18284,12 @@ msgid "Networks of {name}"
 msgstr "Réseaux de {name}"
 
 #: modems.rs
-msgid "Delete the message of {time}, {number}"
-msgstr "Supprimer le message du {time}, {number}"
+msgid "Delete this message"
+msgstr "Supprimer ce message"
+
+#: modems.rs
+msgid "The message of {time}, {number}"
+msgstr "Le message de {time}, {number}"
 
 #: modems.rs
 msgid "It is gone from the modem or the SIM after that. This can't be undone."
@@ -17918,12 +18332,12 @@ msgid "Type the text first."
 msgstr "Saisissez d'abord le texte."
 
 #: modems.rs
-msgid "Send a text message to {number}"
-msgstr "Envoyer un message texte à {number}"
+msgid "It goes to {number}. Your provider may charge for it."
+msgstr "Il part vers {number}. Votre opérateur peut le facturer."
 
 #: modems.rs
-msgid "Your provider may charge for it."
-msgstr "Votre opérateur peut le facturer."
+msgid "Send a text message"
+msgstr "Envoyer un message texte"
 
 #: netcheck.rs
 msgid "Finds out where it hangs: this PC, the router, the provider, DNS or the web. It changes nothing."
@@ -17936,6 +18350,280 @@ msgstr "Tester le réseau"
 #: netcheck.rs
 msgid "It asks your router, the public DNS servers {one} and {other}, and a page at {host} that is there for this question. It also looks up {name}. Like every site that you open, they see the address of your connection, and nothing else about you or your PC."
 msgstr "Sont interrogés votre routeur, les serveurs DNS publics {one} et {other}, et une page de {host} prévue pour cette question. {name} est aussi recherché. Comme chaque site que vous ouvrez, ils voient l'adresse de votre connexion, et rien d'autre sur vous ou votre PC."
+
+#: netscan.rs
+msgid "No answer the last time"
+msgstr "Pas de réponse la dernière fois"
+
+#: netscan.rs
+msgid "Online, but keeps quiet"
+msgstr "En ligne, mais reste muet"
+
+#: netscan.rs
+msgid "Online"
+msgstr "En ligne"
+
+#: netscan.rs
+msgid "{state}, {n} open port"
+msgid_plural "{state}, {n} open ports"
+msgstr[0] "{state}, {n} port ouvert"
+msgstr[1] "{state}, {n} ports ouverts"
+
+#: netscan.rs
+msgid "Its network card (MAC address)"
+msgstr "Sa carte réseau (adresse MAC)"
+
+#: netscan.rs
+msgid "System, as nmap guesses it"
+msgstr "Système, selon nmap"
+
+#: netscan.rs
+msgid "The MAC address is made up. Phones and laptops do that, so that nobody recognises them."
+msgstr "L'adresse MAC est inventée. Les téléphones et portables font cela pour que personne ne les reconnaisse."
+
+#: netscan.rs
+msgid "the 1,000 that are used most"
+msgstr "les 1 000 les plus utilisés"
+
+#: netscan.rs
+msgid "the 100 that are used most"
+msgstr "les 100 les plus utilisés"
+
+#: netscan.rs
+msgid "all"
+msgstr "tous"
+
+#: netscan.rs
+msgid "{kind} ports that were looked at: {which}"
+msgstr "Ports {kind} examinés : {which}"
+
+#: netscan.rs
+msgid "Not in the list: {rest}"
+msgstr "Pas dans la liste : {rest}"
+
+#: netscan.rs
+msgid "Devices"
+msgstr "Appareils"
+
+#: netscan.rs
+msgid "Ports of {device}"
+msgstr "Ports de {device}"
+
+#: netscan.rs
+msgid "{network}, the part around this PC"
+msgstr "{network}, la partie autour de ce PC"
+
+#: netscan.rs
+msgid "Another one"
+msgstr "Un autre"
+
+#: netscan.rs
+msgid "Find devices"
+msgstr "Chercher les appareils"
+
+#: netscan.rs
+msgid "Find"
+msgstr "Chercher"
+
+#: netscan.rs
+msgid "nmap calls at every address of the network and sees who answers."
+msgstr "nmap appelle chaque adresse du réseau et regarde qui répond."
+
+#: netscan.rs
+msgid "The 1,000 that are used most"
+msgstr "Les 1 000 les plus utilisés"
+
+#: netscan.rs
+msgid "The 100 that are used most"
+msgstr "Les 100 les plus utilisés"
+
+#: netscan.rs
+msgid "All 65,535"
+msgstr "Tous, 65 535"
+
+#: netscan.rs
+msgid "Only these"
+msgstr "Seulement ceux-ci"
+
+#: netscan.rs
+msgid "None, only find devices"
+msgstr "Aucun, seulement chercher les appareils"
+
+#: netscan.rs
+msgid "UDP, with your password"
+msgstr "UDP, avec votre mot de passe"
+
+#: netscan.rs
+msgid "Device or network"
+msgstr "Appareil ou réseau"
+
+#: netscan.rs
+msgid "Ports"
+msgstr "Ports"
+
+#: netscan.rs
+msgid "Which ones"
+msgstr "Lesquels"
+
+#: netscan.rs
+msgid "Find out which programs answer"
+msgstr "Trouver quels programmes répondent"
+
+#: netscan.rs
+msgid "Guess the system, with your password"
+msgstr "Deviner le système, avec votre mot de passe"
+
+#: netscan.rs
+msgid "Also what seems to be off"
+msgstr "Aussi ce qui semble éteint"
+
+#: netscan.rs
+msgid "An address, a name, a range such as {range}, or a network such as {network}. The more ports and devices, the longer it takes, and UDP takes longest."
+msgstr "Une adresse, un nom, une plage comme {range} ou un réseau comme {network}. Plus il y a de ports et d'appareils, plus c'est long, et UDP est le plus long."
+
+#: netscan.rs
+msgid "Scan ports"
+msgstr "Analyser les ports"
+
+#: netscan.rs
+msgid "Scan"
+msgstr "Analyser"
+
+#: netscan.rs
+msgid "TCP, encrypted (TLS)"
+msgstr "TCP, chiffré (TLS)"
+
+#: netscan.rs
+msgid "Only see whether it answers"
+msgstr "Seulement voir s'il répond"
+
+#: netscan.rs
+msgid "Send text, and show what comes back"
+msgstr "Envoyer du texte et montrer ce qui revient"
+
+#: netscan.rs
+msgid "Text to send"
+msgstr "Texte à envoyer"
+
+#: netscan.rs
+msgid "Empty: it only listens"
+msgstr "Vide : il ne fait qu'écouter"
+
+#: netscan.rs
+msgid "Line ends as web and mail servers want them (CR LF)"
+msgstr "Fins de ligne comme les veulent les serveurs web et de courrier (CR LF)"
+
+#: netscan.rs
+msgid "ncat connects to it. What you send stands in the live output, so don't send a password. With TLS, the certificate isn't checked."
+msgstr "ncat s'y connecte. Ce que vous envoyez apparaît dans la sortie en direct, donc n'envoyez pas de mot de passe. Avec TLS, le certificat n'est pas vérifié."
+
+#: netscan.rs
+msgid "Try a port"
+msgstr "Essayer un port"
+
+#: netscan.rs
+msgid "empty: from everybody"
+msgstr "vide : depuis tout le monde"
+
+#: netscan.rs
+msgid "ncat takes connections to this port, and shows what others send, until you stop it. That shows whether something gets through to this PC."
+msgstr "ncat accepte les connexions à ce port et montre ce que d'autres envoient, jusqu'à ce que vous l'arrêtiez. On voit ainsi si quelque chose arrive jusqu'à ce PC."
+
+#: netscan.rs
+msgid "Wait for a connection"
+msgstr "Attendre une connexion"
+
+#: netscan.rs
+msgid "This is no address, name or network. It looks like {address}, {name}, {range} or {network}."
+msgstr "Ce n'est ni une adresse, ni un nom, ni un réseau. Cela ressemble à {address}, {name}, {range} ou {network}."
+
+#: netscan.rs
+msgid "Devices and ports are found with the program nmap, and it isn't installed."
+msgstr "Les appareils et les ports sont trouvés avec le programme nmap, et il n'est pas installé."
+
+#: netscan.rs
+msgid "Single ports are tried with the program ncat, and it isn't installed."
+msgstr "Les ports seuls sont essayés avec le programme ncat, et il n'est pas installé."
+
+#: netscan.rs
+msgid "Devices and ports"
+msgstr "Appareils et ports"
+
+#: netscan.rs
+msgid "Address or port"
+msgstr "Adresse ou port"
+
+#: netscan.rs
+msgid "Name or service"
+msgstr "Nom ou service"
+
+#: netscan.rs
+msgid "Maker or program"
+msgstr "Fabricant ou programme"
+
+#: netscan.rs
+msgid "Who is in your network, and which ports are open there. What is found stays until the window is closed. The open ports of this PC are also in the security check."
+msgstr "Qui est dans votre réseau, et quels ports y sont ouverts. Ce qui est trouvé reste jusqu'à la fermeture de la fenêtre. Les ports ouverts de ce PC sont aussi dans le contrôle de sécurité."
+
+#: netscan.rs
+msgid "Find a device or a port"
+msgstr "Chercher un appareil ou un port"
+
+#: netscan.rs
+msgid "Scan ports…"
+msgstr "Analyser les ports…"
+
+#: netscan.rs
+msgid "Scan this device…"
+msgstr "Analyser cet appareil…"
+
+#: netscan.rs
+msgid "Talk to this port…"
+msgstr "Parler à ce port…"
+
+#: netscan.rs
+msgid "Open in the browser"
+msgstr "Ouvrir dans le navigateur"
+
+#: netscan.rs
+msgid "Try a port…"
+msgstr "Essayer un port…"
+
+#: netscan.rs
+msgid "Wait for a connection…"
+msgstr "Attendre une connexion…"
+
+#: netscan.rs
+msgid "Clear the list"
+msgstr "Vider la liste"
+
+#: netscan.rs
+msgid "“Find devices” looks at your network, {network}."
+msgstr "« Chercher les appareils » examine votre réseau, {network}."
+
+#: netscan.rs
+msgid "There is no network here that can be searched. “Scan ports…” looks at single addresses."
+msgstr "Il n'y a pas ici de réseau à parcourir. « Analyser les ports… » regarde des adresses une à une."
+
+#: netscan.rs
+msgid "This PC isn't in a network right now."
+msgstr "Ce PC n'est dans aucun réseau en ce moment."
+
+#: netscan.rs
+msgid "“Find devices” asks which of your networks to look at."
+msgstr "« Chercher les appareils » demande lequel de vos réseaux examiner."
+
+#: netscan.rs
+msgid "How to get it: {how}"
+msgstr "Comment l'obtenir : {how}"
+
+#: netscan.rs
+msgid "This PC isn't in {network} any more. “Scan ports…” can look for devices in another one."
+msgstr "Ce PC n'est plus dans {network}. « Analyser les ports… » peut chercher des appareils dans un autre réseau."
+
+#: netscan.rs
+msgid "These are no ports. They look like {example}."
+msgstr "Ce ne sont pas des ports. Ils ressemblent à {example}."
 
 #: network.rs
 msgid "Bridge for virtual machines"
@@ -17960,10 +18648,6 @@ msgstr "Pas de câble"
 #: network.rs
 msgid "Left alone by NetworkManager"
 msgstr "NetworkManager ne s'en occupe pas"
-
-#: network.rs
-msgid "Devices"
-msgstr "Appareils"
 
 #: network.rs
 msgid "no password, not encrypted"
@@ -18228,10 +18912,6 @@ msgstr "Vous êtes connecté avec elle en ce moment, et cela s'arrête aussitôt
 #: network.rs
 msgid "The one of the network"
 msgstr "Celui du réseau"
-
-#: network.rs
-msgid "Another one"
-msgstr "Un autre"
 
 #: network.rs
 msgid "Always (if that fails, no website opens)"
@@ -19168,14 +19848,6 @@ msgid "It looks whether the charger is plugged in, and uses the settings for tha
 msgstr "Il regarde si le chargeur est branché et utilise les réglages prévus."
 
 #: power.rs
-msgid "This profile is in use already."
-msgstr "Ce profil est déjà utilisé."
-
-#: power.rs
-msgid "It stops there already."
-msgstr "Elle s'arrête déjà là."
-
-#: power.rs
 msgid "The battery is charged to the full again, which makes it age faster when it is always plugged in."
 msgstr "La batterie est de nouveau chargée complètement, ce qui la fait vieillir plus vite quand elle est toujours branchée."
 
@@ -19234,6 +19906,10 @@ msgid "Sent {when}"
 msgstr "Envoyé : {when}"
 
 #: printers.rs
+msgid "{failed} of {all} couldn't be stopped. They may be printed already."
+msgstr "{failed} sur {all} n'ont pas pu être arrêtés. Ils sont peut-être déjà imprimés."
+
+#: printers.rs
 msgid "Nothing waits there any more."
 msgstr "Plus rien n'y est en attente."
 
@@ -19288,14 +19964,6 @@ msgstr "Redémarrer l'impression…"
 #: printers.rs
 msgid "For documents that stay stuck even after they were cleared."
 msgstr "Pour les documents qui restent bloqués même une fois la file d'attente vidée."
-
-#: printers.rs
-msgid "The print service doesn't answer."
-msgstr "Le service d'impression ne répond pas."
-
-#: printers.rs
-msgid "The print service didn't answer in time, so something can be missing in this list."
-msgstr "Le service d'impression n'a pas répondu à temps, il peut donc manquer quelque chose dans cette liste."
 
 #: printers.rs
 msgid "No printer is set up, and none was found in the network."
@@ -19686,8 +20354,8 @@ msgid "Switch to the other system?"
 msgstr "Passer à l'autre système ?"
 
 #: rollback.rs
-msgid "The next start takes the other one, as you left it. This one stays until you delete it, and can be chosen in the menu at the start. Your files in /home stay as they are now. Until you restart the PC, you can call it off."
-msgstr "Le prochain démarrage prend l'autre, tel que vous l'avez laissé. Celui-ci reste jusqu'à ce que vous le supprimiez, et peut être choisi dans le menu de démarrage. Vos fichiers dans /home restent tels qu'ils sont maintenant. Tant que vous n'avez pas redémarré le PC, vous pouvez y renoncer."
+msgid "The next start takes the other one, as you left it, only with today's list of drives (fstab). This one stays until you delete it, and can be chosen in the menu at the start. Your files in /home stay as they are now. Until you restart the PC, you can call it off."
+msgstr "Le prochain démarrage prend l'autre, tel que vous l'avez laissé, mais avec la liste des disques d'aujourd'hui (fstab). Celui-ci reste jusqu'à ce que vous le supprimiez, et peut être choisi dans le menu de démarrage. Vos fichiers dans /home restent tels quels. Jusqu'au redémarrage du PC, vous pouvez l'annuler."
 
 #: rollback.rs
 msgid "Switch to the other system"
@@ -20310,12 +20978,16 @@ msgid "It stops and starts again. What uses it at this moment can be interrupted
 msgstr "Il s'arrête puis redémarre. Ce qui l'utilise en ce moment peut être interrompu."
 
 #: services.rs
-msgid "Don't start {name} with the PC any more?"
-msgstr "Ne plus démarrer {name} avec le PC ?"
+msgid "You can switch this back here at any time."
+msgstr "Vous pouvez revenir en arrière ici à tout moment."
 
 #: services.rs
-msgid "It keeps running for now. You can switch this back here at any time."
-msgstr "Il continue de fonctionner pour l'instant. Vous pouvez revenir en arrière ici à tout moment."
+msgid "It keeps running for now."
+msgstr "Pour l'instant, il continue de tourner."
+
+#: services.rs
+msgid "Don't start {name} with the PC any more?"
+msgstr "Ne plus démarrer {name} avec le PC ?"
 
 #: services.rs
 msgid "It belongs to the system, so this needs your password."
@@ -20614,8 +21286,8 @@ msgid "The folder couldn't be made: {e}"
 msgstr "Impossible de créer le dossier : {e}"
 
 #: settings.rs
-msgid "Every run is saved in {log_dir}, with everything each step printed."
-msgstr "Chaque exécution est enregistrée dans {log_dir}, avec tout ce que chaque étape a affiché."
+msgid "Runs are saved in {log_dir}, with everything that each step printed. What is found under Devices & ports isn't."
+msgstr "Les exécutions sont enregistrées dans {log_dir}, avec tout ce que chaque étape a affiché. Ce qui est trouvé sous « Appareils et ports » ne l'est pas."
 
 #: settings.rs
 msgid "License"
@@ -20708,10 +21380,6 @@ msgstr "Aucune source trouvée."
 #: sources.rs
 msgid "{names} couldn't be read, so sources can be missing in this list."
 msgstr "{names} n'a pas pu être lu, il peut donc manquer des sources dans cette liste."
-
-#: sources.rs
-msgid "All {n} sources in the file {file} go with it."
-msgstr "Les {n} sources du fichier {file} partent avec elle."
 
 #: sources.rs
 msgid "What you installed from there stays, but gets no more updates."
@@ -20962,6 +21630,10 @@ msgid "The service stops and starts again. What uses it at this moment can be in
 msgstr "Le service s'arrête puis redémarre. Ce qui l'utilise en ce moment peut être interrompu."
 
 #: tasks.rs
+msgid "It is closed and started again from its AppImage, without the options it was started with. Open windows, tabs and unsaved work may not come back."
+msgstr "Il est fermé puis relancé depuis son AppImage, sans les options avec lesquelles il avait été lancé. Les fenêtres ouvertes, les onglets et le travail non enregistré peuvent ne pas revenir."
+
+#: tasks.rs
 msgid "It is closed and started again with the same command. Open windows, tabs and unsaved work may not come back."
 msgstr "Il est fermé et redémarré avec la même commande. Les fenêtres ouvertes, les onglets et le travail non enregistré peuvent ne pas revenir."
 
@@ -21092,6 +21764,10 @@ msgstr ""
 #: timers.rs
 msgid "It also runs once right away if you have been signed in for more than a minute."
 msgstr "Il s'exécute aussi une fois tout de suite si votre session est ouverte depuis plus d'une minute."
+
+#: timers.rs
+msgid "It only runs while you are signed in. What it missed, it does at the next login."
+msgstr "Elle ne tourne que tant que votre session est ouverte. Ce qu'elle a manqué, elle le fait à la prochaine connexion."
 
 #: timers.rs
 msgid "Make the job {name}"
@@ -21570,10 +22246,6 @@ msgid "Settings, work, saves and sign-ins, also found by the name. If they stay,
 msgstr "Réglages, travaux, sauvegardes de jeu et connexions, aussi trouvés d'après le nom. S'ils restent, l'application sera comme avant si vous la réinstallez un jour. Supprimés, ils ne peuvent pas être récupérés."
 
 #: uninstall.rs
-msgid "The installed games are in it, and what they have saved in Proton's folders, which often is nowhere else."
-msgstr "Les jeux installés s'y trouvent, et ce qu'ils ont sauvegardé dans les dossiers de Proton, qui souvent n'est nulle part ailleurs."
-
-#: uninstall.rs
 msgid "Cancelled. Nothing was changed."
 msgstr "Annulé. Rien n'a été modifié."
 
@@ -21760,8 +22432,8 @@ msgid "That isn't a checksum. It has 32 to 128 characters, and only the digits 0
 msgstr "Ce n'est pas une somme de contrôle. Elle a de 32 à 128 caractères, et seulement les chiffres 0 à 9 et les lettres a à f."
 
 #: virus.rs
-msgid "ClamAV isn't there any more."
-msgstr "ClamAV n'est plus là."
+msgid "ClamAV isn't there."
+msgstr "ClamAV n'est pas là."
 
 #: virus.rs
 msgid "The Downloads folder isn't there any more."
@@ -22086,12 +22758,24 @@ msgid "Stop the copy"
 msgstr "Arrêter la copie"
 
 #: run.rs
+msgid "Stop the scan"
+msgstr "Arrêter l'analyse"
+
+#: run.rs
 msgid ""
 "{text}\n"
 "  CLOSED   {title}: the download was cancelled, so nothing was installed. The steps after it were skipped."
 msgstr ""
 "{text}\n"
 "  FERMÉ   {title} : le téléchargement a été annulé, donc rien n'a été installé. Les étapes suivantes ont été ignorées."
+
+#: run.rs
+msgid ""
+"{text}\n"
+"  CLOSED   {title}: it was stopped. The steps after it were skipped."
+msgstr ""
+"{text}\n"
+"  FERMÉ   {title} : il a été arrêté. Les étapes suivantes ont été ignorées."
 
 #: run.rs
 msgid ""
@@ -22184,6 +22868,10 @@ msgstr "Votre mot de passe est nécessaire."
 #: run.rs
 msgid "the window was closed, and the download was cancelled, so nothing was installed"
 msgstr "la fenêtre a été fermée et le téléchargement annulé, rien n'a donc été installé"
+
+#: run.rs
+msgid "the window was closed, and it was stopped"
+msgstr "la fenêtre a été fermée, et cela a été arrêté"
 
 #: run.rs
 msgid "the window was closed, and it finishes in the background"
@@ -22634,6 +23322,14 @@ msgid "network test ping router dns provider offline connection slow wifi"
 msgstr "réseau test ping routeur dns fournisseur hors ligne connexion lent wifi network"
 
 #: search.rs
+msgid "Find the devices in your network and their open ports"
+msgstr "Trouver les appareils de votre réseau et leurs ports ouverts"
+
+#: search.rs
+msgid "nmap ncat netcat nc scan scanner port ports ip address host open closed lan mac telnet listen who is in my network"
+msgstr "nmap ncat netcat nc analyse scanner port ports ip adresse hôte ouvert fermé lan mac telnet écouter qui est sur mon réseau"
+
+#: search.rs
 msgid "Set up a VLAN or a bond of network cards"
 msgstr "Mettre en place un VLAN ou un bond de cartes réseau"
 
@@ -23038,12 +23734,28 @@ msgid "licence gpl source copyright"
 msgstr "licence license gpl source copyright droits"
 
 #: shell.rs
+msgid "Tux Crew can't start"
+msgstr "Tux Crew ne peut pas démarrer"
+
+#: shell.rs
+msgid "Install the package libxkbcommon-x11. Debian, Ubuntu and openSUSE call it libxkbcommon-x11-0."
+msgstr "Installez le paquet libxkbcommon-x11. Debian, Ubuntu et openSUSE l'appellent libxkbcommon-x11-0."
+
+#: shell.rs
+msgid "Tux Crew can't open its window. {why}"
+msgstr "Tux Crew ne peut pas ouvrir sa fenêtre. {why}"
+
+#: shell.rs
 msgid "Tux Crew is already open. Its window comes to the front."
 msgstr "Tux Crew est déjà ouvert. Sa fenêtre passe au premier plan."
 
 #: shell.rs
-msgid "Tux Crew is already open, but its window doesn't answer."
-msgstr "Tux Crew est déjà ouvert, mais sa fenêtre ne répond pas."
+msgid "Tux Crew is already open, but its window doesn't answer. End it with the task manager of your desktop, or sign out and in again. Then start it once more."
+msgstr "Tux Crew est déjà ouvert, mais sa fenêtre ne répond pas. Arrêtez-le avec le moniteur système de votre bureau, ou déconnectez-vous puis reconnectez-vous. Lancez-le ensuite une nouvelle fois."
+
+#: shell.rs
+msgid "The new version can't be started: {e}"
+msgstr "La nouvelle version ne peut pas être lancée : {e}"
 
 #: table.rs
 msgid "{name}, from low to high"

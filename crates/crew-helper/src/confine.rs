@@ -45,7 +45,7 @@ pub fn look(h: &mut Helper, _: &[&str]) -> Step {
     for row in h.pc.read(PROFILES).unwrap_or_default().lines() {
         // "/usr/bin/man (enforce)", and a name can have spaces in it
         let Some((name, mode)) = row.strip_suffix(')').and_then(|row| row.rsplit_once(" (")) else { continue };
-        let file = files.iter().find(|(_, names)| names.iter().any(|n| n == name)).map_or("", |(file, _)| file);
+        let file = files.iter().find(|(_, names)| has_name(names, name)).map_or("", |(file, _)| file);
         let ours = if file.starts_with(OURS) {
             "ours"
         } else if is_loose(h, file) {
@@ -89,6 +89,12 @@ fn names_in(text: &str) -> Vec<String> {
         (named || first.starts_with(['/', '@'])).then(|| first.to_string())
     };
     text.lines().filter_map(name).collect()
+}
+
+/// Are these the rules of that name? The kernel calls one that stands within another, or comes from elsewhere, "outer//inner".
+fn has_name(names: &[String], name: &str) -> bool {
+    let outer = name.split_once("//").map_or(name, |(outer, _)| outer);
+    names.iter().any(|n| n == name || n == outer)
 }
 
 /// The files with rules, and which programs those are for.
@@ -169,7 +175,7 @@ fn keep_on(h: &Helper) -> Step {
     Ok(())
 }
 
-/// The label that the rules want for a file. A folder with all that is in it, but not through links, nor on other disks.
+/// The label that the rules want for a file. A folder with all that is in it, but not through links.
 fn label(h: &Helper, path: &Path) -> Step {
     if !h.have("restorecon") {
         return h.unsupported();
@@ -222,7 +228,7 @@ fn loose_rules(h: &Helper, name: &str, on: bool) -> Step {
         return h.unsupported();
     }
     let files = rule_files(h);
-    let Some((file, _)) = files.iter().find(|(file, names)| !file.starts_with(OURS) && names.iter().any(|n| n == name)) else {
+    let Some((file, _)) = files.iter().find(|(file, names)| !file.starts_with(OURS) && has_name(names, name)) else {
         return h.end(WRONG, format!("There is no file with these rules in {RULES}. Another program looks after them."));
     };
     let links = done(h, Own::made(&h.pc, RULES).and_then(|rules| rules.made_folder(LOOSE)))?;
@@ -325,6 +331,10 @@ mod tests {
     fn the_names_in_a_file_with_rules() {
         let text = "profile \"with space\" \"/opt/a b\" flags=(x) {\n/usr/bin/a {\n  ^hat {\n if x {\n@{bin}/b {\n#/no {\nprofile open\n";
         assert_eq!(names_in(text), ["with space", "/usr/bin/a", "@{bin}/b"]);
+        // the kernel names those that stand in others, or come from another file, together with the outer ones
+        let names = ["libreoffice-soffice".to_string(), "/usr/sbin/cupsd".into()];
+        assert!(has_name(&names, "libreoffice-soffice") && has_name(&names, "libreoffice-soffice//gpg"));
+        assert!(has_name(&names, "/usr/sbin/cupsd//third_party") && !has_name(&names, "gpg") && !has_name(&names, "other//libreoffice-soffice"));
     }
 
     #[test]
@@ -458,7 +468,7 @@ mod tests {
         assert_eq!(h.act(&format!("confine loose {} on", code("man_groff"))), Ok(()));
         assert!(b.said().starts_with("RAN apparmor_parser -r /etc/apparmor.d/usr.bin.man\n"));
         assert_eq!(std::fs::read_link(b.pc.path(&link)).unwrap(), Path::new("/etc/apparmor.d/usr.bin.man"));
-        assert_eq!(h.act(&format!("confine loose {} off", code("man"))), Ok(()));
+        assert_eq!(h.act(&format!("confine loose {} off", code("man//inside"))), Ok(()));
         assert!(b.pc.path(&link).symlink_metadata().is_err());
         for name in ["old", "man_old", "snap.a.b", "../x", ""] {
             assert_eq!(h.act(&format!("confine loose {} on", code(name))), Err(WRONG), "{name}");

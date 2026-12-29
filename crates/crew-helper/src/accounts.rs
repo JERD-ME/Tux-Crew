@@ -2,7 +2,7 @@
 //! Changing accounts and groups, with the system's own commands. Accounts of the system can't be touched, and nobody can lock themselves out of this
 //! PC.
 
-use crew_base::ended;
+use crew_base::{ended, files};
 
 use crate::goback;
 use crate::helper::{Helper, Step, WRONG};
@@ -127,6 +127,20 @@ impl Helper {
         !lost || then.iter().any(|one| Some(&**one) != account && self.is_open(one))
     }
 
+    /// A home folder can be encrypted, usually with this password: only the old one opens its key.
+    fn does_not_lock_the_home(&self, account: &Account) -> Step {
+        let home = self.pc.path(&account.home);
+        let is_locked = files::mount_table(&self.pc).iter().any(|m| m.place == account.home && m.kind == "ecryptfs")
+            || self.pc.exists(format!("/home/.ecryptfs/{}", account.name))
+            || files::file_flags(&home) & files::ENCRYPTED != 0;
+        if !is_locked {
+            return Ok(());
+        }
+        let text = "Not done: the files of {name} are encrypted, and with a new password from here nothing would open them any more. {name} can \
+                    change it with the command passwd in a terminal, which asks for the old one and takes the files along.";
+        self.end(ended::FAILED, text.replace("{name}", &account.name))
+    }
+
     fn a_hash(&self, text: &str) -> Step {
         if is_hash(text) { Ok(()) } else { self.end(WRONG, "Refused: that isn't a password in the right form.") }
     }
@@ -144,6 +158,16 @@ pub fn is_bare(word: &str) -> bool {
     !word.is_empty() && matches!(word.trim_start_matches('!'), "" | "*")
 }
 
+impl Helper {
+    /// The date on which an account ends, if that is still to come.
+    fn last_day(&self, name: &str) -> Option<String> {
+        let shadow = self.pc.read("/etc/shadow")?;
+        let row = shadow.lines().map(|line| line.split(':').collect::<Vec<_>>()).find(|row| row[0] == name)?;
+        let day = row.get(7)?.parse::<f64>().ok().map(|days| days * 86400.0).filter(|day| *day > self.pc.now())?;
+        Some(crew_base::text::date(day + 43_200.0, "%Y-%m-%d"))
+    }
+}
+
 /// account add <name> <password, hashed> <admin group or -> [full name] | password <name> <hashed> | lock|unlock|delete <name> |
 /// join|leave <name> <group>
 pub fn account(h: &mut Helper, words: &[&str]) -> Step {
@@ -151,8 +175,9 @@ pub fn account(h: &mut Helper, words: &[&str]) -> Step {
     match *words {
         ["add", name, hash, group, ref full @ ..] => add(h, name, hash, group, &full.join(" ")),
         ["password", name, hash] => {
-            h.person(name)?;
+            let account = h.person(name)?;
             h.a_hash(hash)?;
+            h.does_not_lock_the_home(&account)?;
             h.set_password(name, hash)?;
             h.say(match h.password(name) {
                 Some((_, true)) => format!("The new password is set, but the account is still locked. Unlock it to let {name} sign in."),
@@ -163,7 +188,11 @@ pub fn account(h: &mut Helper, words: &[&str]) -> Step {
         ["lock", name] => {
             h.other_person(name)?;
             h.not_the_last_administrator(name)?;
-            let text = format!("{name} can't sign in any more, also not with a key. What it runs right now goes on.");
+            let mut text = format!("{name} can't sign in any more, also not with a key. What it runs right now goes on.");
+            if let Some(day) = h.last_day(name) {
+                text +=
+                    &format!(" The account was to end on {day}. That is lost with the lock. After unlocking it, set it again: chage -E {day} {name}");
+            }
             h.step_saying(&["usermod", "-L", "-e", "1", "--", name], text)
         }
         ["unlock", name] => {
@@ -329,6 +358,34 @@ mod tests {
         b.program("chpasswd", "exit 1");
         let (end, said) = does(&b, &format!("account add bob {HASH} wheel"));
         assert!(end.is_err() && said.ends_with("The account bob was made, but its password couldn't be set. Set it on this page.\n"), "{said}");
+    }
+
+    /// The lock goes into the place of the date on which an account ends.
+    #[test]
+    fn the_end_of_an_account_is_named() {
+        let b = bench("alex");
+        let end = (b.pc.now() / 86400.0) as u64 + 30;
+        b.pc.put("/etc/shadow", format!("ann:$6$y:1:::::{end}:\n"));
+        assert_eq!(b.helper().act("account lock ann"), Ok(()));
+        let said = b.said();
+        assert!(said.contains("was to end on") && said.contains("chage -E") && said.contains(" ann"), "{said}");
+        b.pc.put("/etc/shadow", "ann:$6$y:1:::::1:\n");
+        assert_eq!(b.helper().act("account lock ann"), Ok(()));
+        assert!(!b.said().contains("was to end on"));
+    }
+
+    /// Only the old password opens its key, and only `passwd` asks for that.
+    #[test]
+    fn a_password_that_opens_the_home_folder() {
+        let b = bench("alex");
+        let change = |b: &Bench| does(b, &format!("account password ann {HASH}"));
+        assert_eq!(change(&b).0, Ok(()));
+        b.pc.put("/home/.ecryptfs/ann/.ecryptfs/wrapped-passphrase", "x");
+        let (end, said) = change(&b);
+        assert!(end == Err(ended::FAILED) && said.contains("passwd") && !said.contains("RAN"), "{said}");
+        let b = bench("alex");
+        b.pc.put("/proc/self/mountinfo", "90 25 0:60 / /home/ann rw - ecryptfs /home/.x/ann rw\n");
+        assert_eq!(change(&b).0, Err(ended::FAILED));
     }
 
     #[test]

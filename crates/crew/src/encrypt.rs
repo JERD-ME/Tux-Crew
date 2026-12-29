@@ -47,6 +47,9 @@ pub fn set_up(pc: &Pc, block: &Block, kind: &str, label: &str, password: &Secret
     if let Some(why) = erase::wrong_name(kind, label) {
         return Err(why);
     }
+    if label.len() > disk::LONGEST_LOCKED {
+        return Err(erase::too_long(kind, disk::LONGEST_LOCKED));
+    }
     if target.disk.size < disk::SMALLEST {
         return Err(tr!("{name} is too small for that.", name = target.name));
     }
@@ -149,6 +152,9 @@ mod tests {
         let (_home, pc, all) = pc();
         let of = |path: &str| all.iter().find(|b| b.path == path).unwrap().clone();
         let words = Secret::new("correct horse");
+        // a btrfs could have a longer name, but the locked drive around it can't
+        let long = set_up(&pc, &all[2], "btrfs", &"a".repeat(48), &words).unwrap_err();
+        assert_eq!(long, "The name is too long. With btrfs, it can have 47 letters.");
         let set_up = |block: &Block, label: &str| set_up(&pc, block, "ext4", label, &words);
         let fix = set_up(&of("/dev/sdb"), " Photos ").unwrap();
         let mark = disk::one(&pc, "sdb").unwrap().mark;

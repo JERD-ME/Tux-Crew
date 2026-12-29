@@ -925,7 +925,8 @@ fn texts(wish: &Wish) -> Vec<String> {
         // counted for each address by itself, or one alone could shut out all others
         "limit" => {
             let name = &mark(&format!("{start}{what}"))[..8];
-            let often = format!("--hashlimit-above 6/min --hashlimit-burst 6 --hashlimit-mode srcip --hashlimit-name crew-{name}");
+            let mode = if wish.way == Way::Out { "dstip" } else { "srcip" }; // the others, and not this PC
+            let often = format!("--hashlimit-above 6/min --hashlimit-burst 6 --hashlimit-mode {mode} --hashlimit-name crew-{name}");
             vec![format!("{start}{what}-m conntrack --ctstate NEW -m hashlimit {often} -j DROP"), format!("{start}{what}-j ACCEPT")]
         }
         "allow" => vec![format!("{start}{what}-j ACCEPT")],

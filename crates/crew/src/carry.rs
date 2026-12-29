@@ -12,7 +12,7 @@ use crate::keep::{self, Kept};
 use crate::pc::Pc;
 use crate::profiles::{self, Profile};
 use crate::settings::Settings;
-use crate::{files, names, text, tr, trn, words};
+use crate::{files, names, restore, text, tr, trn, words};
 
 const FORM: u64 = 1;
 const LARGEST: u64 = 4 << 20;
@@ -106,6 +106,9 @@ impl Carried {
     /// What is in it, in words.
     pub fn about(&self) -> String {
         let mut parts = vec![tr!("the text size and other choices of the page Settings")];
+        if self.settings.get(restore::SETTING).is_some_and(|on| on == "no") {
+            parts.push(tr!("no restore points before updates"));
+        }
         if !self.kept.is_empty() {
             parts.push(trn!("{n} entry for the never-touch list", "{n} entries for the never-touch list", self.kept.len()));
         }
@@ -124,6 +127,18 @@ impl Carried {
         for name in NAMES.iter().filter(|name| !self.settings.contains_key(**name) && settings.get(name).is_some()) {
             settings.forget(name);
         }
+    }
+
+    /// All of it, in one piece: the window can be closed meanwhile. settings: those of now, which are saved first.
+    pub fn take_over(self, pc: &Pc, settings: &Chosen) -> Result<Vec<String>, String> {
+        save(pc, settings, &before(pc))?;
+        let chosen = self.clone();
+        let mut problems = self.apply(pc);
+        chosen.choose(&Settings::of(pc));
+        if let Some(Err(e)) = chosen.language.map(|code| words::choose(&names::config(pc).join("language"), &code)) {
+            problems.push(format!("{}: {}", tr!("Language"), text::reason(&e)));
+        }
+        Ok(problems)
     }
 
     /// Takes over everything else. What is protected or saved here already stays. Says what didn't work.
@@ -174,6 +189,22 @@ mod tests {
         Profile { name: name.into(), steps: vec![(step.into(), "A step".into())] }
     }
 
+    /// Nothing of it waits for the window, which can be closed by then.
+    #[test]
+    fn all_of_it_in_one_piece() {
+        let home = Home::new();
+        let settings = Settings::of(&home.pc);
+        settings.set(SIZE, "16");
+        let limits = Some(Limits { cpu: 91, gpu: 81, ssd: 71 });
+        let chosen = Chosen::from([(SIZE.to_string(), "24".to_string())]);
+        let found = Carried { settings: chosen, language: Some("de".into()), limits, ..Carried::default() };
+        assert_eq!(found.take_over(&home.pc, &settings.all()), Ok(vec![]));
+        assert_eq!(Settings::of(&home.pc).get(SIZE).as_deref(), Some("24"));
+        assert_eq!(std::fs::read_to_string(names::config(&home.pc).join("language")).unwrap().trim(), "de");
+        assert_eq!(alerts::load(&home.pc).limits.cpu, 91);
+        assert_eq!(read(&home.pc, &before(&home.pc)).unwrap().settings[SIZE], "16");
+    }
+
     #[test]
     fn to_another_pc_and_back() {
         let (one, two) = (Home::new(), Home::new());
@@ -194,6 +225,11 @@ mod tests {
         profiles::save(&two.pc, &[profile("weekly", "logs")]).unwrap();
         let carried = read(&two.pc, &file).unwrap();
         assert!(carried.about().contains("2 entries for the never-touch list") && carried.about().contains("2 profiles"), "{}", carried.about());
+        assert!(!carried.about().contains("restore points"));
+        settings.set(crate::restore::SETTING, "no");
+        save(&one.pc, &settings.all(), &file).unwrap();
+        let about = read(&two.pc, &file).unwrap().about();
+        assert!(about.contains("no restore points before updates"), "{about}");
         carried.choose(&there);
         assert_eq!(carried.apply(&two.pc), Vec::<String>::new());
         assert_eq!(there.get("show-look-ups"), None, "it was never changed on the other one");

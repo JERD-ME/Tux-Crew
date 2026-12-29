@@ -216,7 +216,9 @@ impl<'a> Wish<'a> {
                 plan.ok_or_else(|| No::of(&said))
             }
             Pm::Pacman => {
-                let said = ask(&["pacman", "-S", "--needed", "--print", "--print-format", "%n  %v", "--"]);
+                // a warning beside the answer is no package
+                let cmd = [&["pacman", "-S", "--needed", "--print", "--print-format", "%n  %v", "--"], &self.names[..]].concat();
+                let said = h.ask_how(&cmd, How { join: false, ..how });
                 let new = if said.worked() { table(&said.text()) } else { None };
                 let new = new.ok_or_else(|| No::of(&said))?;
                 // in a trial run, pacman doesn't look whether they get along with each other and with what is here

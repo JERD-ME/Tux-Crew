@@ -114,7 +114,7 @@ fn appimage(processor: &str, when: u32) -> Result<Vec<u8>> {
     run(app.env("TUX_CREW_HELPER", &helper).env("TUX_CREW_LICENSES", &texts))?;
     let program = fs::read(root.join(format!("target/{target}/release/tux-crew")))?;
     let helper = fs::read(&helper)?;
-    // the program holds the helper, but packed
+    // the program holds the helper as well, but the name in the message says which of them it is
     let private = private(&[&root.display().to_string(), &cargo_home]);
     for (name, data) in [("the program", &program), ("the admin helper", &helper), ("the licenses", &fs::read(&texts)?)] {
         nothing_private(data, &private).map_err(|e| format!("In {name}: {e}"))?;

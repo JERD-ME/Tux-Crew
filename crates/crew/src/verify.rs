@@ -16,7 +16,7 @@ use crew_base::base64;
 
 use crate::cleanup::shown;
 use crate::pc::{Emit, Pc, Stopper};
-use crate::step::{Ended, Fix, ended};
+use crate::step::{Closing, Ended, Fix, ended};
 use crate::text::{clean_line, human, printable};
 use crate::{tr, trn};
 
@@ -957,7 +957,8 @@ pub fn check(pc: &Pc, file: &Path, typed: Vec<Sum>) -> Fix {
     let title = tr!("Check {file}", file = shown(pc, file));
     let file = file.to_path_buf();
     let job = Arc::new(move |pc: &Pc, emit: &mut dyn Emit| work(pc, emit, &stopper, &file, &typed));
-    Fix { record: "tool".into(), group: String::new(), free: true, stop, ..Fix::own("download-check", title, "", job) }
+    let fix = Fix::own("download-check", title, "", job);
+    Fix { record: "tool".into(), group: String::new(), free: true, stop, closing: Closing::Stops, ..fix }
 }
 
 #[cfg(test)]

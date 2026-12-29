@@ -88,6 +88,15 @@ pub fn clean_line(line: &str) -> String {
 }
 
 pub fn without_colours(text: &str) -> String {
+    let mut out = once_without_colours(text);
+    // what is left on both sides of a code can be the next one
+    while out.contains("\x1b[") {
+        out = once_without_colours(&out);
+    }
+    out
+}
+
+fn once_without_colours(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find("\x1b[") {
@@ -96,10 +105,7 @@ pub fn without_colours(text: &str) -> String {
         let end = code.find(|c: char| !(c.is_ascii_digit() || c == ';' || c == '?')).unwrap_or(code.len());
         match code[end..].chars().next() {
             Some(c) if c.is_ascii_alphabetic() => rest = &code[end + 1..],
-            _ => {
-                out.push_str("\x1b[");
-                rest = code;
-            }
+            _ => rest = code,
         }
     }
     out + rest
@@ -243,6 +249,14 @@ mod tests {
 
     /// Runs in a process of its own: the time zone counts for all of it.
     #[test]
+    fn a_code_inside_a_code() {
+        for hidden in ["a\x1b[\x1b[0m2Jb", "a\x1b\x1b[0m[2Jb", "a\x1b\x1b\x1b[0m[0m[2Jb"] {
+            let clean = without_colours(hidden);
+            assert!(!clean.contains("\x1b[") && clean.starts_with('a') && clean.ends_with('b'), "{clean:?}");
+        }
+    }
+
+    #[test]
     fn another_time_zone_counts_at_once() {
         const CHILD: &str = "TUX_CREW_TEST_OF_THE_TIME_ZONE";
         if std::env::var_os(CHILD).is_none() {
@@ -303,7 +317,7 @@ mod tests {
     #[test]
     fn what_a_line_looks_like_in_the_end() {
         assert_eq!(clean_line("10%\r50%\r\x1b[1;32mdone\x1b[0m\r\n"), "done");
-        assert_eq!(clean_line("a\x1b[?25lb\x1b[é"), "ab\x1b[é");
+        assert_eq!(clean_line("a\x1b[?25lb\x1b[é"), "abé");
     }
 
     #[test]

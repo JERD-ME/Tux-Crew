@@ -302,8 +302,10 @@ pub(crate) fn installed(pc: &Pc, home: &Path) -> Vec<Installed> {
             let Some(number) = name.strip_prefix("appmanifest_").and_then(|name| name.strip_suffix(".acf")?.parse::<u32>().ok()) else { continue };
             let Some(about) = manifest(&file).filter(|_| seen.insert(number)) else { continue };
             // one part of a path, whatever the file says
-            let own = about.word("installdir").filter(|name| !name.is_empty() && !name.contains('/') && *name != "..").unwrap_or(".");
-            found.push(Installed { number, folder: library.join("steamapps/common").join(own), library: library.clone(), about });
+            let own = about.word("installdir").filter(|name| !name.contains('/') && !["", ".", ".."].contains(name));
+            // without it, a place that can't be there, and not the folder of all games
+            let folder = own.map_or_else(|| file.join("-"), |own| library.join("steamapps/common").join(own));
+            found.push(Installed { number, folder, library: library.clone(), about });
         }
     }
     found
@@ -322,6 +324,7 @@ pub(crate) fn is_game(one: &Installed, known: &Known) -> bool {
 
 /// place: the folder of one Steam, for a PC with several. account: the same for its accounts. None: there is no Steam.
 pub fn look(pc: &Pc, place: Option<&Path>, account: Option<u32>) -> Option<Shelf> {
+    super::left::remember(pc);
     let places = places(pc);
     let place = places.iter().find(|one| Some(&*one.home) == place).or(places.first())?.clone();
     let home = &place.home;
@@ -502,6 +505,23 @@ mod tests {
         let other = look(&pc, None, Some(BOB)).unwrap();
         assert_eq!((other.account, &other.games[1].options[..], other.games.len()), (Some(BOB), "", 3));
         assert_eq!(look(&pc, None, Some(77)).unwrap().account, Some(ANN));
+    }
+
+    #[test]
+    fn a_game_that_does_not_say_its_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(folder.path());
+        furnish(&pc);
+        for (number, line) in
+            [(77, ""), (78, "\t\"installdir\"\t\t\"\"\n"), (79, "\t\"installdir\"\t\t\"../..\"\n"), (80, "\t\"installdir\"\t\t\".\"\n")]
+        {
+            let text = format!("\"AppState\"\n{{\n\t\"name\"\t\t\"Odd\"\n{line}\t\"StateFlags\"\t\t\"1026\"\n}}\n");
+            pc.put(&format!("{HOME}/steamapps/appmanifest_{number}.acf"), text);
+        }
+        let all = installed(&pc, &pc.path(HOME));
+        assert_eq!(all.iter().filter(|one| (77..=80).contains(&one.number) && !one.folder.exists()).count(), 4);
+        // nothing of them is there yet
+        assert!(look(&pc, None, None).unwrap().games.iter().all(|game| game.name != "Odd"));
     }
 
     #[test]

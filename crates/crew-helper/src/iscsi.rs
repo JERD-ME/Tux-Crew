@@ -149,6 +149,10 @@ fn disconnect(h: &Helper, target: &Target) -> Step {
     for drive in &drives {
         unmount(h, &drive.places, &drive.shut)?;
     }
+    // the kernel knows of all that uses a drive, such as a pool of ZFS, which leaves no other trace
+    for one in disk::all(&h.pc).iter().filter(|one| drives.iter().any(|drive| drive.name == one.drive)) {
+        crate::erase::held(h, &one.name, &one.number)?;
+    }
     node(h, target, &["--logout"])
 }
 
@@ -189,6 +193,8 @@ mod tests {
 
     fn there(b: &Bench) {
         made_up::drive(&b.pc, "sdb", "session3", 60_062_500, 1);
+        b.pc.put("/dev/sdb", "");
+        b.pc.put("/dev/sdb1", "");
         iscsi::made_up::session(&b.pc, 3, &Target { name: NAME.into(), portal: "192.168.1.5:3260".into() }, &["sdb"]);
     }
 
@@ -253,6 +259,11 @@ mod tests {
         assert_eq!(b.helper().act(&line("out")), Err(WRONG));
         assert_eq!(b.said(), "Refused: the system uses it, at /srv/files.\n");
         made_up::mounts(&b.pc, &[("8:17", "/dev/sdb1", "/run/media/alex/A")]);
+        // something that only the kernel knows of can hold a part of it, such as a pool of ZFS
+        std::fs::remove_file(b.pc.path("/dev/sdb1")).unwrap();
+        assert_eq!(b.helper().act(&line("out")), Err(ended::FAILED));
+        assert!(!b.said().contains("logout"));
+        b.pc.put("/dev/sdb1", "");
         assert_eq!(b.helper().act(&line("out")), Ok(()));
         assert_eq!(b.said(), format!("RAN umount /run/media/alex/A\nRAN iscsiadm -m node -T {NAME} -p 192.168.1.5:3260 --logout\n"));
     }

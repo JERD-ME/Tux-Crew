@@ -57,6 +57,8 @@ impl Ended {
 
 /// What a step does. It runs in a thread of its own.
 pub type Job = Arc<dyn Fn(&Pc, &mut dyn Emit) -> Ended + Send + Sync>;
+/// Gets each line of a step while it runs.
+pub type Heard = Arc<dyn Fn(&str) + Send + Sync>;
 /// Turns what a step printed into a report, and says how the step ended.
 pub type Digest = Arc<dyn Fn(&Pc, &[String]) -> (Vec<String>, i32) + Send + Sync>;
 
@@ -74,6 +76,21 @@ pub fn command<S: AsRef<str>>(cmd: &[S]) -> Job {
 pub fn worked(code: i32) -> i32 {
     i32::from(code != 0)
 }
+
+/// What closing the window does to a step that runs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Closing {
+    /// It is finished in the background.
+    #[default]
+    Finishes,
+    /// It is stopped.
+    Stops,
+    /// It is stopped. Started again, it goes on from there.
+    Pauses,
+}
+
+/// Says how a step of the helper ended, where its exit code isn't all there is to say.
+pub type Tells = Arc<dyn Fn(&Pc, i32) -> Ended + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct Fix {
@@ -100,6 +117,8 @@ pub struct Fix {
     pub digest: Option<Digest>,
     /// What to say when the report found nothing.
     pub fine: String,
+    /// What to say when only a part of it is done. "" when the rest is locked, in use or on the never-touch list.
+    pub partly: String,
     /// "main" or "slow" on the page Check-up, and the group on other pages.
     pub group: String,
     /// Deletes files for good, rather than removing packages.
@@ -119,6 +138,12 @@ pub struct Fix {
     pub record: String,
     /// Ends it before its time.
     pub stop: Option<Stopper>,
+    /// Hears each line that comes out of it.
+    pub heard: Option<Heard>,
+    pub tells: Option<Tells>,
+    pub closing: Closing,
+    /// It only looks at something or waits for others. So nobody has to wait for it, and it may be silent for as long as it likes.
+    pub looks: bool,
 }
 
 impl std::fmt::Debug for Fix {
@@ -126,6 +151,11 @@ impl std::fmt::Debug for Fix {
         // what comes after the first word can be a password
         write!(f, "Fix({:?}, {:?})", verb(&self.id), self.title)
     }
+}
+
+/// `Fix::partly` for steps that say the reason themselves.
+pub fn in_part() -> String {
+    tr!("Done in part. The output says what is missing.")
 }
 
 impl Fix {
@@ -165,7 +195,7 @@ impl Fix {
             ended::FOUND if self.digest.is_some() => (Mark::Warn, tr!("Done, found files to look at")),
             ended::STOPPED => (Mark::Skip, tr!("Stopped by you")),
             ended::LOCKED => (Mark::Skip, tr!("Locked, left alone")),
-            ended::PARTLY => (Mark::Skip, tr!("Done in part, the rest is locked, in use or on your never-touch list")),
+            ended::PARTLY => (Mark::Skip, or(&self.partly, tr!("Done in part, the rest is locked, in use or on your never-touch list"))),
             ended::BLOCKED => (Mark::Skip, or(&self.blocked, tr!("Skipped, the program is open"))),
             ended::BUSY => (Mark::Fail, tr!("Something else is updating")),
             ended::NOT_LOADED => (Mark::Fail, tr!("Download failed")),

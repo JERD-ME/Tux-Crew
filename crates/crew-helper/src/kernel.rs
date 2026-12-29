@@ -101,6 +101,8 @@ fn set(h: &mut Helper, place: &Path, value: &str, kept: bool) -> Step {
     let Some(before) = sysctl::now(&h.pc, place) else { return h.end(ended::FAILED, "Its value can't be read, so there would be no way back.") };
     let along = sysctl::along(place).and_then(|place| sysctl::now(&h.pc, place));
     let was = Ours { place: place.into(), before: before.clone(), value: value.into(), along: along.clone() };
+    let cards: Vec<(PathBuf, String)> =
+        sysctl::of_cards(&h.pc, place).into_iter().filter_map(|card| Some((card.clone(), sysctl::now(&h.pc, &card)?))).collect();
     let wanted = sysctl::plain(value);
     if before != wanted {
         write(h, place, value)?;
@@ -112,7 +114,11 @@ fn set(h: &mut Helper, place: &Path, value: &str, kept: bool) -> Step {
             h.say(format!("The kernel made {real} of it."));
         }
         if !sysctl::is_harmless(place, value) && !sysctl::is_one_way(place, value) && !stays(h) {
-            return match put_back(h, &was, true) {
+            let is_back = put_back(h, &was, true);
+            for (card, value) in cards.iter().filter(|(card, value)| sysctl::now(&h.pc, card).is_some_and(|now| now != *value)) {
+                let _ = direct(h, card, value);
+            }
+            return match is_back {
                 true => h.end(ended::STOPPED, format!("It is {before} again.")),
                 false => h.end(ended::FAILED, "Needs you: the old value couldn't be put back. The next start of the PC brings it back."),
             };
@@ -314,6 +320,23 @@ mod tests {
         b.says("no");
         assert_eq!(h.act(&line("vm.dirty_bytes", "5000000", "now")), Err(ended::STOPPED));
         assert_eq!(now(), is("20", "0"));
+    }
+
+    /// The kernel hands some settings on to all network cards, which can have had other values.
+    #[test]
+    fn what_it_changes_for_all_cards_comes_back() {
+        let b = bench();
+        let conf = b.pc.path("/proc/sys/net/ipv6/conf");
+        let put = |card: &str, value: &str| drop(b.pc.put(&format!("/proc/sys/net/ipv6/conf/{card}/disable_ipv6"), format!("{value}\n")));
+        for (card, value) in [("all", "0"), ("default", "0"), ("eth0", "0"), ("tun0", "1")] {
+            put(card, value);
+        }
+        b.program("sysctl", &format!("for x in all default eth0 tun0; do echo ${{2#*=}} >'{}'/$x/disable_ipv6; done", conf.display()));
+        let mut h = b.helper();
+        b.says("no");
+        assert_eq!(h.act(&line("net.ipv6.conf.all.disable_ipv6", "1", "now")), Err(ended::STOPPED));
+        let now = ["all", "default", "eth0", "tun0"].map(|card| b.pc.word(format!("/proc/sys/net/ipv6/conf/{card}/disable_ipv6")));
+        assert_eq!(now, ["0", "0", "0", "1"]);
     }
 
     #[test]

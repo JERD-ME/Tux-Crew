@@ -422,6 +422,53 @@ fn twins() {
     assert_eq!((got[&("SSD X (nvme0n1)", "Temperature 1")], got[&("SSD X (nvme1n1)", "Temperature 1")]), (40.0, 41.0));
     assert!(got.contains_key(&("SSD X (nvme1n1)", "Writing")));
     assert_eq!((got[&("RTX", "Temperature")], got[&("RTX 2", "Temperature")]), (50.0, 60.0));
+    // the first one sleeps, and isn't asked
+    made.with_cards(vec![card("0000:02:00.0", 61)]);
+    clock.forward(2.0);
+    let found = sensors.read(&pc, None);
+    let got = values(&found);
+    assert_eq!((got.get(&("RTX", "Temperature")), got[&("RTX 2", "Temperature")]), (None, 61.0));
+}
+
+/// The second card of a laptop rests or sleeps, and the one in the processor is still the same.
+#[test]
+fn a_card_that_rests_keeps_its_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let pc = Pc::pretend(folder.path());
+    for n in 0..2 {
+        let chip = format!("/sys/class/hwmon/hwmon{n}");
+        pc.put(&format!("{chip}/name"), "amdgpu\n");
+        pc.put(&format!("{chip}/temp1_input"), format!("{}000\n", 40 + n));
+        pc.put(&format!("{chip}/device/gpu_busy_percent"), "0\n");
+    }
+    let state = "/sys/class/hwmon/hwmon0/device/power";
+    pc.put(&format!("{state}/control"), "auto\n");
+    pc.put(&format!("{state}/runtime_status"), "active\n");
+    let clock = Clock::default();
+    let (pc, mut sensors) = (pc.with_clock(&clock), Sensors::default());
+    for sleeps in [false, false, true] {
+        if sleeps {
+            pc.put(&format!("{state}/runtime_status"), "suspended\n");
+        }
+        clock.forward(2.0);
+        let found = sensors.read(&pc, None);
+        let got = values(&found);
+        assert_eq!(got.get(&("Graphics (AMD) 2", "Temperature 1")), Some(&41.0), "{found:#?}");
+        assert_eq!(got.get(&("Graphics (AMD)", "Temperature 1")), (!sleeps).then_some(&40.0));
+    }
+}
+
+#[test]
+fn modules_whose_profiles_nobody_can_read() {
+    let folder = tempfile::tempdir().unwrap();
+    let pc = Pc::pretend(folder.path());
+    let said = |pc: &Pc| {
+        let page = memory::memory_pages(pc, &Facts::new(pc, &System::default(), &[], None)).pop().unwrap();
+        page.value(None, "Profiles").unwrap().to_string()
+    };
+    assert!(said(&pc).contains("isn't active"), "{}", said(&pc));
+    pc.put("/sys/bus/i2c/drivers/spd5118/1-0051/name", "spd5118");
+    assert!(said(&pc).contains("DDR4"), "{}", said(&pc));
 }
 
 /// No files and no programs: fewer lines, no errors.

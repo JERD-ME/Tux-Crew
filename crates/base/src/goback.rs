@@ -72,6 +72,11 @@ pub fn in_fstab(text: &str, part: &str) -> bool {
     roots.next().is_some_and(|row| row.get(2) == Some(&"btrfs") && row.get(3).is_some_and(|o| names(o, part))) && roots.next().is_none()
 }
 
+/// Was the running system started by the name that its part has now? Not after the two have changed their names.
+pub fn is_started_by_its_name(pc: &Pc) -> bool {
+    running(&mount_table(pc)).is_some_and(|(name, _)| started_as(&pc.read("/proc/cmdline").unwrap_or_default(), &name))
+}
+
 /// Would this stay as it is, although it has to fit the rest of the system?
 fn has_to_fit(place: &std::path::Path) -> bool {
     let whole = ["/var", "/var/lib", "/var/lib/rpm", "/var/lib/dnf"];

@@ -100,7 +100,8 @@ fn restart_reason(pc: &Pc, system: &System, running: &str) -> Option<String> {
         .filter_map(|d| Some(d.file_name()?.to_string_lossy().into_owned()))
         .filter(|name| name == running || !name.ends_with("+debug"))
         .collect();
-    if pc.exists("/run/reboot-required") {
+    // the second one is openSUSE's
+    if pc.exists("/run/reboot-required") || pc.exists("/run/reboot-needed") {
         return Some(tr!("Updates are waiting for a restart"));
     }
     if installed.is_empty() {
@@ -250,6 +251,7 @@ pub fn check_services(pc: &Pc) -> Option<Report> {
     let title = tr!("Background services");
     let (mut failed, mut texts, mut usual, mut launches) = (vec![], vec![], vec![], Tally::default());
     let mut unread = String::new();
+    let (mut listed, mut elsewhere) = (false, None);
     for mine in [false, true] {
         let cmd = ["systemctl", "--user", "--failed", "--no-legend", "--plain"];
         let (code, out) = pc.run(cmd.iter().filter(|word| mine || **word != "--user"));
@@ -277,6 +279,12 @@ pub fn check_services(pc: &Pc) -> Option<Report> {
                 let whose = if mine { tr!("your session") } else { tr!("system") };
                 let about = if about.is_empty() || about == name { String::new() } else { format!("  {about}") };
                 texts.push(format!("{name} ({whose}){about}"));
+                // that page has no mounts or timers, and no service whose file is gone
+                let on_the_page = unit.ends_with(".service") && parts.get(1) != Some(&"not-found");
+                if !on_the_page && elsewhere.is_none() {
+                    elsewhere = Some(format!("systemctl {}status {unit}", if mine { "--user " } else { "" }));
+                }
+                listed |= on_the_page;
                 failed.push(name);
             }
         }
@@ -290,7 +298,14 @@ pub fn check_services(pc: &Pc) -> Option<Report> {
     let section = |title: String, rows: Vec<String>| rows.iter().fold(title, |text, row| text + "\n  " + row);
     let mut blocks = vec![];
     if !failed.is_empty() {
-        blocks.push(section(tr!("Failed:"), texts) + &tr!("\nThe Task Manager page shows why, under Services, and can start them again."));
+        let mut block = section(tr!("Failed:"), texts);
+        if listed {
+            block += &tr!("\nThe Task Manager page shows why, under Services, and can start them again.");
+        }
+        if let Some(command) = elsewhere {
+            block += &format!("\n{}", tr!("What isn't on that page says why in a terminal, with commands like this one: {command}", command));
+        }
+        blocks.push(block);
     }
     if !usual.is_empty() {
         blocks.push(section(tr!("Startup items that failed, usually harmless:"), usual));
@@ -417,6 +432,13 @@ pub fn check_packages(pc: &Pc, system: &System) -> Report {
         lines.push(String::new());
     }
     let lacks = updates.as_ref().is_some_and(|updates| updates.lacks);
+    // for the two package managers where only root can ask for news
+    let looked = match system.pm {
+        Pm::Apt => preview::looked(pc),
+        Pm::Zypper => preview::zypper_looked(pc),
+        _ => None,
+    };
+    let (stale, when) = (looked.is_some_and(|at| preview::is_stale(pc, at)), looked.map(|at| preview::when(pc, at)));
     let updates = updates.map(|updates| updates.names);
     let mut text = match &updates {
         None if system.pm == Pm::Pacman && !pc.have("checkupdates") => {
@@ -441,9 +463,15 @@ pub fn check_packages(pc: &Pc, system: &System) -> Report {
             lines.push(preview::some_sources());
             preview::some_sources()
         }
+        Some(_) if stale => {
+            let text = tr!("Not known: the system last looked for updates {when}", when = when.clone().unwrap_or_default());
+            lines.push(text.clone());
+            lines.push(tr!("The step \"Install system updates\" on the Check-up page looks for them."));
+            suggest = Some("upgrade");
+            text
+        }
         Some(_) => {
-            let known = matches!(system.pm, Pm::Apt | Pm::Zypper);
-            let text = tr!("Up to date") + &if known { tr!(" as of the last time the system looked") } else { String::new() };
+            let text = tr!("Up to date") + &when.map(|when| tr!(" as of the last time the system looked: {when}", when)).unwrap_or_default();
             lines.push(text.clone());
             text
         }
@@ -458,14 +486,14 @@ pub fn check_packages(pc: &Pc, system: &System) -> Report {
     }
     let (mark, summary) = if broken {
         (Mark::Warn, tr!("Package database has problems. ") + &text)
-    } else if firmware || lacks || updates.as_ref().is_none_or(|updates| !updates.is_empty()) {
+    } else if firmware || lacks || stale || updates.as_ref().is_none_or(|updates| !updates.is_empty()) {
         (Mark::Info, text)
     } else {
         (Mark::Ok, text)
     };
     let mut report = Report::new(title, mark, summary).details(lines.join("\n")).suggest(suggest);
     report.facts.firmware = firmware;
-    report.unknown = !broken && updates.is_none_or(|updates| lacks && updates.is_empty());
+    report.unknown = !broken && updates.is_none_or(|updates| (lacks || stale) && updates.is_empty());
     report
 }
 
@@ -579,6 +607,10 @@ mod tests {
     #[test]
     fn a_kernel_that_is_gone_and_updates_that_wait() {
         assert!(restart(Pm::Pacman, "6.17.9-1", &["6.17.10-1"]).1.contains("was replaced by an update"));
+        // openSUSE has a name of its own for it
+        let (suse, _top) = pretend(&[]);
+        suse.put("/run/reboot-needed", "");
+        assert_eq!(check_system(&suse, &system(Pm::Zypper)).summary, "Updates are waiting for a restart");
         let (pc, _folder) = pretend(&[]);
         pc.put("/run/reboot-required", "");
         pc.put("/proc/uptime", "93784.5 1\n");
@@ -720,6 +752,10 @@ mod tests {
         // a real failure still stands out
         let (r, ..) = look("backupd.service loaded failed failed Nightly Backup");
         assert_eq!((r.status, &r.summary[..]), (Mark::Warn, "1 failed: backupd"));
+        assert!(r.details.contains("The Task Manager page shows why") && !r.details.contains("systemctl status"), "{}", r.details);
+        // the page has no mounts
+        let (r, ..) = look("mnt-nas.mount loaded failed failed /mnt/nas");
+        assert!(!r.details.contains("Task Manager") && r.details.contains("systemctl status mnt-nas.mount"), "{}", r.details);
     }
 
     #[test]
@@ -886,7 +922,13 @@ mod tests {
         let phased = "Reading package lists...\nThe following upgrades have been deferred due to phasing:\n  libsystemd0\n\
                       0 upgraded, 0 newly installed, 0 to remove and 1 not upgraded.";
         let r = check_packages(&pc(0, phased).0, &system(Pm::Apt));
-        assert_eq!((r.status, r.suggest.len(), &r.summary[..]), (Mark::Ok, 0, "Up to date as of the last time the system looked"));
+        assert_eq!((r.status, r.suggest.len(), &r.summary[..]), (Mark::Ok, 0, "Up to date as of the last time the system looked: today"));
+        // what was heard long ago says nothing about today
+        let (old, _folder) = pc(0, phased);
+        let old = old.clone().at(old.now() + 40.0 * 86400.0);
+        let r = check_packages(&old, &system(Pm::Apt));
+        assert_eq!((r.status, r.unknown, &r.summary[..]), (Mark::Info, true, "Not known: the system last looked for updates 40 days ago"));
+        assert_eq!(suggested(&r), ["upgrade"]);
         let two = "Inst bash [5.2-1] (5.2-2 Ubuntu:24.04/noble-updates [amd64])\nInst linux-image-7 (7.0 Ubuntu:24.04/noble-updates [amd64])\n\
                    Conf bash (5.2-2 Ubuntu:24.04/noble-updates [amd64])";
         assert_eq!(pending_updates(&pc(0, two).0, Pm::Apt).map(|all| all.names), Some(vec!["bash 5.2-2".into(), "linux-image-7 7.0".into()]));

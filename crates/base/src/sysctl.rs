@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use crate::disk::names_in;
 use crate::pc::Pc;
 
 /// The first one counts when two hold a file with the same name.
@@ -109,6 +110,23 @@ pub fn is_amount(place: &Path) -> bool {
 pub fn along(place: &Path) -> Option<&'static Path> {
     let forwards = ["net/ipv4/ip_forward", "net/ipv4/conf/all/forwarding"].iter().any(|one| place == Path::new(one));
     pair(place).or_else(|| forwards.then(|| Path::new("net/ipv4/conf/all/accept_redirects")))
+}
+
+/// The kernel hands this one on to every network card: the folder with the cards, and the name of the setting in there.
+pub fn for_all_cards(place: &Path) -> Option<(&'static str, &'static str)> {
+    match place.to_str()? {
+        "net/ipv4/ip_forward" | "net/ipv4/conf/all/forwarding" => Some(("net/ipv4/conf", "forwarding")),
+        "net/ipv6/conf/all/forwarding" => Some(("net/ipv6/conf", "forwarding")),
+        "net/ipv6/conf/all/disable_ipv6" => Some(("net/ipv6/conf", "disable_ipv6")),
+        _ => None,
+    }
+}
+
+/// The same setting of each single card.
+pub fn of_cards(pc: &Pc, place: &Path) -> Vec<PathBuf> {
+    let Some((folder, name)) = for_all_cards(place) else { return vec![] };
+    let cards = names_in(&pc.path("/proc/sys").join(folder)).into_iter().filter(|card| card != "all");
+    cards.map(|card| Path::new(folder).join(card).join(name)).collect()
 }
 
 /// What was changed here.

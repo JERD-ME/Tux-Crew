@@ -309,15 +309,15 @@ fn folders(pc: &Pc) -> Vec<Timer> {
 /// Does a service for cron run on this PC? Without one, its tables do nothing.
 fn runs_cron(pc: &Pc) -> bool {
     let names = ["cron", "crond", "cronie", "fcron", "dcron", "busybox"];
-    let runs = |folder: &PathBuf| names.contains(&fs::read_to_string(folder.join("comm")).unwrap_or_default().trim());
-    if pc.list("/proc").iter().any(runs) {
-        return true;
-    }
-    // some systems hide the programs of others
+    // among the programs that run, one can be that of a container, and some systems hide the programs of others
     if has_systemd(pc) {
-        return names.iter().any(|name| security::active(pc, &format!("{name}.service")).unwrap_or(false));
+        let said = names.map(|name| security::active(pc, &format!("{name}.service")));
+        if said.iter().any(Result::is_ok) {
+            return said.contains(&Ok(true));
+        }
     }
-    false
+    let runs = |folder: &PathBuf| names.contains(&fs::read_to_string(folder.join("comm")).unwrap_or_default().trim());
+    pc.list("/proc").iter().any(runs)
 }
 
 pub fn has_cron(pc: &Pc) -> bool {
@@ -442,8 +442,8 @@ pub fn switch(timer: &Timer, on: bool) -> Job {
     })
 }
 
-/// systemd says yes to turning off a timer that is on for all accounts, and only ends it for now.
-fn comes_back(pc: &Pc, unit: &str) -> bool {
+/// systemd says yes to turning off something that is on for all accounts, and only ends it for now.
+pub(crate) fn comes_back(pc: &Pc, unit: &str) -> bool {
     let (_, said) = pc.run_for(10.0, ["systemctl", "--user", "show", "-p", "UnitFileState", "-p", "WantedBy", "--", unit]);
     said.lines().any(|line| line.starts_with("UnitFileState=enabled") || line.starts_with("WantedBy=") && line.contains(".target"))
 }

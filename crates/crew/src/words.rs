@@ -208,6 +208,7 @@ pub fn page_name(name: &str) -> String {
         "AT EACH START" => tr!("At each start (fstab)"),
         "SERVER DRIVES" => tr!("Server drives (iSCSI)"),
         "MOBILE MODEM" => tr!("Mobile modem"),
+        "DEVICES & PORTS" => tr!("Devices & ports"),
         "RAID" => "RAID".into(),
         _ => tr(&capital(name), &[]),
     }

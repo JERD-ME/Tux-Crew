@@ -93,7 +93,7 @@ fn from_the_list_to_the_question() {
 #[test]
 fn what_only_the_administrator_sees() {
     let mut said = samples::podman();
-    said.iter_mut().for_each(|(.., out)| out.clear());
+    said.iter_mut().filter(|(cmd, ..)| !cmd.starts_with("podman info")).for_each(|(.., out)| out.clear());
     said.push(has("podman"));
     let (mut rig, _) = page(said, 1120.0, 900.0);
     rig.pc.put("/var/lib/containers/storage/db.sql", "");

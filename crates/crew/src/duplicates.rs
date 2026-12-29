@@ -395,6 +395,7 @@ mod tests {
             marked: false,
             through: false,
             clean: false,
+            inside: vec![],
         };
         copies::put(&home.pc, backup).unwrap();
         assert!(find(&home).all.is_empty());

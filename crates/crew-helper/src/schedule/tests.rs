@@ -690,6 +690,24 @@ fn unattended_runs_the_chosen_steps_in_the_usual_order() {
     assert_eq!(unattended_on(&b, &mut h, &["tmp", "clean"]).1, ["tmp"]);
 }
 
+/// The app of a run that asked for the password also wants to see what is typed. The result of a step isn't the place for that.
+#[test]
+fn what_is_typed_stays_out_of_the_result() {
+    let b = bench();
+    b.program("smartctl", "echo 'health FAILED'");
+    let mut h = helper(&b);
+    h.token = Some("t0k".into());
+    unattended_with(&mut h, &["smart"], &mut |h, _| {
+        let said = h.ask(&["smartctl", "-H", "/dev/sda"]);
+        h.shown(&said);
+        h.say("/dev/sda: FAILED!");
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(b.told(), "@@ smart\n health FAILED\n /dev/sda: FAILED!\n\n@= 0 0 \n");
+    assert!(h.token.is_some());
+}
+
 #[test]
 fn heavy_steps_wait_for_mains_power() {
     let b = bench();

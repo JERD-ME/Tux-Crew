@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use crew_base::installs::Collection;
+use crew_base::sandboxes::is_remote;
 use crew_base::system::os_release;
 
 use crate::pc::{Pc, Stopper};
@@ -192,6 +193,8 @@ fn system_codecs(pc: &Pc, system: &System) -> Report {
     let fix = match &source {
         None => Some(install(&all, None, title_of(), restart)),
         Some((collection, found)) => match (found.iter().find(|s| s.on), found.first()) {
+            // the admin helper has no word for a name such as "Packman Repository"
+            (Some(on), _) if *collection == Collection::Packman && !is_remote(&on.id) => None,
             (Some(on), _) => {
                 let from = (*collection == Collection::Packman).then_some(&on.id[..]);
                 let about = tr!("They come from {name}.", name = name_of(*collection));

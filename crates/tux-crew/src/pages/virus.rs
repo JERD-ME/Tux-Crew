@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use crew::cleanup::{shown, user_folder};
 use crew::pc::Pc;
-use crew::step::{Fix, Job, ended, job};
+use crew::step::{Closing, Fix, Job, ended, job};
 use crew::sticks;
 use crew::system::Pm;
 use crew::text::printable;
@@ -182,7 +182,14 @@ impl Viruses {
         });
         let names: Vec<String> = paths.iter().map(|p| shown(pc, p)).collect();
         let title = tr!("Scan for viruses: {names}", names = names.join(", "));
-        Fix { record: "tool".into(), group: String::new(), free: true, stop: Some(stop), ..Fix::own("virus-scan", title, "", work) }
+        Fix {
+            record: "tool".into(),
+            group: String::new(),
+            free: true,
+            stop: Some(stop),
+            closing: Closing::Stops,
+            ..Fix::own("virus-scan", title, "", work)
+        }
     }
 
     fn lock_away(&self, pc: &Pc, all: Vec<Finding>) -> Next {
@@ -254,10 +261,17 @@ impl Tool for Viruses {
             let pc = &work.pc;
             let mut can = if right { vec![Act::Write] } else { vec![] };
             let scanner = virus::scanner(pc);
+            let locked = virus::kept(pc);
             if scanner.is_none() {
                 let what = tr!("ClamAV isn't installed on this PC. It is a free virus scanner, and this page runs it for you.");
                 let names = [(Pm::Dnf, "clamav clamav-freshclam"), (Pm::None, "clamav")];
-                return Ok(Found { missing: Some(Missing { what, how: install_hint(work.system.pm, &names) }), can, ..Found::default() });
+                let how = install_hint(work.system.pm, &names);
+                if locked.is_empty() {
+                    return Ok(Found { missing: Some(Missing { what, how }), can, ..Found::default() });
+                }
+                // nobody needs a scanner to put these back
+                let things = locked.iter().map(|k| kept(pc, k)).collect();
+                return Ok(Found { things, note: format!("{what}\n{how}"), can, ..Found::default() });
             }
             let last = {
                 let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
@@ -266,7 +280,7 @@ impl Tool for Viruses {
             };
             let mut things = vec![state(pc)];
             things.extend(last.iter().map(|f| found(pc, f)));
-            things.extend(virus::kept(pc).iter().map(|k| kept(pc, k)));
+            things.extend(locked.iter().map(|k| kept(pc, k)));
             if downloads(pc).is_some() {
                 can.push(Act::Downloads);
             }
@@ -325,7 +339,7 @@ impl Tool for Viruses {
     }
 
     fn press(&mut self, act: Act, item: Option<&Item>, _: &List<Viruses>, bridge: &mut Bridge) -> Next {
-        let gone = || Next::Say(tr!("ClamAV isn't there any more."));
+        let gone = || Next::Say(tr!("ClamAV isn't there."));
         match (act, item) {
             (Act::Downloads | Act::Home, _) => {
                 let place = if act == Act::Home { Some(bridge.pc.home.clone()) } else { downloads(&bridge.pc) };
@@ -346,7 +360,7 @@ impl Tool for Viruses {
                             let fix = page.tool.scan(&app.bridge.pc, scanner, &[path]);
                             page.run(&mut app.bridge, fix);
                         }
-                        None => page.say(tr!("ClamAV isn't there any more.")),
+                        None => page.say(tr!("ClamAV isn't there.")),
                     }
                 });
                 Next::Nothing

@@ -955,6 +955,22 @@ fn the_next_run_takes_over_the_waiting_steps() {
     assert!(runs[1].run.text.contains("Waits for your password, together with the run that starts now"));
 }
 
+/// The timer of the new times can't start a run while this one still waits.
+#[test]
+fn a_schedule_that_changes_while_a_run_waits() {
+    let rig = Rig::asking([Reply::Closed, Reply::Closed]);
+    rig.bench.plan(40.0, &[("good", "monthly"), ("upgrade", "monthly")]);
+    let daily = r#"{"time": "12:00", "weekday": 1, "monthday": 1, "often": {"good": "daily", "upgrade": "daily"}}"#;
+    let change = || {
+        rig.bench.put_plan(daily);
+        assert_eq!(rig.ran().len(), 1);
+    };
+    // what was due before the change doesn't start at once
+    let still = || assert_eq!(rig.ran().len(), 1);
+    rig.wait(&mut [&mut || change(), &mut || still(), &mut || still(), &mut || rig.next_day(), &mut || {}, &mut || rig.answer(Answer::Go)]);
+    assert_eq!((rig.ran().len(), rig.helped().len()), (2, 1));
+}
+
 #[test]
 fn an_answer_from_before_does_not_count() {
     let rig = Rig::asking([Reply::Closed]);

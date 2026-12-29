@@ -82,13 +82,16 @@ pub struct Shot {
 /// What starts with the session. Of the commands, only the program is kept.
 fn programs(items: Vec<StartupItem>) -> Names {
     let timers_are_services = items.into_iter().filter(|item| !item.name.ends_with(".timer"));
-    timers_are_services
-        .map(|item| {
-            let program = program_of(&item.command);
-            let short = program.rsplit('/').next().unwrap_or_default();
-            (if item.name == tr!("scheduled with cron") { format!("{}: {short}", item.name) } else { item.name }, program)
-        })
-        .collect()
+    let mut found = Names::new();
+    for item in timers_are_services {
+        let program = program_of(&item.command);
+        let short = program.rsplit('/').next().unwrap_or_default();
+        let name = if item.name == tr!("scheduled with cron") { format!("{}: {short}", item.name) } else { item.name };
+        // a second one of the same program is new, too
+        let mut names = std::iter::once(name.clone()).chain((2..).map(|n| format!("{name} ({n})")));
+        found.insert(names.find(|name| !found.contains_key(name)).unwrap_or(name), program);
+    }
+    found
 }
 
 pub fn startup(pc: &Pc) -> Names {
@@ -624,12 +627,14 @@ mod tests {
         let item = |(name, command): (&str, &str)| StartupItem { name: name.into(), command: command.into(), odd: false };
         let items = [
             ("scheduled with cron", "TOKEN=hunter2 /usr/bin/backup --password hunter2"),
+            ("scheduled with cron", "/usr/bin/backup --other hunter2"),
             ("app", "\"/opt/My App/app\" --key=hunter2"),
             ("x", "env API=hunter2 /bin/x"),
             ("empty", ""),
             ("a.timer", "/usr/bin/sync-it"), // in the list of services already
         ];
-        let expected = [("scheduled with cron: backup", "/usr/bin/backup"), ("app", "/opt/My App/app"), ("x", "/bin/x"), ("empty", "")];
+        let cron = [("scheduled with cron: backup", "/usr/bin/backup"), ("scheduled with cron: backup (2)", "/usr/bin/backup")];
+        let expected = [cron[0], cron[1], ("app", "/opt/My App/app"), ("x", "/bin/x"), ("empty", "")];
         assert_eq!(Some(programs(items.map(item).into())), pairs(&expected));
     }
 

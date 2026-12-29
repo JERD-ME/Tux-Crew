@@ -68,9 +68,9 @@ fn groups_of(p: &Person) -> Vec<String> {
     p.groups.iter().filter(|g| **g != p.name && can_be_told(g)).cloned().collect()
 }
 
-/// Those that somebody can be taken out of. The helper refuses it for the admin rights of the one who is using the app.
+/// Those that somebody can be taken out of, so not the main one. The helper refuses it for the admin rights of the one who is using the app.
 fn can_leave(p: &Person, me: u32, admins: Option<&str>) -> Vec<String> {
-    groups_of(p).into_iter().filter(|g| p.uid != me || Some(g.as_str()) != admins).collect()
+    groups_of(p).into_iter().filter(|g| *g != p.main && (p.uid != me || Some(g.as_str()) != admins)).collect()
 }
 
 // ---------- the list ----------
@@ -194,7 +194,12 @@ fn found(look: Look, me: u32, asked: bool) -> Found<Who> {
         notes.push(tr!("The log has so many sign-ins that only those since {when} are shown.", when = when(at)));
     }
     if !asked {
-        notes.push(tr!("The rules for administrators, the keys of other accounts and failed sign-ins need your password."));
+        // some accounts can't read the system's log, and then those that worked are missing, too
+        notes.push(if look.good.is_empty() {
+            tr!("The rules for administrators, the keys of other accounts and the sign-ins need your password.")
+        } else {
+            tr!("The rules for administrators, the keys of other accounts and failed sign-ins need your password.")
+        });
     }
     Found { things, note: notes.join(" "), seen: look, ..Found::default() }
 }
@@ -372,16 +377,31 @@ impl Who {
                 let note = tr!("Administrators can change and read everything on this PC. It counts after the next sign-in.");
                 step(Change::Join { name, group: admins }, tr!("Make {name} an administrator", name), Part::Warn(note))
             }
-            Act::NoAdmin => step(Change::Leave { name, group: admins }, tr!("Take the admin rights of {name} away", name), next_sign_in()),
+            Act::NoAdmin => {
+                let mut then = p.clone();
+                then.groups.remove(admins);
+                let note = match accounts::gives_everything(&then, self.seen.rules.as_deref().unwrap_or_default()) {
+                    Some(rule) => Part::Warn(tr!(
+                        "A rule in {file} still gives this account all rights. This page only takes it out of the group {group}, and doesn't change such rules.",
+                        file = rule.file,
+                        group = admins
+                    )),
+                    None => next_sign_in().into(),
+                };
+                step(Change::Leave { name, group: admins }, tr!("Take the admin rights of {name} away", name), note)
+            }
             Act::Join => self.choose_group(p, true, me),
             Act::Leave => self.choose_group(p, false, me),
             Act::Lock => {
                 let note = tr!("Nobody can sign in with it any more. Its files stay, and you can unlock it here.");
                 step(Change::Lock(name), tr!("Lock the account {name}", name), note)
             }
-            Act::Unlock => step(Change::Unlock(name), tr!("Unlock the account {name}", name), tr!("It can sign in again with its old password.")),
+            Act::Unlock => step(Change::Unlock(name), tr!("Unlock the account {name}", name), tr!("It can sign in again as before.")),
             Act::Delete => {
-                let note = tr!("The account can't be brought back. Its files stay in {path}.", path = p.home);
+                let note = tr!(
+                    "The account can't be brought back. Its files stay in {path}. The next new account can get the same number, and these files with it. Move them away first, or delete them, if that isn't what you want.",
+                    path = p.home
+                );
                 step(Change::Delete(name), tr!("Delete the account {name}", name), Part::Warn(note))
             }
             Act::DeleteGroup | Act::Add | Act::AddGroup => Next::Nothing,

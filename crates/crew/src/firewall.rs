@@ -276,6 +276,10 @@ pub struct Look {
     pub text: String,
     /// Programs that wait for other computers.
     pub listens: Vec<String>,
+    /// Firewalls of nftables at work that somebody else has loaded, while the one of this page is off.
+    pub strangers: Vec<String>,
+    /// It is on, but the next start of the PC doesn't turn it on.
+    pub once: bool,
 }
 
 impl Look {
@@ -433,6 +437,8 @@ pub fn read<S: AsRef<str>>(lines: &[S]) -> Look {
             "tables" => iptables::of_nftables(&mut look, body, rest == "own"),
             "legacy4" | "legacy6" => iptables::of_the_old_kind(&mut look, &word[6..], body),
             "nft" => look.text = body.iter().map(|line| shown(line)).collect::<Vec<_>>().join("\n").trim().into(),
+            "strangers" => look.strangers = body.iter().map(|line| printable(line, LONGEST)).filter(|name| !name.is_empty()).collect(),
+            "once" => look.once = true,
             "listens" => look.listens = security::listening(&body.join("\n")).0,
             _ => {}
         }

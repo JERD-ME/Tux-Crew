@@ -301,6 +301,17 @@ fn may_go(pc: &Pc, app: &str, path: &Path, emit: &mut dyn Emit) -> bool {
     false
 }
 
+/// Is this the folder of Steam, or the one that it is in? Beside its settings, that has the games.
+pub fn holds_games(path: &Path) -> bool {
+    ["", "debian-installation", "data/Steam", ".local/share/Steam", "common/.local/share/Steam"]
+        .iter()
+        .any(|steam| path.join(steam).join("steamapps").is_dir())
+}
+
+pub fn about_games() -> String {
+    tr!("The installed games are in it, and what they have saved in Proton's folders, which often is nowhere else.")
+}
+
 fn as_fix(pc: &Pc, app: &str, name: String) -> Fix {
     let path = pc.home.join(".var/app").join(app);
     let approved: Arc<Mutex<Option<Id>>> = Arc::default(); // the folder that was shown
@@ -334,6 +345,9 @@ fn as_fix(pc: &Pc, app: &str, name: String) -> Fix {
     let mut note = tr!("{app} is not installed on this system. ", app);
     if newest > 0.0 {
         note += &tr!("Last changed {time}. ", time = crate::text::date(newest, "%Y-%m-%d"));
+    }
+    if holds_games(&path) {
+        note += &format!("{} ", about_games());
     }
     note += &tr!("Its data can hold saves, documents and sign-ins, and the app would use it again if you reinstall it. This can't be undone");
     Fix {
@@ -651,6 +665,25 @@ mod tests {
         flat.data(OLD);
         assert_eq!(act(&flat.0.pc, &fix).0, ended::BLOCKED); // one approval, one deletion
         assert!(flat.save().exists());
+    }
+
+    #[test]
+    fn games_are_named() {
+        let flat = Flat::new();
+        let steam = "com.valvesoftware.Steam";
+        flat.data(steam);
+        let note = |flat: &Flat| flat.fixes().into_iter().find(|f| f.id.contains(steam)).unwrap().note;
+        assert!(!note(&flat).contains("games"));
+        flat.0.put(&format!(".var/app/{steam}/data/Steam/steamapps/appmanifest_10.acf"), "x");
+        assert!(note(&flat).contains("The installed games are in it"), "{}", note(&flat));
+        let home = Home::new();
+        for (folder, inside) in
+            [(".local/share/Steam", "steamapps"), (".steam", "debian-installation/steamapps"), ("snap/steam", "common/.local/share/Steam/steamapps")]
+        {
+            assert!(!holds_games(&home.path(folder)));
+            home.put(&format!("{folder}/{inside}/x"), "x");
+            assert!(holds_games(&home.path(folder)), "{folder}");
+        }
     }
 
     /// Between the list and the click the app can be installed again, started, or swapped for something else; the lists can fail.

@@ -39,11 +39,11 @@ Pages that belong to the same task are one entry in the menu, with a button for 
 | Startup | Startup, Timers, Default apps |
 | Gaming | Games, Game saves, Leftover game data, Memory & limits |
 | Drives | Drives, At each start (fstab), RAID, Server drives (iSCSI), Write a USB stick |
-| Connections | Network, Network check, Mobile modem, Bluetooth, Printers |
+| Connections | Network, Network check, Devices & ports, Mobile modem, Bluetooth, Printers |
 | System info | System info, Kernel settings |
 | Schedule | Schedule, Profiles |
 
-A part is only listed where it is of use: Containers where Docker, Podman or Distrobox is installed, for example, Get new apps where Flatpak or Snap is, and Developer files where there are some. Where only the program for a part is missing, such as for RAID, server drives and mobile modems, the page says which one.
+A part is only listed where it is of use: Containers where Docker, Podman or Distrobox is installed, for example, Get new apps where Flatpak or Snap is, and Developer files where there are some. Where only the program for a part is missing, such as for RAID, server drives, mobile modems and devices & ports, the page says which one.
 
 **Rescan** at the top of a page reads everything again and changes nothing. The arrow in the middle of the menu's edge, or F9, folds the menu away and brings it back.
 
@@ -113,7 +113,7 @@ The page reads what the system, its services and the kernel wrote down (`journal
 - **Duplicates** finds files of 1 MB or more whose content is the same to the last byte, in your home folder or in a folder that you choose. Nothing is ticked. At least one of each always stays, and what you tick goes into the Trash. Before a file goes, the app looks again whether it and the one that stays are unchanged. Hidden files, games of Steam, Windows programs in Wine, backups made with this app and the never-touch list are left out, because copies there have a reason. On btrfs and XFS, copies can share their space, and then less becomes free.
 - **Loose ends** lists installers in Downloads (AppImage, packages, images of discs, installers for Windows), and links and menu entries that lead nowhere. What you choose goes into the Trash. An AppImage that a menu entry starts is marked as in use. A link can also lead to a drive that isn't plugged in, and the page says where it leads.
 - **Containers** shows what Docker, Podman and Distrobox keep: images, containers, volumes and what was left from builds. What runs or is in use can't be deleted. Images that can be downloaded again are apart from what exists only here, such as volumes with the data of a database, containers with changes inside, and images that were built on this PC. Nothing is ticked.
-- **Developer files** lists packages that build tools have downloaded (npm, pip, Cargo, Gradle, Maven, Go and others), and what they have built in the folders of your projects. Only what the tool itself can make again is offered, and in a project only where the files beside it show that a tool made it. A build folder with something in it that no build makes, such as results or a repository, isn't offered, and the page says how many there are. Source code is never listed. A project in which a tool works right now is left alone. Nothing is ticked.
+- **Developer files** lists packages that build tools have downloaded (npm, pip, Cargo, Gradle, Maven, Go and others), and what they have built in the folders of your projects. Only what the tool itself can make again is offered, and in a project only where the files beside it show that a tool made it. A build folder of CMake or Meson with something in it that no build makes, such as results or a repository, isn't offered, and the page says how many there are. Source code is never listed. A project in which a tool works right now is left alone. Nothing is ticked.
 - **Photos** reads only the pictures that you add: JPEG, PNG, WebP, HEIC and AVIF. It says what each one tells, such as the place, the time and the phone. Cleaning makes a copy without that, which takes the place of the picture. The old one goes into the Trash and still tells everything until you empty it. The picture itself isn't packed again, so it loses nothing. Only a short film or extra brightness (HDR) that some phones add is lost.
 
 ## Browsers on the Privacy page
@@ -156,9 +156,9 @@ SELinux (Fedora, openSUSE and their relatives) and AppArmor (Ubuntu, Debian and 
 
 ## Firewall
 
-The page finds out which firewall is in charge, `firewalld`, `ufw`, `nftables` or `iptables`, and has the controls that this one offers. Only one is shown: with firewalld at work, which is how Fedora and openSUSE come, it is firewalld, even if iptables is installed as well. The page doesn't turn one on while another one is at work.
+The page finds out which firewall is in charge, `firewalld`, `ufw`, `nftables` or `iptables`, and has the controls that this one offers. Only one is shown: with firewalld at work, which is how Fedora and openSUSE come, it is firewalld, even if iptables is installed as well. The page doesn't turn one on while another one is at work. When the firewall is off and rules of nftables from another program are at work all the same, it names them.
 
-- **All of them:** let something in or block it, by port, program or address, coming in or going out. Remove a rule, turn the firewall on or off, and see which programs wait for others. Whether another computer gets through to one of them is up to the rules.
+- **All of them:** let something in or block it, by port, program or address, coming in or going out. Remove a rule, turn the firewall on or off, and see which programs wait for others. Whether another computer gets through to one of them is up to the rules. Ports that Docker or Podman opens for a container as the administrator are an exception: they don't go past the rules for what comes in, so a rule here doesn't close them. Give the container a port of only this PC (`-p 127.0.0.1:8080:80`) if nobody else should reach it.
 - **firewalld:** zones too, with the network cards, networks and services in them, ports that are passed on, and what counts only until the next start. A limit, such as 6 times in a minute, takes the place of the rules in the same zone that let it in without one.
 - **ufw:** what happens to all that no rule is about, and the log. The first rule that fits is the one that counts. So what you block goes in front of all other rules, and what you let in goes in front of a rule that would already decide about it. The rules can only be read with your password.
 - **nftables:** rules in the table that its start file makes (`/etc/nftables.conf`, on Fedora `/etc/sysconfig/nftables.conf`). Tables of firewalld, ufw, Docker, virtual machines and other programs are only shown, because their owner would write them again. The new rules are checked and shown before the question. Then they are on trial: unless you confirm them within 30 seconds, the old ones come back by themselves. Copies of the earlier rules are kept in `/var/lib/tux-crew/nftables`, and you can go back to them.
@@ -222,14 +222,14 @@ These pages only read, also the one about the security chip (TPM). "Save as text
 
 Everything that `sysctl` can show: what the kernel does with memory, files, the network and protection. The page says what a setting has now, which file sets it, and what it was before it was changed here.
 
-- **Change…** tries the new value out first. Unless you confirm it within 30 seconds, the old one comes back by itself. "At each start" also writes it into `/etc/sysctl.d/99-tux-crew.conf`, a file that has only the settings from here. No other file is changed.
+- **Change…** tries the new value out first, except for the four settings under [Memory & limits](#memory--limits). Unless you confirm it within 30 seconds, the old one comes back by itself. "At each start" also writes it into `/etc/sysctl.d/99-tux-crew.conf`, a file that has only the settings from here. No other file is changed.
 - **Put back…** takes the setting out of that file and gives the kernel the value from before.
 - A value that protects the PC less than now gets a warning. So does one that the kernel doesn't take back before the next start.
 - Some settings can't be changed here: those that the kernel only shows, those that aren't a value but do something at once, such as emptying a cache or deleting the counters, and those that decide which program the kernel starts by itself. The question that comes with a change can't know what each of the more than thousand settings does. Only change what you know, or what a guide that you trust asks for.
 
 ## Timers
 
-Timers of systemd and lines of cron, those of the system and your own. You can start one now, and turn them off and on. "New job" makes one of your own, which runs with your rights: a timer of systemd in `~/.config/systemd/user`, or a line of cron. Only jobs of your own can be removed. The timer of this app's schedule is changed on the page Schedule.
+Timers of systemd and lines of cron, those of the system and your own. You can start one now, and turn them off and on. "New job" makes one of your own, which runs with your rights: a timer of systemd in `~/.config/systemd/user`, or a line of cron. Such a timer only runs while you are signed in, and does what it missed at the next login. Only jobs of your own can be removed. The timer of this app's schedule is changed on the page Schedule.
 
 ## Default apps
 
@@ -284,13 +284,13 @@ What the games of Steam keep for you: saves and settings, with their size, the d
 
 ### Leftover game data
 
-What removed games have left in Steam's folders: their shader caches, which Steam makes again, and the folders of Proton, which can hold the only copy of your saves. Nothing is ticked. The folders of Proton are in a group of their own, and what can hold saves without a copy is asked about twice. "Show" says which saves were found and whether they have a copy. If it isn't certain which games are installed, because a list can't be read or a drive isn't connected, nothing is listed at all. The schedule doesn't offer this.
+What removed games have left in Steam's folders: their shader caches, which Steam makes again, and the folders of Proton, which can hold the only copy of your saves. Nothing is ticked. The folders of Proton are in a group of their own, and what can hold saves without a copy is asked about twice. Under each of them stands which saves were found and whether they have a copy. If it isn't certain which games are installed, because a list can't be read or a drive isn't connected, nothing is listed at all. The schedule doesn't offer this.
 
-Connect every drive and memory card with games before you look. Steam can take a card off its list when you take it out, and then its games look uninstalled. The app remembers the libraries that it has seen, and asks about one that is missing. It can't know of one that was never there while the app was open.
+Connect every drive and memory card with games before you look. Steam can take a card off its list when you take it out, and then its games look uninstalled. The app remembers the libraries that it has seen when it was started, when you opened the page Gaming, and when the schedule ran, and asks about one that is missing. It can't know of one that was never there at such a time.
 
 ### Memory & limits
 
-Four settings of the kernel that games and their launchers can profit from. They count for the whole PC, and work the same way as under [Kernel settings](#kernel-settings): the new value is tried out for 30 seconds, stays only if you say so, and "Put back…" undoes it.
+Four settings of the kernel that games and their launchers can profit from. They count for the whole PC, and work the same way as under [Kernel settings](#kernel-settings), with "At each start" and "Put back…". Nothing can stop working by the values that this page takes, so they count at once, without a trial.
 
 - **How early memory moves to swap** (`vm.swappiness`, 0 to 200). With a low number, games stay in memory for as long as possible. Whether low or high is better depends on where the swap is, on a drive or in compressed memory (zram), and the page says which one this PC has.
 - **Files that can be watched, watchers for each user, and changes that can wait** (`fs.inotify.max_user_watches`, `max_user_instances`, `max_queued_events`). Game launchers, mod managers and Windows games in Proton can need more than the system allows, and then say "no space left on device" or "too many open files".
@@ -323,7 +323,7 @@ Several of the steps below erase a drive. Then the question says what is on it, 
 
 For a drive that fails: `ddrescue` copies what can still be read into a file on another drive, or onto another drive, which is erased. It takes the good parts first and then tries the bad ones again. The failing drive is only read.
 
-- It can take days. You can stop it at any time: start the same copy again, and it goes on there. A map in `/var/lib/tux-crew/rescue` remembers where it was.
+- It can take days. You can stop it at any time: start the same copy again, and it goes on there. A map in `/var/lib/tux-crew/rescue` remembers where it was. Only a copy of a drive without a serial number, or onto one, has to begin again, and the question says so.
 - A copy into a file is an image of the whole drive. It needs as much space as the drive has, and goes to a drive that isn't formatted with FAT.
 - After a copy onto another drive, both have the same ids. Take the failing one out before the next start of the PC.
 - If files on it are worth a lot of money to you, don't try at home: each hour that a broken drive runs can make it worse, and there are firms for that.
@@ -333,7 +333,7 @@ For a drive that fails: `ddrescue` copies what can still be read into a file on 
 What is mounted when the PC starts, from the files `fstab` and `crypttab`.
 
 - **Add a drive…** mounts one in a folder of its own at each start, below `/mnt`, `/media` or `/srv`. "Mount at each start…" on the page Drives leads there with the drive filled in.
-- The lines of the system are only shown: a mistake in one of them can keep the PC from starting. Lines for other drives, also your own ones, can be changed, turned off and taken out. Those with a password or a server in them are only changed by hand.
+- The lines of the system are only shown: a mistake in one of them can keep the PC from starting. Lines for other drives, also your own ones, can be changed, turned off and taken out. A line with a password in it can be turned off and taken out here, and is only changed by hand.
 - Each new line has the option `nofail`, so that the PC also starts when the drive isn't there.
 - The file is checked before it is saved, and the line is tried out right away. If it doesn't work, the file is again as it was. The earlier versions are kept in `/var/lib/tux-crew/fstab`.
 - `crypttab` is only shown.
@@ -342,7 +342,7 @@ What is mounted when the PC starts, from the files `fstab` and `crypttab`.
 
 Several drives that work as one, with `mdadm`.
 
-- **New RAID…** makes one of free drives, which are **all erased**: RAID 1, 5, 6 or 10, where files stay when a drive breaks, or RAID 0 and drives in a row, where they are gone then. The form says how much space there will be.
+- **New RAID…** makes one of free drives, which are **all erased**: RAID 1, 5, 6 or 10, where files stay when a drive breaks, or RAID 0, where they are gone then. The form says how much space there will be.
 - **Add a drive…** and **Take the drive out…** replace a broken one. A drive whose loss would cost files can't be taken out.
 - **Check it…** has all drives read and compared. **Start it…** is for one that didn't start by itself because a drive is missing, and **Stop it…** closes one without losing anything. **Delete it…** erases it.
 - The page writes nothing into `mdadm.conf`: the system finds the drives by what is on them. To mount a RAID at each start, add it under "At each start".
@@ -399,6 +399,22 @@ It follows the way out step by step and says at which one it ends: this PC and i
 
 A router that doesn't answer to a ping isn't broken. The page says so and goes on.
 
+## Devices & ports
+
+Who is in your network, and which ports are open there. `nmap` finds that out, and `ncat` tries single ports. The commands and all that they say are in the live output.
+
+- **Find devices** calls at every address of your network. It starts right away if there is only one network and it isn't very large, and otherwise asks which one. Some devices don't answer it, such as phones that sleep. If the network knows that they are there, they are listed all the same, as quiet ones. Once there is a list, **Rescan** does the same. Names come from your router, and the maker from the number of the network card. Phones and laptops often make that number up, and then nobody knows the maker.
+- **Scan ports…** looks at the ports of a device, a range or a network: the 1,000 or 100 that are used most, all, or those that you name. It can also find out which programs answer. Two things need your password, because only the administrator may do them: UDP, and guessing the system. For each port, the list says what it is mostly there for, and a web page behind one can be opened.
+- **Try a port…** connects to one port with `ncat`, to see whether something answers. It can also send text, encrypted or not, and shows what comes back. With TLS, the certificate isn't checked. What you send stands in the live output, so leave out passwords.
+- **Wait for a connection…** takes connections to a port of this PC and shows what others send, until you stop it. That is a good test of whether a firewall or a router lets something through. While it runs, everybody who reaches this PC can connect, unless you name an address. The app doesn't open the port in the firewall.
+- An open port isn't a fault by itself: a printer or a NAS needs some. One that you can't explain is worth a look at the settings of that device.
+- **Only scan what is yours, or whose owner agreed.** For addresses that aren't in a private network, the app asks first. Others can take a scan as an attack, and in many countries it isn't allowed.
+- At most 65,536 addresses can be searched in one go, and the ports of 1,024. Ports of all devices in a network can take many minutes, and UDP much longer. **Stop** ends a scan at any time.
+- What is found is only kept until the window is closed. It is in no file, log or history.
+- Scripts of `nmap`, sending files and running programs with `ncat` aren't part of it.
+
+The programs are in the packages `nmap` and `nmap-ncat` on Fedora and its relatives, `nmap` and `ncat` on Debian, Ubuntu and openSUSE, and both in `nmap` on Arch and its relatives. On openSUSE Leap 16, their source `repo-non-oss` is off by default, and the page has the command that turns it on.
+
 ## Printers
 
 Which printers there are, what they print, and why nothing comes out, such as no paper or a printer that was stopped after an error. You can start a printer again, clear what waits, take one document out, choose the default printer for your account, and restart the print service. Printers are added and set up in the settings of your desktop. It needs CUPS, which most desktops use.
@@ -436,7 +452,7 @@ Finds Flatpak and Snap apps that you don't have yet, and installs them. Write a 
 
 ## Software sources
 
-Where the package manager and Flatpak get programs and updates from, who runs each source, whether its packages are checked and whether the way to it is encrypted. You can turn sources off and on. What you installed from one stays, but gets no more updates while it is off.
+Where the package manager and Flatpak get programs and updates from, who runs each source, whether its packages are checked and whether the way to it is encrypted. You can turn most sources off and on, but not on Arch and its relatives, and not those of the distribution itself. What you installed from one stays, but gets no more updates while it is off.
 
 **Remove…** takes a source out for good. A copy of the old file is kept in `/var/lib/tux-crew/removed-sources`, readable only by the administrator, because there can be a password in it. A source of your distribution can be removed too, after a warning: without it there may be no more updates, not even against security holes. Some can't be removed here, and the page says why: one of Flatpak that something is still installed from, one that another program would set up again, and one that shares a file with sources of the distribution.
 
@@ -488,9 +504,10 @@ On a system that is installed on btrfs, the app takes a snapshot of the system f
 
 Choose a restore point and press "Go back to it…", and it becomes the system that starts next time. This is only offered where the disk is set up like Fedora's installer does it: btrfs, with the system in a part of its own, `/home` in another one, and `/boot` apart from both. Everywhere else the page says why not.
 
+- Everything outside `/home` is as it was then: programs, updates, settings in `/etc`, and what lies in `/var`, `/opt`, `/srv` and `/root`, such as databases, virtual machines and Flatpak apps for all users.
 - Your files in `/home` stay as they are. So does everything that is kept apart from the system, and the page names it.
-- The question says what will be different: the kernel that starts, newer kernels that leave the menu, accounts that didn't exist yet, accounts that you have deleted, locked or changed since and that are as they were, and whether your password was another one at that time. You need that old one to sign in then.
-- The schedule of this app stays as it is now, in both systems. If it installs updates, take them off first when one of them is the reason for going back.
+- The question says what will be different: the kernel that starts, newer kernels that leave the menu, accounts that didn't exist yet, accounts that you have deleted, locked or changed since and that are as they were, whether that goes for the administrator `root` or its SSH keys, and whether your password was another one at that time. You need that old one to sign in then.
+- The schedule of this app stays as it is now, in both systems. The system that was kept doesn't run it while it is only started for one time. If it installs updates, take them off first when one of them is the reason for going back.
 - Nothing changes until you restart the PC, and until then you can call it off.
 - The system of today isn't lost. It becomes a restore point, and it also stays as a whole until you delete it. If the PC doesn't start well afterwards, choose "System kept by Tux Crew" in the menu at the start. It needs its kernel in `/boot`: this app's own updates leave the older kernels there as long as that system is kept, but other update programs can take them away after a few new kernels.
 - The restore points are there in both systems, also those that one of them has made in the meantime. If a folder on your never-touch list has a version of its own in the other system, that system can't be deleted before you take the folder off the list.
@@ -658,6 +675,7 @@ It also starts programs of your system that go online:
 - Backups go to the computer or the cloud storage that you chose, through `rsync` with `ssh`, or `rclone`. The page asks the storage while it compares.
 - "Look on a server…" under Drives, Server drives asks the server that you name which drives it has, and a drive that you connect is used over the network.
 - Mobile modem connects to the internet through your provider, and sends a text message once you said yes. After a new VLAN or bond, the way out, mostly your router, is asked for an answer (`ping`), to see whether it works.
+- Devices & ports calls at the addresses that you choose, with `nmap` or `ncat`, only when you press a button. For the names of the devices, `nmap` asks the DNS server of your network.
 - After a change of the encrypted DNS on the page Connections, `example.com` is looked up to see whether it works.
 
 ## Files it writes
@@ -685,6 +703,7 @@ It also starts programs of your system that go online:
 | `/etc/nftables.conf` or the file that your system uses for it | Only if you changed rules of nftables here |
 | `/var/lib/tux-crew/iptables` | The files with rules of iptables as they were before your changes |
 | `/etc/iptables/…` or `/etc/sysconfig/iptables` and `ip6tables` | Only if you changed rules of iptables here |
+| The rules of firewalld (`/etc/firewalld`) and ufw (`/etc/ufw`) | Only those that you made or changed here, written by their own programs |
 | `/var/lib/tux-crew/turned-off` | The names of system services that you turned off on the page Task Manager, so that you find them again |
 | `/etc/tmpfiles.d/tux-crew-battery.conf` | Only if you chose where charging stops |
 | `/etc/apparmor.d/tux-crew.*`, links in `/etc/apparmor.d/force-complain` | Only exceptions and "only log" that you chose under Blocked programs. For SELinux, its own tools keep the switches, `/etc/selinux/config` says that it stays on, and `/.autorelabel` is there until the next start if you let all labels be made anew |
@@ -703,7 +722,7 @@ It also starts programs of your system that go online:
 
 ## Remove it
 
-Turn on again what you turned off on the Startup page, and the app permissions you took away, if you want them back. Delete the restore points on "Fix something", because they hold on to disk space. If you have set the whole system back, delete the other system there first. Press "Turn off" on the Schedule page and untick everything on the Alerts page and the history under "Camera and mic", remove the jobs that you made under Startup, Timers, take files that you want back out of quarantine, take back the exceptions under Blocked programs, put back what you changed under Kernel settings and Memory & limits, take drives out under At each start that shouldn't be mounted any more, then delete the AppImage and the files above. If the app is already gone:
+Turn on again what you turned off on the Startup page, and the app permissions you took away, if you want them back. Delete the restore points on "Fix something", because they hold on to disk space. If you have set the whole system back, delete the other system there first. Press "Turn off" on the Schedule page and untick everything on the Alerts page and the history under "Camera and mic", remove the jobs that you made under Startup, Timers, take files that you want back out of quarantine, take back the exceptions under Blocked programs, put back what you changed under Kernel settings and Memory & limits, remove rules of the firewall that you don't want to keep, take drives out under At each start that shouldn't be mounted any more, then delete the AppImage and the files above. If the app is already gone:
 
 ```bash
 systemctl --user disable --now tux-crew-schedule.timer
@@ -754,6 +773,7 @@ Not tested at all, or only with stand-ins:
 - The page Gaming with a real Steam, Lutris, Heroic or Bottles. Their files were made by hand, the way these programs write them. The compatibility tools came from made-up copies of the projects' pages.
 - Encryption, RAID, ddrescue, fstab, iSCSI, VLANs and bonds on a real PC. They ran with the real programs and a real kernel in emulated PCs with Ubuntu 24.04 and Fedora 45, on drives and network cards that only exist there. One of the drives had places that can't be read, and the iSCSI server was in the same PC. The ways of bonding that need a switch that is set up for them had none.
 - A real mobile modem. The real ModemManager tool ran against a made-up modem, and NetworkManager only as far as it goes without one.
+- Devices & ports in a real network. The real nmap and ncat ran in copies of Fedora 45, Debian 12 and 13, Ubuntu 24.04 and 26.04, Rocky Linux 9, Arch and both kinds of openSUSE, in a network with two more devices that only exists there.
 - A real USB stick. Writing one ran on emulated PCs with Debian 13, Fedora 45 and Ubuntu 26.04, with a stick that only exists there.
 - Playing a video. The packages with the codecs came from the real sources in copies of Fedora 45, Debian 13, Arch and both kinds of openSUSE.
 - Moving to a real new PC. A list went from one copy of a system to another, with real sources, on Fedora 45, Debian 13, Arch and openSUSE Tumbleweed.

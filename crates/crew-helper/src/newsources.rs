@@ -137,9 +137,12 @@ fn packman(h: &Helper) -> Step {
     let keys = Keys::now(h);
     let set_up = import(h, &folder, &format!("{PACKMAN_PLACE}/{now}/Essentials/repodata/repomd.xml.key"), PACKMAN_KEY);
     clean();
-    set_up?;
     let place = format!("{PACKMAN_PLACE}/{written}/Essentials/");
-    h.step(&["zypper", "--non-interactive", "addrepo", "--refresh", "--priority", "90", "--name", "Packman (Essentials)", &place, PACKMAN])?;
+    let add = ["zypper", "--non-interactive", "addrepo", "--refresh", "--priority", "90", "--name", "Packman (Essentials)", &place, PACKMAN];
+    if let Err(code) = set_up.and_then(|()| h.step(&add)) {
+        keys.undo(h);
+        return Err(code);
+    }
     let code = h.run_code(&["zypper", "--non-interactive", "refresh", PACKMAN]);
     if !zypper_worked(code) {
         h.run(&["zypper", "--non-interactive", "removerepo", PACKMAN]);
@@ -162,18 +165,24 @@ pub fn fetch(h: &Helper, folder: &Own, name: &str, address: &str) -> Step {
     h.end(ended::NOT_LOADED, "Nothing was set up: the key of this source couldn't be loaded.")
 }
 
-/// The fingerprints of the keys in a file.
-pub fn fingerprints(h: &Helper, folder: &Own, name: &str) -> Vec<String> {
+/// The fingerprints of the keys in a file. Afterwards nothing else is in it: rpm also takes a key that gpg passes over, such as one behind a blank,
+/// and nobody would have looked at that one. So the file is written anew with what gpg has seen.
+pub fn fingerprints(h: &Helper, folder: &Own, name: &str) -> Result<Vec<String>, i32> {
     let (file, home) = (h.pc.path(folder.path.join(name)), h.pc.path(&folder.path));
-    let gpg = ["gpg", "--batch", "--no-options", "--no-keyring", "--no-autostart", "--trust-model", "always", "--homedir", &home.to_string_lossy()];
-    let said = h.ask(&[&gpg[..], &["--with-colons", "--show-keys", &file.to_string_lossy()]].concat());
-    prints(&said.text()).into_iter().map(String::from).collect()
+    let (file, home) = (file.to_string_lossy(), home.to_string_lossy());
+    let gpg = |more: &[&str]| {
+        let usual = ["gpg", "--batch", "--no-options", "--no-keyring", "--no-autostart", "--trust-model", "always", "--homedir", &home];
+        h.ask(&[&usual[..], more].concat())
+    };
+    let seen = gpg(&["--armor", "--import-options", "import-export", "--import", &file]).out;
+    done(h, folder.remove(name).and_then(|()| folder.put(name, 0o600, seen)))?;
+    Ok(prints(&gpg(&["--with-colons", "--show-keys", &file]).text()).into_iter().map(String::from).collect())
 }
 
 /// Loads a key, looks whether it is the right one, and has rpm trust it.
 fn import(h: &Helper, folder: &Own, address: &str, fingerprint: &str) -> Step {
     fetch(h, folder, "key", address)?;
-    if fingerprints(h, folder, "key") != [fingerprint] {
+    if fingerprints(h, folder, "key")? != [fingerprint] {
         return h.end(ended::FAILED, "Nothing was set up: the key of this source isn't the one that it should be.");
     }
     h.step(&["rpm", "--import", &h.pc.path(folder.path.join("key")).to_string_lossy()])
@@ -283,7 +292,7 @@ mod tests {
         );
         b.program("curl", "echo \"$*\" > \"$7\"");
         let sub = "sub:-:4096:1:1:1:::::e::::::23:\nfpr:::::::::ABCD:\n";
-        b.program("gpg", &format!("printf '%s' '{RIGHT}{sub}'"));
+        gpg(&b, &format!("{RIGHT}{sub}"));
         assert_eq!(h.act("add-source packman"), Ok(()));
         let said = b.said();
         assert!(said.starts_with("RAN rpm --import "), "{said}");
@@ -294,7 +303,7 @@ mod tests {
         // nothing is left of the key
         assert!(b.pc.list("/var/lib/tux-crew/new-source").is_empty());
         for bad in [RIGHT.replace("F8875B", "A8875B"), format!("{RIGHT}{RIGHT}"), sub.into(), String::new()] {
-            b.program("gpg", &format!("printf '%s' '{bad}'"));
+            gpg(&b, &bad);
             assert_eq!(h.act("add-source packman"), Err(ended::FAILED));
             assert_eq!(b.said(), "Nothing was set up: the key of this source isn't the one that it should be.\n");
         }
@@ -303,11 +312,42 @@ mod tests {
         assert_eq!(b.said(), "curl: (6) no such host\nNothing was set up: the key of this source couldn't be loaded.\n");
     }
 
+    /// A gpg that lists `prints`, and that takes only the lines with "seen" out of a file.
+    fn gpg(b: &Bench, prints: &str) {
+        b.program(
+            "gpg",
+            &format!("for f; do :; done; case \"$*\" in *import-export*) /usr/bin/grep seen \"$f\" ;; *) printf '%s' '{prints}' ;; esac"),
+        );
+    }
+
+    /// rpm finds a key where gpg passes over it.
+    #[test]
+    fn a_key_that_gpg_does_not_see() {
+        let (b, mut h) = on(Pm::Zypper, "ID=\"opensuse-tumbleweed\"\n");
+        b.program("curl", "printf 'the seen one\\n -----BEGIN another\\n' > \"$7\"");
+        gpg(&b, RIGHT);
+        b.program("rpm", "case \"$*\" in --import*) echo \"KEYS $(/usr/bin/cat \"$2\")\" ;; esac");
+        assert_eq!(h.act("add-source packman"), Ok(()));
+        let said = b.said();
+        assert!(said.contains("KEYS the seen one\n") && !said.contains("another"), "{said}");
+    }
+
+    #[test]
+    fn a_key_goes_again_when_the_source_cannot_be_added() {
+        let (b, mut h) = on(Pm::Zypper, "ID=\"opensuse-tumbleweed\"\n");
+        b.program("curl", "echo seen > \"$7\"");
+        gpg(&b, RIGHT);
+        rpm_with_keys(&b);
+        b.program("zypper", "echo 'System management is locked'; exit 7");
+        assert_eq!(h.act("add-source packman"), Err(ended::FAILED));
+        assert!(b.said().ends_with("System management is locked\nRAN rpm -e gpg-pubkey-new-1\n"));
+    }
+
     #[test]
     fn a_source_that_cannot_be_read_goes_again() {
         let (b, mut h) = on(Pm::Zypper, "ID=\"opensuse-tumbleweed\"\nVERSION_ID=\"20261225\"\n");
         b.program("curl", ": > \"$7\"");
-        b.program("gpg", &format!("printf '%s' '{RIGHT}'"));
+        gpg(&b, RIGHT);
         b.program("zypper", "echo \"RAN $*\"; [ \"$2\" != refresh ]");
         assert_eq!(h.act("add-source packman"), Err(ended::FAILED));
         let said = b.said();

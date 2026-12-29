@@ -98,33 +98,54 @@ fn memory(pc: &Pc) -> PathBuf {
     names::config(pc).join("game-libraries.json")
 }
 
-fn remembered(pc: &Pc) -> Result<BTreeSet<PathBuf>, String> {
+/// The numbers that Steam gave to the libraries seen in this place: two cards can come up under the same name.
+type Memory = BTreeMap<PathBuf, BTreeSet<String>>;
+
+fn remembered(pc: &Pc) -> Result<Memory, String> {
     let file = memory(pc);
+    let read = |data: &[u8]| {
+        let plain = |_| serde_json::from_slice::<BTreeSet<PathBuf>>(data).map(|all| all.into_iter().map(|one| (one, BTreeSet::new())).collect());
+        serde_json::from_slice(data).or_else(plain)
+    };
     match fs::read(&file) {
-        Ok(data) => serde_json::from_slice(&data).map_err(|_| unread(pc, &file)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(BTreeSet::new()),
+        Ok(data) => read(&data).map_err(|_| unread(pc, &file)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(Memory::new()),
         Err(_) => Err(unread(pc, &file)),
     }
 }
 
-fn keep_in_mind(pc: &Pc, all: &BTreeSet<PathBuf>) -> Result<(), String> {
+fn keep_in_mind(pc: &Pc, all: &Memory) -> Result<(), String> {
     files::keep_private(&memory(pc), format!("{}\n", serde_json::json!(all))).map_err(|e| reason(&e))
+}
+
+/// What Steam calls this library in the library itself.
+fn number_of(library: &Path) -> Option<String> {
+    let nodes = vdf::read(&slurp(&library.join("libraryfolder.vdf"))?)?;
+    vdf::table(&nodes, &["libraryfolder"])?.word("contentid").filter(|number| !number.is_empty()).map(String::from)
 }
 
 /// Notes the libraries outside of Steam's own folders that are there now.
 pub fn remember(pc: &Pc) {
     let homes = homes(pc);
     let there = homes.iter().flat_map(|home| libraries(pc, home)).filter(|one| !homes.contains(one) && one.join("steamapps").is_dir());
-    let (Ok(old), there) = (remembered(pc), there.collect::<BTreeSet<_>>()) else { return };
-    if !there.is_subset(&old) {
-        let _ = keep_in_mind(pc, &old.union(&there).cloned().collect()); // without it, the page asks for all drives all the same
+    let Ok(old) = remembered(pc) else { return };
+    let mut all = old.clone();
+    for library in there {
+        let number = number_of(&library);
+        all.entry(library).or_default().extend(number);
+    }
+    if all != old {
+        let _ = keep_in_mind(pc, &all); // without it, the page asks for all drives all the same
     }
 }
 
-/// The user says that this library doesn't come back.
+/// The user says that this library doesn't come back. If another one is in its place, that one stays in mind.
 pub fn forget(pc: &Pc, library: &Path) -> Result<(), String> {
     let mut all = remembered(pc)?;
     all.remove(library);
+    if library.join("steamapps").is_dir() {
+        all.insert(library.into(), number_of(library).into_iter().collect());
+    }
     keep_in_mind(pc, &all)
 }
 
@@ -148,7 +169,10 @@ fn sure(pc: &Pc) -> Result<Sure, Unsure> {
             return Err(unread(pc, &lists[0]).into());
         }
         for list in there {
-            let good = slurp(list).and_then(|file| vdf::read(&file)).is_some_and(|nodes| vdf::table(&nodes, &["libraryfolders"]).is_some());
+            // in an older form, the path stands right behind the number
+            let is_old = |line: &vdf::Node| line.text().is_some() && line.name.bytes().all(|b| b.is_ascii_digit());
+            let nodes = slurp(list).and_then(|file| vdf::read(&file)).unwrap_or_default();
+            let good = vdf::table(&nodes, &["libraryfolders"]).is_some_and(|all| !all.nodes().iter().any(is_old));
             if !good {
                 return Err(unread(pc, list).into());
             }
@@ -195,7 +219,15 @@ fn sure(pc: &Pc) -> Result<Sure, Unsure> {
         let named = known.apps.into_iter().map(|(number, about)| (number, printable(about.name.trim(), NAME)));
         all.names.extend(named.filter(|(_, name)| !name.is_empty()));
     }
-    for library in remembered(pc)?.into_iter().filter(|one| !all.libraries.contains(one)) {
+    for (library, seen) in remembered(pc)? {
+        if number_of(&library).is_some_and(|now| seen.iter().any(|one| *one != now)) {
+            let path = shown(pc, &library);
+            let why = tr!("another library was in the place {path} before, and it isn't there now. Connect its drive or card", path);
+            return Err(Unsure { why, gone: Some(library) });
+        }
+        if all.libraries.contains(&library) {
+            continue;
+        }
         match fs::read_dir(library.join("steamapps")) {
             // Steam doesn't list it any more, but the games are there
             Ok(files) => all.numbers.extend(files.flatten().filter_map(|file| number(&file.file_name()))),

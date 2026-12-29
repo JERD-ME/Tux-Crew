@@ -175,7 +175,7 @@ impl History {
             if !yes {
                 return;
             }
-            app.bridge.aside(
+            app.bridge.saves(
                 |work| history::clear(&work.pc).map_err(|e| reason(&e)),
                 |app, result| {
                     let page = &mut app.pages.history;

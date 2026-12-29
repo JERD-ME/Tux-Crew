@@ -543,7 +543,7 @@ impl Gaming {
         let item = &gametools::ALL[self.tool];
         let to = home.clone();
         let work = move |work: &Work| match gametools::add_on(item, &to) {
-            Some(id) => gametools::from_flathub(&work.pc, item, id).map(Next::Install),
+            Some(id) => gametools::from_flathub(&work.pc, item, id).map(|fix| Next::Install(Box::new(fix))),
             None => ask::look(&work.pc, item, &to).map(|offer| {
                 let there = gametools::have(&to, item);
                 let same = there.iter().any(|one| offer.release.is(item, one));
@@ -552,7 +552,7 @@ impl Gaming {
         };
         bridge.start(Doing::doing(tr!("Looking for {name}", name = item.name)), work, move |app, result| {
             let (fix, release) = match result.and_then(|found| found) {
-                Ok(Next::Install(fix)) => (fix, None),
+                Ok(Next::Install(fix)) => (*fix, None),
                 Ok(Next::Download(offer)) => (install::fix(&app.bridge.pc, item, &home, &offer), Some(offer.release)),
                 Ok(Next::Same(offer)) => {
                     let tool = offer.release.called(item);
@@ -576,7 +576,7 @@ impl Gaming {
 
 /// What there is to do for a tool.
 enum Next {
-    Install(Fix),
+    Install(Box<Fix>),
     Download(Offer),
     Same(Offer),
 }

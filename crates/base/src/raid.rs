@@ -29,6 +29,8 @@ pub struct Raid {
     pub missing: usize,
     /// How much of each drive it uses, in bytes.
     pub each: u64,
+    /// The room before that on its drives, for its own notes.
+    pub before: u64,
     pub members: Vec<Member>,
     /// "idle", "check", "resync", "recover", "repair", "reshape", "frozen".
     pub doing: String,
@@ -50,6 +52,8 @@ pub enum State {
     Whole,
     /// It waits until another one breaks, or is being filled.
     Spare,
+    /// What is written goes through it first. Without it, the RAID takes nothing more.
+    Journal,
     Broken,
 }
 
@@ -75,7 +79,12 @@ impl Raid {
 
     /// Can this one be taken out, with all files still there? As long as the RAID doesn't run, the kernel doesn't say which ones have data.
     pub fn can_go(&self, member: &str) -> bool {
-        self.runs && self.members.iter().any(|one| one.name == member && (one.state != State::Whole || !self.is_busy() && self.can_lose() > 0))
+        let free = |state| match state {
+            State::Whole => !self.is_busy() && self.can_lose() > 0,
+            State::Journal => false,
+            State::Spare | State::Broken => true,
+        };
+        self.runs && self.members.iter().any(|one| one.name == member && free(one.state))
     }
 
     /// Does it have whole drives, without a table of partitions?
@@ -85,7 +94,7 @@ impl Raid {
 
     /// Is there enough room on this one? bare: it goes in without a table of partitions, which takes some.
     pub fn has_room_on(&self, disk: &Disk, bare: bool) -> bool {
-        disk.size.saturating_sub(if disk.whole && !bare { 2 << 20 } else { 0 }) >= self.each
+        disk.size.saturating_sub(if disk.whole && !bare { 2 << 20 } else { 0 }) >= self.each + self.before
     }
 }
 
@@ -101,11 +110,13 @@ pub fn one(pc: &Pc, name: &str) -> Option<Raid> {
         let state = match () {
             () if has("faulty") => State::Broken,
             () if has("in_sync") => State::Whole,
+            () if has("journal") => State::Journal,
             () => State::Spare,
         };
         Some(Member { name: file.strip_prefix("dev-")?.to_string(), state })
     };
     let members: Vec<Member> = names_in(&folder).into_iter().filter_map(member).collect();
+    let offset = |one: &Member| word(&folder, &format!("dev-{}/offset", one.name)).parse::<u64>().ok();
     let numbers = members.iter().map(|one| format!("{} {}", one.name, word(Path::new(&folder), &format!("dev-{}/block/dev", one.name))));
     let mark = [name.to_string(), of("level"), of("component_size"), of("uuid")].into_iter().chain(numbers).collect::<Vec<_>>().join("\n");
     Some(Raid {
@@ -116,6 +127,7 @@ pub fn one(pc: &Pc, name: &str) -> Option<Raid> {
         drives: number("raid_disks") as usize,
         missing: number("degraded") as usize,
         each: number("component_size") * 1024,
+        before: members.iter().filter_map(offset).max().unwrap_or_default().saturating_mul(512),
         members,
         doing: of("sync_action"),
         of_board: of("metadata_version").starts_with("external:"),
@@ -197,6 +209,10 @@ mod tests {
         assert_eq!(states, [("sdb1", State::Whole), ("sdc1", State::Broken), ("sdd1", State::Whole), ("sde1", State::Spare)]);
         // one is missing already, so only what has no files can go
         assert_eq!(["sdb1", "sdc1", "sdd1", "sde1", "sdx1"].map(|name| raid.can_go(name)), [false, true, false, true, false]);
+        // without its journal, nothing more can be written to it
+        pc.put("/sys/block/md0/md/dev-sde1/state", "journal\n");
+        let raid = one(&pc, "md0").unwrap();
+        assert!(raid.members[3].state == State::Journal && !raid.can_go("sde1"));
         pc.put("/sys/block/md0/md/array_state", "clear\n");
         assert_eq!(all(&pc), []);
         for name in ["", "sda", "md0/md", "../md0"] {

@@ -157,17 +157,29 @@ fn an_administrator_only_after_a_yes() {
     assert_eq!(rig.helper.asked(), [LOOK, "account join ann wheel", LOOK]);
     rig.choose("bob, Administrator");
     rig.press("Take admin rights away…");
+    rig.asks("Take the admin rights of bob away?");
+    assert!(rig.warned("in /etc/sudoers still gives this account all rights"), "{}", rig.output());
     yes(&mut rig, "Take the admin rights of bob away?");
     assert!(rig.helper.asked().contains(&"account leave bob wheel".into()));
     rig.choose("bob, Administrator");
     rig.press("Unlock account…");
+    rig.asks("Unlock the account bob?");
+    assert!(!rig.output().contains("old password"));
     yes(&mut rig, "Unlock the account bob?");
     rig.press("Delete account…");
     rig.asks("Delete the account bob?");
-    assert!(rig.warned("files stay in /home/bob"));
+    assert!(rig.warned("files stay in /home/bob") && rig.warned("can get the same number"));
     yes(&mut rig, "Delete the account bob?");
     let asked = rig.helper.asked();
     assert!(asked.contains(&"account unlock bob".into()) && asked.contains(&"account delete bob".into()), "{asked:?}");
+}
+
+/// Everybody's main group is the same on some systems, and nobody can be taken out of it.
+#[test]
+fn not_out_of_the_main_group() {
+    let mut rig = page_with("root:x:0:0:root:/root:/bin/bash\nann:x:1500:100:Ann Example:/home/ann:/bin/bash\n", "root:x:0:\nusers:x:100:\n");
+    rig.choose("Ann Example");
+    assert!(rig.sees("Groups: users") && rig.can_use("Change password…") && !rig.can_use("Take out of a group…"));
 }
 
 #[test]

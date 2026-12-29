@@ -461,6 +461,13 @@ pub fn changes(kind: Kind, lines: &[String]) -> (String, bool) {
                 careful = true;
                 text.push(open_for(&rest[5..]));
             }
+            "!" if rest.starts_with("cards ") => {
+                careful = true;
+                text.push(tr!(
+                    "These rules name {name} with \"iif\" or \"oif\". That only works while the network card is there, and the rules are loaded before the network is: if it is missing then, none of them are. Write \"iifname\" or \"oifname\" in its place.",
+                    name = &rest[6..]
+                ));
+            }
             "!" if rest.starts_with("sets ") => {
                 careful = true;
                 text.push(tr!(

@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::Value;
+
 use crate::pc::Pc;
 use crate::report::Report;
 use crate::step::Mark;
@@ -63,17 +65,28 @@ pub fn of(pc: &Pc) -> Option<Support> {
         });
     }
     if id == "ubuntu" {
-        return ubuntu(version).and_then(until);
+        return ubuntu(version, has_pro(pc)).and_then(until);
     }
     let base = BASES.iter().find(|(name, _)| *name == word("UBUNTU_CODENAME"))?;
-    ubuntu(base.1).and_then(until)
+    ubuntu(base.1, false).and_then(until)
 }
 
-/// Versions of April in even years get updates for five years, all others for nine months.
-fn ubuntu(version: &str) -> Option<String> {
+/// Does this PC get the updates of Ubuntu Pro for the system itself? Its program writes that down, for everybody to read.
+fn has_pro(pc: &Pc) -> bool {
+    let Some(all) = pc.read("/var/lib/ubuntu-advantage/status.json").and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { return false };
+    let on = |one: &Value| one["name"] == "esm-infra" && one["status"] == "enabled";
+    all["attached"] == true && all["services"].as_array().is_some_and(|services| services.iter().any(on))
+}
+
+/// Versions of April in even years get updates for five years, all others for nine months. pro: the five years are ten.
+fn ubuntu(version: &str, pro: bool) -> Option<String> {
     let (year, month) = version.split_once('.')?;
     let (year, month): (i32, i32) = (year.parse().ok()?, month.parse().ok()?);
-    let after = if year % 2 == 0 && month == 4 { 60 } else { 9 };
+    let after = match year % 2 == 0 && month == 4 {
+        true if pro => 120,
+        true => 60,
+        false => 9,
+    };
     let months = year * 12 + month - 1 + after;
     let last = match months % 12 + 1 {
         2 => 28,
@@ -96,6 +109,9 @@ fn listed(pc: &Pc, id: &str, version: &str) -> Option<Support> {
     let found = lines.map(row).find(|row| row.get("version").is_some_and(|v| v.split(' ').next() == Some(version)))?;
     let day = |name: &str| found.get(name).filter(|day| is_date(day)).cloned();
     let first = day("eol")?;
+    if let Some(until) = day("eol-esm").filter(|_| id == "ubuntu" && has_pro(pc)) {
+        return Some(Support { until, handed_over: None });
+    }
     Some(match day("eol-lts") {
         Some(long) => Support { until: long, handed_over: Some(first) },
         None => Support { until: first, handed_over: None },
@@ -109,6 +125,12 @@ fn left(pc: &Pc, day: &str) -> i64 {
     ((end - pc.now()) / 86400.0).floor() as i64
 }
 
+/// Says that it is over, if so.
+pub fn over(pc: &Pc) -> Option<String> {
+    let until = of(pc)?.until;
+    (left(pc, &until) < 0).then(|| tr!("This version of the system gets no security updates any more, since {until}", until))
+}
+
 /// Adds it to the report about the system.
 pub fn judge(pc: &Pc, report: Report) -> Report {
     let Some(support) = of(pc) else { return report };
@@ -120,7 +142,7 @@ pub fn judge(pc: &Pc, report: Report) -> Report {
     }
     let what = tr!("Upgrade to its next version, and make a backup first. This app doesn't do that: follow the instructions of your distribution.");
     let (mark, summary) = match days {
-        ..0 => (Mark::Fail, tr!("This version of the system gets no security updates any more, since {until}", until)),
+        ..0 => (Mark::Fail, over(pc).unwrap_or_default()),
         0..=SOON => (
             Mark::Warn,
             trn!(
@@ -142,6 +164,8 @@ pub fn judge(pc: &Pc, report: Report) -> Report {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::cleanup::made_up::Home;
 
@@ -182,6 +206,21 @@ mod tests {
         home.pc.put("/etc/os-release", "ID=ubuntu\nVERSION_ID=\"24.04\"");
         home.pc.put("/usr/share/distro-info/ubuntu.csv", "version,codename,series,created,release,eol,eol-server,eol-esm\n24.04 LTS,Noble,noble,2023-10-12,2024-04-25,2029-05-31,2029-05-31,2034-04-25\n");
         assert_eq!(of(&home.pc).unwrap().until, "2029-05-31");
+        // Ubuntu Pro goes on for years, when it is turned on for this PC
+        let pro = |attached: bool, status: &str| {
+            let service = format!("{{\"name\": \"esm-infra\", \"available\": \"yes\", \"status\": \"{status}\"}}");
+            home.pc.put(
+                "/var/lib/ubuntu-advantage/status.json",
+                format!("{{\"attached\": {attached}, \"services\": [{{\"name\": \"livepatch\", \"status\": \"disabled\"}}, {service}]}}"),
+            );
+            of(&home.pc).unwrap()
+        };
+        assert_eq!(pro(true, "enabled"), Support { until: "2034-04-25".into(), handed_over: None });
+        assert_eq!([pro(false, "enabled").until, pro(true, "disabled").until], ["2029-05-31"; 2]);
+        fs::remove_file(home.pc.path("/usr/share/distro-info/ubuntu.csv")).unwrap();
+        assert_eq!([pro(true, "enabled").until, pro(true, "disabled").until], ["2034-04-30", "2029-04-30"]);
+        home.pc.put("/etc/os-release", "ID=ubuntu\nVERSION_ID=\"25.10\"");
+        assert_eq!(pro(true, "enabled").until, "2026-07-31"); // only for those with five years
     }
 
     #[test]

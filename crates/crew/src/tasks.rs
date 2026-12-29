@@ -665,6 +665,14 @@ fn find_program(name: &OsStr, env: &BTreeMap<OsString, OsString>, folder: &Path)
     std::env::split_paths(&path).map(|f| f.join(name)).find(runs)
 }
 
+/// An AppImage starts from its file again. What was behind its name can be from the AppImage itself, so that is left out.
+pub fn loses_options(pc: &Pc, group: &Group) -> bool {
+    let Some(first) = group.tasks.first().filter(|_| group.flatpak.is_none() && group.snap.is_none()) else { return false };
+    let line = std::fs::read(of_process(pc, first.pid, "cmdline")).unwrap_or_default();
+    let words = line.split(|&b| b == 0).filter(|word| !word.is_empty()).count();
+    how_to_start(pc, group).is_ok_and(|start| start.command.len() < words)
+}
+
 /// Err: why it can't be started again from here.
 pub fn how_to_start(pc: &Pc, group: &Group) -> Result<Start, String> {
     for (by, app) in [("flatpak", &group.flatpak), ("snap", &group.snap)] {
@@ -1527,6 +1535,21 @@ mod tests {
         executable(&file, "#!/bin/sh\n");
         let how = how(Command::new(&program).arg("60").env_clear().env("PATH", "/usr/bin").env("APPIMAGE", &file).env("APPDIR", folder.path()));
         assert_eq!((how.command, how.env.contains_key(OsStr::new("APPDIR"))), (vec![file.into()], false));
+    }
+
+    #[test]
+    fn an_appimage_that_loses_its_options_says_so() {
+        let folder = TempDir::new().unwrap();
+        let (program, file) = (folder.path().join("tool"), folder.path().join("Tool.AppImage"));
+        std::fs::copy("/bin/sleep", &program).unwrap();
+        executable(&file, "#!/bin/sh\n");
+        let loses = |command: &mut Command| {
+            let p = Running::of(command);
+            let t = not_in_a_terminal(p.task());
+            loses_options(&Pc::real(), &Group::new(Key::Process(t.id()), Kind::Apps, "tool", vec![t]))
+        };
+        assert!(loses(Command::new(&program).arg("60").env("APPIMAGE", &file).env("APPDIR", folder.path())));
+        assert!(!loses(Command::new(&program).arg("60").env_remove("APPIMAGE")));
     }
 
     #[test]

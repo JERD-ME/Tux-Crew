@@ -48,10 +48,11 @@ const NAMES: &[(&str, &str)] = &[
     ("lsblk", "util-linux"),
     ("ip", "iproute2"),
     ("ss", "iproute2"),
+    ("nmap", "Nmap"),
 ];
 
 /// What these say has names of networks, devices, files or people in it. Of their answers only the form is kept.
-const PRIVATE: [&str; 17] = [
+const PRIVATE: [&str; 18] = [
     "nmcli",
     "mmcli",
     "bluetoothctl",
@@ -59,6 +60,7 @@ const PRIVATE: [&str; 17] = [
     "lpstat",
     "ip",
     "ss",
+    "nmap",
     "docker",
     "podman",
     "clamscan",

@@ -330,7 +330,9 @@ impl Services {
             }
             Do::Restart => (tr!("Restart {name}?", name), tr!("It stops and starts again. What uses it at this moment can be interrupted.")),
             Do::Disable => {
-                (tr!("Don't start {name} with the PC any more?", name), tr!("It keeps running for now. You can switch this back here at any time."))
+                let back = tr!("You can switch this back here at any time.");
+                let now = if s.active == "active" { tr!("It keeps running for now.") + " " + &back } else { back };
+                (tr!("Don't start {name} with the PC any more?", name), now)
             }
         };
         if !s.mine && !bridge.admin.running() {

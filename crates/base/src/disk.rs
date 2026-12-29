@@ -30,6 +30,9 @@ pub const SMALLEST: u64 = 512 << 20;
 pub const MAKES: [(&str, &[&str], usize); 3] =
     [("ext4", &["mkfs.ext4", "-F", "-q"], 16), ("btrfs", &["mkfs.btrfs", "-f", "-q"], 255), ("xfs", &["mkfs.xfs", "-f", "-q"], 12)];
 
+/// The longest name that an encrypted drive takes, in bytes.
+pub const LONGEST_LOCKED: usize = 47;
+
 /// Can a file system of this kind be called that?
 pub fn takes_name(kind: &str, label: &str) -> bool {
     let plain = !label.contains(char::is_control) && !label.contains(['/', '\\']) && !label.starts_with('-') && label.trim() == label;
@@ -154,14 +157,18 @@ impl Known {
 
     /// Is it what this line of fstab means? The links below /dev only lead to one of several disks with the same file system.
     fn is_meant(&self, what: &str) -> bool {
+        let what = String::from_utf8_lossy(&bytes_without_escapes(what.as_bytes())).into_owned();
         let Some((key, value)) = what.split_once('=') else { return false };
-        let key = match key {
-            "UUID" => "FS_UUID",
-            "PARTUUID" => "PART_ENTRY_UUID",
-            _ => return false,
-        };
         let value = value.trim_matches('"');
-        !value.is_empty() && self.get(key).eq_ignore_ascii_case(value)
+        let is = |key: &str| !value.is_empty() && self.get(key).eq_ignore_ascii_case(value);
+        let is_called = |key: &str| !value.is_empty() && self.get(key) == as_link(value);
+        match key {
+            "UUID" => is("FS_UUID"),
+            "PARTUUID" => is("PART_ENTRY_UUID"),
+            "LABEL" => is_called("FS_LABEL_ENC"),
+            "PARTLABEL" => is_called("PART_ENTRY_NAME"),
+            _ => false,
+        }
     }
 
     /// The program that alone knows whether what is on it is at work.
@@ -263,13 +270,73 @@ pub(crate) fn look(pc: &Pc, folder: &Path, name: &str) -> Option<Look> {
     Some(Look { size, number, places, shut, starts, no, known_to: known.iter().find_map(Known::known_to) })
 }
 
+/// The kernel's number for a drive or a part of one.
+fn number_of(pc: &Pc, name: &str) -> Option<String> {
+    let top = pc.path("/sys/block");
+    let number = |folder: PathBuf| Some(word(&folder, "dev")).filter(|number| !number.is_empty());
+    number(top.join(name)).or_else(|| names_in(&top).iter().find_map(|drive| number(top.join(drive).join(name))))
+}
+
+/// What tells this drive from another one that was in the same place before. The kernel counts all drives since 5.15. An older one gives the next
+/// drive the same name and the same number, and then only what udev has read from it can differ.
+pub(crate) fn turn(pc: &Pc, folder: &Path) -> String {
+    let count = word(folder, "diskseq");
+    if !count.is_empty() {
+        return count;
+    }
+    let known = Known::of(pc, &word(folder, "dev"));
+    ["SERIAL", "PART_TABLE_UUID", "FS_UUID"].map(|key| known.get(key).to_string()).join(" ")
+}
+
+/// The whole drives on which the files below this path lie, through all that can be in between: an encrypted drive, LVM, a RAID.
+pub fn drives_of(pc: &Pc, path: &Path) -> Vec<String> {
+    let table = mount_table(pc);
+    let Some(mount) = table.iter().filter(|m| path.starts_with(&m.place)).max_by_key(|m| m.place.components().count()) else { return vec![] };
+    let top = pc.path("/sys/block");
+    // each one with the drive that it is a part of
+    let drives = names_in(&top);
+    let parts =
+        |drive: &String| names_in(&top.join(drive)).into_iter().filter(|part| top.join(drive).join(part).join("partition").exists()).collect();
+    let all: Vec<(String, String)> =
+        drives.iter().flat_map(|drive| std::iter::once(drive.clone()).chain::<Vec<String>>(parts(drive)).map(|name| (name, drive.clone()))).collect();
+    let folder = |(name, drive): &(String, String)| if name == drive { top.join(name) } else { top.join(drive).join(name) };
+    let is_it = |one: &&(String, String)| {
+        let names = [one.0.clone(), format!("mapper/{}", word(&folder(one), "dm/name"))];
+        is_from(mount, &names, &[word(&folder(one), "dev")])
+    };
+    let mut open: Vec<String> = all.iter().filter(is_it).map(|(name, _)| name.clone()).collect();
+    for fs in pc.list("/sys/fs/btrfs") {
+        let disks = names_in(&fs.join("devices"));
+        if disks.iter().any(|disk| open.contains(disk)) {
+            open.extend(disks);
+        }
+    }
+    let (mut seen, mut found) = (BTreeSet::new(), BTreeSet::new());
+    while let Some(name) = open.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let below = names_in(&top.join(&name).join("slaves"));
+        if below.is_empty() {
+            found.extend(all.iter().find(|(one, _)| *one == name).map(|(_, drive)| drive.clone()));
+        }
+        open.extend(below);
+    }
+    found.into_iter().collect()
+}
+
 fn at_start(pc: &Pc, own: &[String], known: &[Known]) -> Option<No> {
     for (file, place) in [("/etc/fstab", 0), ("/etc/crypttab", 1)] {
         let text = pc.read(file).unwrap_or_default();
         let lines = text.lines().filter(|line| !line.trim_start().starts_with('#'));
         let is_it = |what: &str| {
             let name = meant(pc, what).and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()));
-            name.is_some_and(|name| own.contains(&name)) || known.iter().any(|one| one.is_meant(what))
+            // another disk of the same file system
+            let belongs = |name: &String| {
+                let other = number_of(pc, name).map(|number| Known::of(pc, &number).get("FS_UUID").to_string()).filter(|id| !id.is_empty());
+                other.is_some_and(|other| known.iter().any(|one| one.get("FS_UUID") == other))
+            };
+            name.is_some_and(|name| own.contains(&name) || belongs(&name)) || known.iter().any(|one| one.is_meant(what))
         };
         if lines.filter_map(|line| line.split_whitespace().nth(place)).any(is_it) {
             return Some(No::AtStart(file));
@@ -315,7 +382,7 @@ pub fn one(pc: &Pc, name: &str) -> Option<Disk> {
     let way = fs::read_link(&of_drive).unwrap_or_default().to_string_lossy().into_owned();
     // a new table of parts can give the same name to another piece of the drive
     let piece = [word(&folder, "start"), Known::of(pc, &looked.number).get("PART_ENTRY_UUID").to_string()];
-    let mark = [way, looked.size.to_string(), looked.number.clone(), word(&of_drive, "diskseq"), word(&of_drive, "md/uuid")];
+    let mark = [way, looked.size.to_string(), looked.number.clone(), turn(pc, &of_drive), word(&of_drive, "md/uuid")];
     let mark = mark.iter().chain(piece.iter().filter(|_| !whole)).map(String::as_str).collect::<Vec<_>>().join("\n");
     let serial = Known::of(pc, &word(&of_drive, "dev")).get("SERIAL").to_string();
     let id = if serial.is_empty() { serial } else { format!("{serial} {} {}", looked.size, piece[0]) };
@@ -539,8 +606,22 @@ mod tests {
     #[test]
     fn what_is_named_for_each_start_belongs_to_the_pc() {
         let (_top, pc) = pc();
-        udev(&pc, "8:17", &["FS_UUID=aa-bb", "FS_TYPE=btrfs", "FS_USAGE=filesystem", "PART_ENTRY_UUID=cc-dd"]);
-        for (line, yes) in [("UUID=AA-BB /data btrfs nofail", true), ("PARTUUID=\"cc-dd\" /data btrfs", true), ("UUID=aa-b /data btrfs", false)] {
+        udev(&pc, "8:17", &["FS_UUID=aa-bb", "FS_LABEL=My_pool", "FS_LABEL_ENC=My\\x20pool", "PART_ENTRY_UUID=cc-dd", "PART_ENTRY_NAME=Files"]);
+        // the links below /dev only lead to one of two disks with the same file system
+        udev(&pc, "8:33", &["FS_UUID=aa-bb"]);
+        fs::create_dir_all(pc.path("/dev/disk/by-id")).unwrap();
+        std::os::unix::fs::symlink("../../sdc1", pc.path("/dev/disk/by-id/x")).unwrap();
+        for (line, yes) in [
+            ("UUID=AA-BB /data btrfs nofail", true),
+            ("PARTUUID=\"cc-dd\" /data btrfs", true),
+            ("UUID=aa-b /data btrfs", false),
+            ("LABEL=My\\040pool /data btrfs noauto", true),
+            ("LABEL=\"My pool\" /data btrfs", false),
+            ("LABEL=pool /data btrfs", false),
+            ("PARTLABEL=Files /data btrfs", true),
+            ("/dev/disk/by-id/x /data btrfs", true),
+            ("/dev/disk/by-id/y /data btrfs", false),
+        ] {
             pc.put("/etc/fstab", line);
             assert_eq!(no(&pc, "sdb"), yes.then_some(No::AtStart("/etc/fstab")), "{line}");
         }
@@ -590,5 +671,46 @@ mod tests {
         // plugged in again
         pc.put("/sys/block/sdb/diskseq", "77\n");
         assert!(marks().iter().zip(&second).all(|(new, old)| new != old));
+    }
+
+    /// Kernels before 5.15 don't count the drives. The port and the name are the same for the next one.
+    #[test]
+    fn another_one_has_another_mark_on_an_old_kernel() {
+        let (_top, pc) = pc();
+        fs::remove_file(pc.path("/sys/block/sdc/diskseq")).unwrap();
+        udev(&pc, "8:32", &["SERIAL=Stick_1", "PART_TABLE_UUID=aa"]);
+        let marks = || (one(&pc, "sdc").unwrap().mark, one(&pc, "sdc1").unwrap().mark, crate::stick::one(&pc, "sdc").unwrap().mark);
+        let first = marks();
+        assert_eq!(first, marks());
+        for other in [["SERIAL=Stick_2", "PART_TABLE_UUID=aa"], ["SERIAL=Stick_1", "PART_TABLE_UUID=bb"], ["SERIAL=Stick_1", "FS_UUID=cc"]] {
+            udev(&pc, "8:32", &other);
+            let now = marks();
+            assert!(now.0 != first.0 && now.1 != first.1 && now.2 != first.2, "{other:?}");
+        }
+    }
+
+    #[test]
+    fn the_drives_below_a_folder() {
+        let (_top, pc) = pc();
+        let of = |path: &str| drives_of(&pc, Path::new(path));
+        assert_eq!(of("/home/alex"), ["sda"]);
+        // LVM on an encrypted part, and on a second drive
+        lies_on(&pc, "dm-0", "sdb1", "253:0", "luks-1");
+        lies_on(&pc, "dm-1", "dm-0", "253:1", "vg-home");
+        for (name, below) in [("dm-0", "sdb1"), ("dm-1", "dm-0"), ("dm-1", "sdc1")] {
+            fs::create_dir_all(pc.path(format!("/sys/block/{name}/slaves/{below}"))).unwrap();
+        }
+        for (number, source) in [("253:1", "/dev/x"), ("0:40", "/dev/mapper/vg-home"), ("0:40", "/dev/dm-1")] {
+            made_up::mounts(&pc, &[(number, source, "/home")]);
+            assert_eq!((of("/home/alex/x"), of("/srv")), (vec!["sdb".to_string(), "sdc".into()], vec!["sda".to_string()]), "{source}");
+        }
+        // a file system on several disks, of which the table of mounts names one
+        for disk in ["sda2", "sdc1"] {
+            fs::create_dir_all(pc.path(format!("/sys/fs/btrfs/11-22/devices/{disk}"))).unwrap();
+        }
+        made_up::mounts(&pc, &[("0:50", "/dev/sdc1", "/data")]);
+        assert_eq!(of("/data"), ["sda", "sdc"]);
+        made_up::mounts(&pc, &[("0:51", "nas:/files", "/data")]);
+        assert_eq!(of("/data"), Vec::<String>::new());
     }
 }

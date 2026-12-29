@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crew::admin::Helper;
 use crew::pc::Pc;
-use crew::{alerts, appimage, menuentry, moving, names, notices, schedrun, words};
+use crew::{alerts, appimage, menuentry, moving, names, notices, schedrun, tr, words};
 use tux_crew::{image, shell, unpack};
 
 /// The admin helper, for the password window of the desktop.
@@ -62,7 +62,8 @@ fn main() -> ExitCode {
     let brought = if window && !is_root { moving::bring(&pc) } else { None };
     words::choose_now(words::chosen(&names::config(&pc).join("language")));
     if is_root {
-        return shell::cannot_start(&pc, "Start Tux Crew as yourself, not as root or with sudo. It asks for your password when it needs it.");
+        let why = tr!("Start Tux Crew as yourself, not as root or with sudo. It asks for your password when it needs it.");
+        return shell::cannot_start(&pc, &why);
     }
     image::draw_apart("/proc/self/exe");
     let admin = Arc::new(Helper::new(HELPER));

@@ -297,9 +297,11 @@ impl Tool for Mobile {
             (Act::Write, Some(Item::Modem(_))) => Next::Fill(write_form("")),
             (Act::Write, Some(Item::Message(_, one))) => Next::Fill(write_form(&one.number)),
             (Act::Delete, Some(Item::Message(modem, one))) => {
-                let title = tr!("Delete the message of {time}, {number}", time = one.time, number = one.number);
+                // the title stands in the log and in the history. Who writes to somebody, and when, is nothing for these
+                let title = tr!("Delete this message");
+                let note = tr!("The message of {time}, {number}", time = one.time, number = one.number);
                 let lost = tr!("It is gone from the modem or the SIM after that. This can't be undone.");
-                Fix { lost, twice: true, ..step(title, String::new(), modem::delete(modem.clone(), one.path.clone()), None) }.into()
+                Fix { lost, twice: true, ..step(title, note, modem::delete(modem.clone(), one.clone()), None) }.into()
             }
             (Act::On, _) => {
                 let stopper = Stopper::default();
@@ -364,7 +366,8 @@ impl Tool for Mobile {
                 }
                 let stopper = Stopper::default();
                 let work = modem::send(modem.clone(), number.clone(), text.into(), stopper.clone());
-                step(tr!("Send a text message to {number}", number), tr!("Your provider may charge for it."), work, Some(stopper)).into()
+                let note = tr!("It goes to {number}. Your provider may charge for it.", number);
+                step(tr!("Send a text message"), note, work, Some(stopper)).into()
             }
             _ => Next::Nothing,
         }

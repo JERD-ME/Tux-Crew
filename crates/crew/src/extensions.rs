@@ -176,11 +176,16 @@ fn local(folder: &Path, manifest: &Value, text: &str) -> String {
 }
 
 /// Numbers that Chrome writes down as the way an extension came in.
-fn came(settings: &Value, manifest: &Value) -> Option<From> {
+fn came(browser: &str, settings: &Value, manifest: &Value) -> Option<From> {
     let host = |url: &str| url.split("://").nth(1).unwrap_or_default().split('/').next().unwrap_or_default().to_string();
     let store = || {
         // the extension itself names this address, and the browser knows better whether it came from there
-        let named = |url: &str| STORES.contains(&&host(url)[..]) && !(host(url) == STORES[0] && settings["from_webstore"].as_bool() == Some(false));
+        let named = |url: &str| match &host(url)[..] {
+            // the stores of these two don't count as Google's
+            "edge.microsoft.com" => browser.contains("Edge"),
+            "extension-updates.opera.com" => browser.contains("Opera"),
+            host => STORES.contains(&host) && settings["from_webstore"].as_bool() != Some(false),
+        };
         let known = manifest["update_url"].as_str().is_some_and(named);
         if known || settings["from_webstore"].as_bool() == Some(true) { From::Store } else { From::Elsewhere }
     };
@@ -218,7 +223,7 @@ fn of_chromium(browser: &str, title: &str, profile: &Path, found: &mut Vec<Exten
             let folder = if path.starts_with('/') { path.into() } else { profile.join("Extensions").join(path) };
             let manifest = Some(&settings["manifest"]).filter(|m| m.is_object()).cloned().or_else(|| read(&folder.join("manifest.json")));
             let Some(manifest) = manifest.filter(|m| m["theme"].is_null()) else { continue };
-            let Some(from) = came(settings, &manifest).filter(|_| seen.insert(id.clone())) else { continue };
+            let Some(from) = came(browser, settings, &manifest).filter(|_| seen.insert(id.clone())) else { continue };
             let name = local(&folder, &manifest, manifest["name"].as_str().unwrap_or(id));
             let mut one = Extension {
                 browser: browser.into(),
@@ -436,6 +441,19 @@ mod tests {
             [("Older", From::Store), ("Says so", From::Elsewhere)]
         );
         assert!(found.unread.is_empty());
+        // the store of another browser is none of this one
+        for (address, base, from) in [
+            ("edge.microsoft.com", ".config/BraveSoftware/Brave-Browser", From::Elsewhere),
+            ("edge.microsoft.com", ".config/microsoft-edge", From::Store),
+            ("extension-updates.opera.com", ".config/microsoft-edge", From::Elsewhere),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let pc = Pc::pretend(folder.path());
+            let more = json!({"from_webstore": false, "manifest": {"name": "X", "version": "1", "update_url": format!("https://{address}/x")}});
+            pc.put(&format!("/home/alex/{base}/Local State"), json!({"profile": {"info_cache": {"Default": {"name": "Me"}}}}).to_string());
+            pc.put(&format!("/home/alex/{base}/Default/Preferences"), json!({"extensions": {"settings": {"a": one("X", more)}}}).to_string());
+            assert_eq!(all(&pc).extensions.iter().map(|e| e.from).collect::<Vec<_>>(), [from], "{address} {base}");
+        }
         pc.put(&format!("{base}/Default/Preferences"), "{\"extensions\": {");
         let found = all(&pc);
         assert_eq!((found.extensions.len(), found.unread.iter().map(String::as_str).collect::<Vec<_>>()), (0, vec!["Brave"]));

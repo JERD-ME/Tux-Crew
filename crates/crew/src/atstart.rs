@@ -10,7 +10,7 @@ use crew_base::{base64, disk, iscsi};
 use crate::cleanup::shown;
 use crate::drives::{self, Block};
 use crate::pc::Pc;
-use crate::step::Fix;
+use crate::step::{self, Fix};
 use crate::tr;
 
 /// A line of one of the two files in words: what, where, and how.
@@ -173,7 +173,12 @@ fn word(text: &str) -> String {
 
 fn step(action: String, title: String, note: Vec<String>) -> Fix {
     let note: Vec<String> = note.into_iter().filter(|line| !line.is_empty()).collect();
-    Fix { record: "tool".into(), group: String::new(), ..Fix::admin(format!("{} {action}", fstab::ACTION), title, note.join("\n")) }
+    Fix {
+        record: "tool".into(),
+        group: String::new(),
+        partly: step::in_part(),
+        ..Fix::admin(format!("{} {action}", fstab::ACTION), title, note.join("\n"))
+    }
 }
 
 fn shows(line: &str) -> String {

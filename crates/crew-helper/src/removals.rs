@@ -41,7 +41,8 @@ impl Package {
 
     /// Names go to programs, so one that looks like an option or a path was misread.
     pub fn is_sound(&self) -> bool {
-        self.name.starts_with(|c: char| c.is_ascii_alphanumeric()) && self.name.bytes().all(|b| b.is_ascii_graphic() && b != b'/')
+        let plain = self.name.bytes().all(|b| b.is_ascii_graphic() && b != b'/');
+        plain && self.name.starts_with(|c: char| c.is_ascii_alphanumeric()) && !self.name.ends_with(':')
     }
 }
 
@@ -117,6 +118,11 @@ pub fn table(text: &str) -> Option<Vec<Package>> {
 /// What a program said, for the user, when it didn't answer the question.
 pub fn trouble(said: &Said) -> Vec<u8> {
     [&said.out[..], &said.errors].concat()
+}
+
+/// pacman goes on when a file of its own can't be read, and then takes what that package needs for unneeded.
+fn is_whole(said: &Said) -> bool {
+    !String::from_utf8_lossy(&said.errors).lines().any(|line| line.starts_with("error:"))
 }
 
 impl Helper {
@@ -195,7 +201,7 @@ fn plan_for(h: &Helper, kind: Kind) -> Result<Option<Plan>, Vec<u8>> {
         }
         (Kind::Unneeded, Pm::Pacman) => {
             let said = h.ask(&["pacman", "-Qdtq"]); // fails when there are none
-            let orphans = if said.silent() { None } else { table(&said.text()) };
+            let orphans = if said.silent() || !is_whole(&said) { None } else { table(&said.text()) };
             let orphans: Vec<String> = orphans.ok_or_else(|| trouble(&said))?.into_iter().map(|p| p.name).collect();
             if orphans.is_empty() {
                 return Ok(Some(nothing()));
@@ -203,7 +209,7 @@ fn plan_for(h: &Helper, kind: Kind) -> Result<Option<Plan>, Vec<u8>> {
             let mut cmd = vec!["pacman", "-Rs", "--print", "--print-format", "%n  %v", "--"];
             cmd.extend(orphans.iter().map(String::as_str));
             let said = h.ask(&cmd);
-            let list = if said.worked() { table(&said.text()) } else { None };
+            let list = if said.worked() && is_whole(&said) { table(&said.text()) } else { None };
             let list = list.ok_or_else(|| match trouble(&said) {
                 text if String::from_utf8_lossy(&text).contains("HoldPkg") => {
                     b"The list has a package that pacman protects (HoldPkg), so nothing can be removed this way.".to_vec()
@@ -494,6 +500,19 @@ mod tests {
         b.program("pacman", "case \"$1\" in -Qdtq) echo base ;; *) echo ':: base is designated as a HoldPkg.'; exit 1 ;; esac");
         assert_eq!(h.act("preview-unneeded"), Err(ended::FAILED));
         assert_eq!(b.said(), "The list has a package that pacman protects (HoldPkg), so nothing can be removed this way.\n");
+    }
+
+    /// When a file of pacman's own is damaged, it doesn't know any more what that package needs, and goes on.
+    #[test]
+    fn a_damaged_list_of_packages() {
+        for (first, second) in [("-Qdtq", ""), ("-Rs", ""), ("-Qdtq", "exit 1")] {
+            let (b, mut h) = pc(Pm::Pacman, "", "nothing");
+            let error = "echo 'error: could not open file /var/lib/pacman/local/x-1/desc: No such file or directory' >&2";
+            let end = if second.is_empty() { "echo 'libx  1-1'" } else { second };
+            b.program("pacman", &format!("[ \"$1\" != {first} ] || {error}; {end}"));
+            assert_eq!(h.act("preview-unneeded"), Err(ended::FAILED), "{first} {second}");
+            assert!(b.said().contains("error: could not open file"));
+        }
     }
 
     #[test]

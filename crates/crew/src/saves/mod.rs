@@ -15,6 +15,7 @@ use std::path::{Component, Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 use crate::cleanup::{shown, user_folder};
+use crate::files;
 use crate::pc::{Pc, in_folder};
 use crate::steam::library::{self, Kind, NAME, Place};
 use crate::steam::{self, appinfo, shortcuts};
@@ -360,6 +361,10 @@ impl Finder<'_> {
     }
 
     fn put(&mut self, root: usize, path: PathBuf, about: &fs::Metadata) {
+        // half a file of ours, from a way back that was cut off
+        if path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with(".tux-crew-") && name.ends_with(".part")) {
+            return;
+        }
         self.files.insert((root, path), (about.len(), about.mtime()));
         self.cut |= self.files.len() > MOST;
     }
@@ -623,6 +628,9 @@ fn look_for(pc: &Pc, only: Option<u32>, stop: &dyn Fn() -> bool) -> Vec<Game> {
             // the one in the library of the game, if there are several, or else the one in Steam's own folder
             let first = |drive: &PathBuf| drive.starts_with(game.map_or(&place.home, |game| &game.library));
             own.sort_by_cached_key(|drive| (!first(drive), drive.clone()));
+            // on a drive with NTFS, the folder for Proton can be a link to the one in Steam's own folder
+            let mut seen = BTreeSet::new();
+            own.retain(|drive| seen.insert(files::real_path(drive)));
             let more = own.split_off(own.len().min(1));
             if let Some(drive) = own.first() {
                 let root = finder.root("windows", drive);

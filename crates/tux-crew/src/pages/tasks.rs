@@ -642,6 +642,12 @@ impl Tasks {
             What::Restart if service => {
                 (tr!("Restart {title}?", title), tr!("The service stops and starts again. What uses it at this moment can be interrupted."))
             }
+            What::Restart if tasks::loses_options(&bridge.pc, &group) => (
+                tr!("Restart {title}?", title),
+                tr!(
+                    "It is closed and started again from its AppImage, without the options it was started with. Open windows, tabs and unsaved work may not come back."
+                ),
+            ),
             What::Restart => (
                 tr!("Restart {title}?", title),
                 tr!("It is closed and started again with the same command. Open windows, tabs and unsaved work may not come back."),

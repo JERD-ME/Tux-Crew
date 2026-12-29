@@ -81,3 +81,21 @@ fn all_of_them() {
     assert_eq!(rig.helper.asked(), ["crash-records all"]);
     assert!(rig.sees("Music Box (player)"), "nothing was deleted, so it is still shown");
 }
+
+/// systemd deletes the pictures of the memory after some days. Then there is no file that could still be there.
+#[test]
+fn a_step_that_was_cancelled_hides_nothing() {
+    let mut rig = looked();
+    for name in ["notes", "player"] {
+        std::fs::remove_file(rig.pc.path(format!("{CORES}/core.{name}.zst"))).unwrap();
+    }
+    rig.pc.put("/var/spool/abrt/ccpp-1/coredump", "x");
+    rig.helper.say("crash-records all", 1, &["It didn't work."]);
+    rig.press("Delete all…");
+    rig.answer("y");
+    rig.idle();
+    rig.until("it has looked again", |app| app.bridge.free());
+    rig.frames(20);
+    assert_eq!(rig.helper.asked(), ["crash-records all"]);
+    assert!(rig.sees("3 crashes of 2 programs"), "{}", rig.output());
+}

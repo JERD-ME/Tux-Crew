@@ -8,10 +8,15 @@ use egui::accesskit::Role;
 use egui_kittest::kittest::{NodeT, Queryable};
 
 fn page(there: bool) -> Rig {
+    page_with(there, |_| {})
+}
+
+fn page_with(there: bool, before: impl FnOnce(&crew::pc::Pc)) -> Rig {
     let mut rig = rig_with(
         |pc| {
             pc.put("/home/alex/Downloads/bad.sh", "echo bad");
             pc.put("/home/alex/Downloads/fine.txt", "fine");
+            before(&pc);
             let pc = pc.programs(&[("systemctl", 1, "")]);
             let bad = pc.home.join("Downloads/bad.sh");
             pc.answers(move |cmd| match cmd {
@@ -42,6 +47,22 @@ fn without_clamav_there_is_only_how_to_get_it() {
     assert!(
         rig.sees("ClamAV isn't installed on this PC") && rig.sees("sudo dnf install clamav clamav-freshclam") && !rig.can_use("Scan all my files")
     );
+}
+
+/// ClamAV can be uninstalled while something is still locked away. Putting it back needs no scanner.
+#[test]
+fn what_is_locked_away_is_there_without_clamav() {
+    let mut rig = page_with(false, |pc| {
+        let folder = crew::names::data(pc).join("quarantine");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("1.file"), "echo bad").unwrap();
+        let path = pc.home.join("Downloads/locked.sh");
+        let note = format!(r#"{{"path":{path:?},"mode":420,"name":"Win.Test-1","at":1790000000}}"#);
+        std::fs::write(folder.join("1.json"), note).unwrap();
+    });
+    assert!(rig.sees("sudo dnf install clamav clamav-freshclam"));
+    rig.choose("~/Downloads/locked.sh, Win.Test-1");
+    assert!(rig.can_use("Put it back…") && rig.can_use("Delete for good…"));
 }
 
 #[test]

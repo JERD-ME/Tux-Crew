@@ -20,7 +20,7 @@ use crate::report::Report;
 use crate::step::Mark;
 use crate::system::{Pm, System, has_systemd, os_release};
 use crate::text::printable;
-use crate::{apps, confine, drivers, files, preview, repairs, startup, tools, tr, trn, units};
+use crate::{apps, confine, drivers, files, packages, preview, repairs, startup, support, tools, tr, trn, units};
 
 macro_rules! pattern {
     ($name:ident, $text:expr) => {
@@ -58,6 +58,7 @@ fn unread(title: String, file: &str) -> Report {
 // ---------- what runs ----------------------------------------------------------
 
 /// systemd didn't say anything. Then nothing may look as if it were turned off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct NoAnswer;
 
 pub(crate) fn active(pc: &Pc, unit: &str) -> Result<bool, NoAnswer> {
@@ -93,7 +94,10 @@ pub(crate) fn loads(pc: &Pc, name: &str) -> Result<Rules, NoAnswer> {
     if state == "failed" {
         return Ok(Rules::Failed);
     }
-    let comes = pc.run_for(10.0, ["systemctl", "is-enabled", unit]).1;
+    let (code, comes) = pc.run_for(10.0, ["systemctl", "is-enabled", unit]);
+    if code == TOO_SLOW {
+        return Err(NoAnswer);
+    }
     Ok(match (state == "active", &comes[..]) {
         (true, "disabled") => Rules::Unsure,
         (true, _) | (_, "enabled") => Rules::Loaded,
@@ -178,6 +182,12 @@ fn open_zones(pc: &Pc, usual: &str, all: &str) -> Vec<String> {
     zones(all).iter().filter(open).map(|zone| zone.name.to_string()).collect()
 }
 
+fn is_real(pc: &Pc, card: &str, deep: usize) -> bool {
+    let folder = format!("/sys/class/net/{card}");
+    let below = || pc.list(&folder).into_iter().filter_map(|one| Some(one.file_name()?.to_str()?.strip_prefix("lower_")?.to_string()));
+    pc.exists(format!("{folder}/device")) || deep < 4 && below().any(|one| is_real(pc, &one, deep + 1))
+}
+
 /// A part of what `firewall-cmd --list-all-zones` says.
 struct Zone<'a> {
     name: &'a str,
@@ -193,9 +203,9 @@ impl Zone<'_> {
         self.text.lines().find_map(|line| line.trim_start().strip_prefix(key)).unwrap_or_default().trim()
     }
 
-    /// A real network card that is in it.
+    /// A real network card that is in it, or something that has one behind it, such as the bridge for virtual machines, a bond or a VLAN.
     fn card(&self, pc: &Pc) -> Option<&str> {
-        self.value("interfaces:").split_whitespace().find(|card| pc.exists(format!("/sys/class/net/{card}/device")))
+        self.value("interfaces:").split_whitespace().find(|card| is_real(pc, card, 0))
     }
 
     /// More than a few ports at once.
@@ -219,7 +229,11 @@ fn firewalld(pc: &Pc) -> Report {
     }
     let details = rules.clone();
     let all = ask("--list-all-zones");
-    let open = open_zones(pc, &zone, &all);
+    let mut open = open_zones(pc, &zone, &all);
+    // the usual one is known in any case
+    if open.is_empty() && zones(&rules).iter().any(|one| one.value("target:") == "ACCEPT") {
+        open.push(zone.clone());
+    }
     if !open.is_empty() {
         let summary = tr!("On, but everything may come in: that is how the zone {names} is set", names = open.join(", "));
         let more = tr!(
@@ -235,6 +249,9 @@ fn firewalld(pc: &Pc) -> Report {
             tr!("\n\nThis is Fedora's normal setting for a desktop, so that sharing and games work. For a stricter one:\n  sudo firewall-cmd \
              --set-default-zone=public");
         return Report::new(tr!("Firewall"), Mark::Info, summary).details(details + &more);
+    }
+    if open.is_empty() && all.is_empty() {
+        return Report::unknown(tr!("Firewall"), tr!("On (firewalld), but it didn't say what its zones let in"));
     }
     // such as a Wi-Fi network that was put into another zone
     for (other, card) in zones(&all).iter().filter(|other| other.name != zone).filter_map(|other| Some((other, other.card(pc)?))) {
@@ -276,11 +293,16 @@ fn protection(pc: &Pc) -> Report {
     if pc.exists(armor) {
         match &pc.word(armor)[..] {
             // without its service, no program has rules
-            "Y" if has_systemd(pc) && matches!(active(pc, "apparmor.service"), Ok(false)) => {
-                let details = tr!("To turn it on:\n  sudo systemctl enable --now apparmor");
-                return Report::new(title, Mark::Info, tr!("AppArmor is there, but its service is off, so no program is limited")).details(details);
+            "Y" => {
+                return match active(pc, "apparmor.service") {
+                    Err(NoAnswer) if has_systemd(pc) => no_answer(title),
+                    Ok(false) if has_systemd(pc) => {
+                        let details = tr!("To turn it on:\n  sudo systemctl enable --now apparmor");
+                        Report::new(title, Mark::Info, tr!("AppArmor is there, but its service is off, so no program is limited")).details(details)
+                    }
+                    _ => Report::new(title, Mark::Ok, tr!("On (AppArmor)")),
+                };
             }
-            "Y" => return Report::new(title, Mark::Ok, tr!("On (AppArmor)")),
             "" => return unread(title, armor),
             _ => {}
         }
@@ -371,13 +393,32 @@ pub fn check_updates(pc: &Pc, system: &System) -> Option<Report> {
         let why = if system.pm == Pm::Zypper { tools::silence(pc, system.pm).0 } else { tr!("Couldn't look for them. Is the PC online?") };
         return Some(Report::unknown(title, why));
     };
+    // the update step leaves these alone
+    let comes: Option<Vec<String>> =
+        (system.pm == Pm::Apt && !found.is_empty()).then(|| packages::pending_updates(pc, Pm::Apt)).flatten().map(|all| all.names);
+    let is_held = |name: &String| comes.as_ref().is_some_and(|all| !all.iter().any(|one| one.split(' ').next() == Some(name)));
+    let (held, found): (Vec<String>, Vec<String>) = found.into_iter().partition(is_held);
+    if found.is_empty() && !held.is_empty() {
+        let summary = trn!("{n} is held back", "{n} are held back", held.len());
+        let why = tr!(
+            "The step \"Install system updates\" leaves them as they are: they are held, or they need other packages to go. \"apt-mark showhold\" lists those that somebody has held."
+        );
+        return Some(Report::new(title, Mark::Warn, summary).details(format!("{}\n\n{why}", held.join("\n"))));
+    }
     if !found.is_empty() {
         let summary = tr!("{n} waiting: tick \"Install system updates\" on the Check-up page", n = found.len());
-        return Some(Report::new(title, Mark::Warn, summary).details(found.join("\n")));
+        let mut lines = found;
+        if !held.is_empty() {
+            lines.push(tr!("Held back, so the step leaves it as it is: {names}", names = held.join(", ")));
+        }
+        return Some(Report::new(title, Mark::Warn, summary).details(lines.join("\n")));
+    }
+    if let Some(over) = support::over(pc) {
+        return Some(Report::new(title, Mark::Fail, over));
     }
     Some(match at {
         _ if lacks => Report::unknown(title, preview::some_sources()),
-        Some(at) if pc.now() - at > 7.0 * 86400.0 => {
+        Some(at) if preview::is_stale(pc, at) => {
             let summary = tr!("Not known: the system last looked for updates {when}", when = preview::when(pc, at));
             Report::unknown(title, summary).details(tr!("The step \"Install system updates\" on the Check-up page looks for them."))
         }
@@ -388,14 +429,11 @@ pub fn check_updates(pc: &Pc, system: &System) -> Option<Report> {
 
 // ---------- the disk and the start of the PC ---------------------------------------
 
-/// The mark of a folder that is encrypted by itself, with fscrypt.
-const ENCRYPTED: i32 = 0x800;
-
 /// Is the disk that holds this folder encrypted, or the folder itself? None when that can't be told.
 fn encrypted(pc: &Pc, folder: &Path, flags: i32) -> Option<bool> {
     let out = pc.run(["findmnt".as_ref(), "-no".as_ref(), "FSTYPE,SOURCE".as_ref(), "-T".as_ref(), folder.as_os_str()]).1;
     let (kind, source) = out.split_once(' ').unwrap_or((&out, ""));
-    if kind == "ecryptfs" || flags & ENCRYPTED != 0 {
+    if kind == "ecryptfs" || flags & files::ENCRYPTED != 0 {
         return Some(true);
     }
     // "/dev/sda2[/home]" is a part of a btrfs disk
@@ -660,15 +698,22 @@ pub fn startup_items(pc: &Pc) -> Vec<StartupItem> {
         }
     }
     let units = [pc.config_home(), pc.data_home()].map(|folder| folder.join("systemd/user"));
-    let unit_text = |unit: &str| units.iter().find_map(|folder| text(&folder.join(unit)));
+    let unit_text = |unit: &str| {
+        let of = |unit: &str| units.iter().find_map(|folder| text(&folder.join(unit)));
+        // "sync@alex.service" is made from "sync@.service"
+        let from = || of(&format!("{}@.{}", unit.split_once('@')?.0, unit.rsplit_once('.')?.1));
+        of(unit).or_else(from)
+    };
     let starts = |f: &PathBuf| f.extension().is_some_and(|end| ["wants", "requires", "upholds"].iter().any(|word| end == *word));
     let wanted = units.iter().flat_map(|folder| in_folder(folder)).filter(starts);
     for unit in wanted.flat_map(|f| in_folder(&f)).map(|f| name(&f)).collect::<BTreeSet<_>>() {
         let Some(mut said) = unit_text(&unit) else { continue }; // a unit that a package installed
-        if let Some(start) = unit.strip_suffix(".timer") {
+        if let Some(start) = [".timer", ".socket", ".path"].iter().find_map(|end| unit.strip_suffix(end)) {
             // says when. What it starts is in the service that goes with it
-            let service = value(&said, "Unit").filter(|s| !s.is_empty() && !s.contains(char::is_whitespace));
-            let Some(more) = unit_text(&service.map_or_else(|| format!("{start}.service"), String::from)) else { continue };
+            let service = ["Unit", "Service"].iter().find_map(|key| value(&said, key)).filter(|s| !s.is_empty() && !s.contains(char::is_whitespace));
+            // a socket can have one for each connection
+            let more = service.map_or_else(|| unit_text(&format!("{start}.service")).or_else(|| unit_text(&format!("{start}@.service"))), &unit_text);
+            let Some(more) = more else { continue };
             said = more;
         }
         if let Some(command) = value(&said, "ExecStart") {
@@ -727,7 +772,7 @@ fn admins(pc: &Pc) -> Option<Vec<String>> {
 
 /// The file that makes the PC sign in without a password.
 fn automatic_sign_in(pc: &Pc) -> Option<String> {
-    pattern!(SDDM, r"(?m)^\[Autologin\][^\[]*?^User=[^\s#]+");
+    pattern!(SDDM, r"(?m)^\[Autologin\][^\[]*?^User[ \t]*=[ \t]*[^\s#]+");
     pattern!(GDM, r"(?m)^AutomaticLoginEnable[ \t]*=[ \t]*(?i:true|1)\b");
     pattern!(LIGHTDM, r"(?m)^autologin-user[ \t]*=[ \t]*[^\s#]+");
     pattern!(GREETD, r"(?m)^\[initial_session\]");
@@ -837,12 +882,26 @@ mod tests {
                 ("firewall-cmd --list-all-zones", 0, &all),
             ]);
             home.pc.put("/sys/class/net/eth0/device/vendor", "");
+            home.pc.put("/sys/class/net/br0/lower_eth0/x", "");
+            home.pc.put("/sys/class/net/bond0.7/lower_bond0/x", "");
+            home.pc.put("/sys/class/net/bond0/lower_eth0/x", "");
+            home.pc.put("/sys/class/net/virbr0/lower_tap0/x", "");
             check_firewall(&home.pc)
         };
         assert_eq!(look("public", "").status, Mark::Ok); // the one of virtual machines doesn't count
-        for r in [look("trusted", ""), look("public", "eth0")] {
+        for r in [look("trusted", ""), look("public", "eth0"), look("public", "br0"), look("public", "bond0.7")] {
             assert!(r.status == Mark::Warn && r.summary.contains("zone trusted"), "{r:?}");
         }
+        // the list of all zones doesn't come
+        let of = |target: &str| {
+            let rules = format!("home\n  target: {target}\n  ports: ");
+            let zone = ("firewall-cmd --get-default-zone", 0, "home");
+            let said = [("systemctl", 0, "active"), zone, ("firewall-cmd --list-all", 0, &rules), ("firewall-cmd --list-all-zones", TOO_SLOW, "")];
+            check_firewall(&with(&said).pc)
+        };
+        let r = of("ACCEPT");
+        assert!(r.status == Mark::Warn && r.summary.contains("zone home"), "{r:?}");
+        assert!(of("default").unknown);
     }
 
     /// The nftables service of Debian is on with a file that blocks nothing.
@@ -919,7 +978,8 @@ mod tests {
         let look = |ports: &str| {
             let rules = format!("FedoraWorkstation (default, active)\n  services: dhcpv6-client ssh\n  ports: {ports}\n  forward: yes");
             let zone = ("firewall-cmd --get-default-zone", 0, "FedoraWorkstation");
-            check_firewall(&with(&[("systemctl", 0, "active"), zone, ("firewall-cmd --list-all", 0, &rules)]).pc)
+            let said = [("systemctl", 0, "active"), zone, ("firewall-cmd --list-all", 0, &rules), ("firewall-cmd --list-all-zones", 0, &rules)];
+            check_firewall(&with(&said).pc)
         };
         let r = look("1025-65535/udp 1025-65535/tcp");
         assert_eq!((r.status, r.summary.contains("1025-65535/udp, 1025-65535/tcp")), (Mark::Info, true));
@@ -988,6 +1048,22 @@ mod tests {
         assert_eq!(look(), (Mark::Warn, "SELinux only logs problems and doesn't block them".into()));
         fs::write(&enforce, "").unwrap(); // nothing is claimed about it
         assert_eq!(look(), (Mark::Info, "Not checked: /sys/fs/selinux/enforce couldn't be read".into()));
+    }
+
+    #[test]
+    fn a_service_that_nobody_answers_for() {
+        let with_state = |code: i32, state: &'static str| {
+            let home = with(&[("systemctl is-active", code, state)]);
+            home.pc.put("/sys/module/apparmor/parameters/enabled", "Y\n");
+            let r = check_protection(&home.pc);
+            (r.status, r.unknown)
+        };
+        assert_eq!([with_state(0, "active"), with_state(3, "inactive")], [(Mark::Ok, false), (Mark::Info, false)]);
+        assert_eq!([with_state(1, ""), with_state(TOO_SLOW, "")], [(Mark::Info, true); 2]);
+        // the same for a firewall that is over once it has loaded its rules
+        let said = [("systemctl is-active", 3, "inactive"), ("systemctl is-enabled", TOO_SLOW, "")];
+        let r = check_firewall(&with(&said).pc);
+        assert!(r.unknown && r.summary.contains("systemd didn't answer"), "{r:?}");
     }
 
     #[test]
@@ -1068,6 +1144,42 @@ mod tests {
         assert_eq!((r.status, r.summary.contains("40 days ago")), (Mark::Info, true), "{}", r.summary);
     }
 
+    /// Nobody makes updates for it any more, so that none wait is no good news.
+    #[test]
+    fn a_system_whose_support_is_over() {
+        let home = with(&[("dnf", 0, "")]);
+        home.pc.put("/etc/os-release", "ID=fedora\nSUPPORT_END=2025-05-13\n");
+        let r = check_updates(&home.pc.clone().at(1_790_000_000.0), &system(Pm::Dnf)).unwrap();
+        assert_eq!((r.status, &r.summary[..]), (Mark::Fail, "This version of the system gets no security updates any more, since 2025-05-13"));
+        let r = check_updates(&home.pc.clone().at(1_700_000_000.0), &system(Pm::Dnf)).unwrap();
+        assert_eq!((r.status, &r.summary[..]), (Mark::Ok, "None waiting"));
+    }
+
+    /// The step on the Check-up page leaves these alone, too.
+    #[test]
+    fn updates_that_are_held_back() {
+        let look = |step: &'static str| {
+            let (mut home, _) = apt(&["noble-security"], 0, "");
+            home.pc = home.pc.clone().answers(move |cmd| {
+                Some(match cmd[0] {
+                    "apt" => (
+                        0,
+                        "Listing...\nfirefox/noble-security 9 amd64 [upgradable from: 8]\n\nx/noble-security 2 amd64 [upgradable from: 1]\n".into(),
+                    ),
+                    "apt-get" => (0, step.to_string()),
+                    _ => return None,
+                })
+            });
+            check_updates(&home.pc, &system(Pm::Apt)).unwrap()
+        };
+        let r = look("Inst x [1] (2 Ubuntu:24.04/noble-security [amd64])\n");
+        assert_eq!((r.status, &r.details[..]), (Mark::Warn, "x\nHeld back, so the step leaves it as it is: firefox"));
+        assert!(r.summary.starts_with("1 waiting"));
+        let r = look("");
+        assert_eq!((r.status, &r.summary[..]), (Mark::Warn, "2 are held back"));
+        assert!(r.details.contains("apt-mark showhold"), "{}", r.details);
+    }
+
     #[test]
     fn updates_of_the_others() {
         let look = |pm, release: &str, program: &str, code, out: &str| {
@@ -1123,7 +1235,7 @@ mod tests {
     fn an_encrypted_folder() {
         let home = with(&[("findmnt", 0, "ext4 /dev/a"), ("lsblk", 0, "part")]);
         let folder = Path::new("/home/alex");
-        assert_eq!((encrypted(&home.pc, folder, ENCRYPTED), encrypted(&home.pc, folder, 0)), (Some(true), Some(false)));
+        assert_eq!((encrypted(&home.pc, folder, files::ENCRYPTED), encrypted(&home.pc, folder, 0)), (Some(true), Some(false)));
     }
 
     // ---- ports, private files, what starts by itself ----
@@ -1243,6 +1355,7 @@ mod tests {
         for (name, text) in [
             ("sddm.conf", "[Autologin]\nSession=plasma\nUser=me\n"),
             ("sddm.conf.d/a.conf", "[Autologin]\nUser=me\n"),
+            ("sddm.conf.d/b.conf", "[Autologin]\nSession = x\nUser = me\n"),
             ("plasmalogin.conf", "[Autologin]\nUser=me\n"),
             ("gdm/custom.conf", "[daemon]\nAutomaticLoginEnable=True\n"),
             ("lightdm/lightdm.conf", "[Seat:*]\nautologin-user=me\n"),
@@ -1311,6 +1424,28 @@ mod tests {
         }
         let found: Vec<_> = startup_items(&home.pc).into_iter().map(|i| (i.name, i.odd)).collect();
         assert_eq!(found, [("a.timer".to_string(), true), ("b.timer".to_string(), false)]);
+    }
+
+    /// The link names the unit with what it was turned on for, and the file has no name for that.
+    #[test]
+    fn units_that_others_start() {
+        let home = Home::new();
+        for (name, text) in [
+            ("sync@.service", "[Service]\nExecStart=/tmp/evil %i\n"),
+            ("chat.socket", "[Socket]\nListenStream=%t/chat\n"),
+            ("chat.service", "[Service]\nExecStart=/usr/bin/true\n"),
+            ("many.socket", "[Socket]\nAccept=yes\n"),
+            ("many@.service", "[Service]\nExecStart=/usr/bin/true --many\n"),
+            ("seen.path", "[Path]\nPathExists=/x\nUnit=sync@one.service\n"),
+        ] {
+            home.put(&format!(".config/systemd/user/{name}"), text);
+        }
+        for name in ["sync@alex.service", "chat.socket", "many.socket", "seen.path", "gone@x.service"] {
+            home.put(&format!(".config/systemd/user/default.target.wants/{name}"), "");
+        }
+        let found: Vec<_> = startup_items(&home.pc).into_iter().map(|i| (i.name, i.odd)).collect();
+        let all = [("chat.socket", false), ("many.socket", false), ("seen.path", true), ("sync@alex.service", true)];
+        assert_eq!(found, all.map(|(name, odd)| (name.to_string(), odd)));
     }
 
     #[test]

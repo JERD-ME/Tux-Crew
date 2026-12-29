@@ -28,9 +28,14 @@ impl Look {
 /// What all of it comes down to, from everything that was found. It stands above the rest.
 pub type Verdict = Box<dyn FnOnce(&[Report]) -> Option<Report> + Send>;
 
+/// Does it need a look?
+pub fn is_problem(report: &Report) -> bool {
+    matches!(report.status, Mark::Warn | Mark::Fail)
+}
+
 /// How many of them need a look.
 pub fn problems(found: &[Report]) -> usize {
-    found.iter().filter(|r| r.status == Mark::Warn).count()
+    found.iter().filter(|r| is_problem(r)).count()
 }
 
 /// "3 things to look at", or that there is nothing.
@@ -43,7 +48,7 @@ pub fn count(found: &[Report]) -> String {
 
 /// What needs a look comes first. Otherwise the order stays.
 pub fn worst_first(found: &mut [Report]) {
-    found.sort_by_key(|r| r.status != Mark::Warn);
+    found.sort_by_key(|r| (r.status != Mark::Fail, r.status != Mark::Warn));
 }
 
 #[cfg(test)]
@@ -58,5 +63,10 @@ mod tests {
         worst_first(&mut found);
         assert_eq!(found.iter().map(|r| r.title.as_str()).collect::<String>(), "bdac");
         assert_eq!(count(&found[2..]), "nothing needs your attention");
+        // a system without security updates is worse than a warning
+        found[3].status = Mark::Fail;
+        assert_eq!((problems(&found), count(&found[2..])), (3, "1 thing to look at".into()));
+        worst_first(&mut found);
+        assert_eq!(found.iter().map(|r| r.title.as_str()).collect::<String>(), "cbda");
     }
 }

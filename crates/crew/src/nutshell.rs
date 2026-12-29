@@ -27,9 +27,13 @@ pub(crate) fn window_managers() -> impl Iterator<Item = &'static str> {
 const SHELLS: [&str; 10] = ["bash", "zsh", "fish", "ksh", "mksh", "tcsh", "nu", "elvish", "xonsh", "pwsh"];
 
 /// The program of a window manager, how it is called, and whether it can be asked for its version.
-const MANAGERS: [(&str, &str, bool); 35] = [
+const MANAGERS: [(&str, &str, bool); 39] = [
     ("kwin_wayland", "KWin", true),
     ("kwin_x11", "KWin", true),
+    ("deepin-kwin_wayland", "Deepin KWin", false),
+    ("deepin-kwin_x11", "Deepin KWin", false),
+    ("ukui-kwin_wayland", "UKUI KWin", false),
+    ("ukui-kwin_x11", "UKUI KWin", false),
     ("gnome-shell", "Mutter", false),
     ("cinnamon", "Muffin", false),
     ("xfwm4", "Xfwm4", true),

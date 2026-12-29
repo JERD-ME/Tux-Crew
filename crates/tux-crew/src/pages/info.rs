@@ -486,7 +486,7 @@ impl Info {
             let report = hwinfo::report(&work.pc, &pages, secrets, &latest);
             files::write_whole(&path, report).map(|()| path).map_err(|e| reason(&e))
         };
-        bridge.aside(work, move |app, result| {
+        bridge.saves(work, move |app, result| {
             app.pages.info.said = match result.and_then(|r| r) {
                 Ok(path) => {
                     let hidden = if secrets { String::new() } else { tr!(". Serial numbers and addresses are hidden in it.") };

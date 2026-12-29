@@ -340,8 +340,14 @@ impl Password {
 
     /// Until the password is there, or how it ended without. Holds no lock meanwhile, and doesn't let runs pile up: when the next one is due, that
     /// one takes the steps over. since: when this run began.
-    pub fn wait(&mut self, steps: &BTreeSet<String>, plan: &Plan, since: f64, pause: &mut dyn FnMut(f64)) -> Outcome {
+    pub fn wait(&mut self, steps: &BTreeSet<String>, mut since: f64, pause: &mut dyn FnMut(f64)) -> Outcome {
+        let mut plan = schedule::whole_plan(&self.pc);
         loop {
+            // somebody can change the schedule meanwhile. What would have been due before that isn't
+            let now = schedule::whole_plan(&self.pc);
+            if now != plan {
+                (plan, since) = (now, self.pc.now());
+            }
             self.hear();
             match self.stage() {
                 Stage::Given => return Outcome::Given,

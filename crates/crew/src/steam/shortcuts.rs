@@ -104,7 +104,7 @@ fn alike(one: &[(Vec<u8>, Value)], other: &[(Vec<u8>, Value)]) -> bool {
 
 /// The numbers of all of them. None: it can't be read, or one has no number, and then nobody can say which folders are its own.
 pub fn numbers(file: &[u8]) -> Option<Vec<u32>> {
-    all_of(file)?.iter().map(|(fields, _)| number(fields)).collect()
+    all_of(file)?.iter().map(|(fields, _)| number(fields).filter(|number| *number != 0)).collect()
 }
 
 /// None: it is damaged, or of a kind that nobody here knows.
@@ -183,7 +183,8 @@ mod tests {
     fn the_same_program_twice_and_one_without_a_number() {
         let file = made(&[(5, "Twin", "", Some("-x")), (6, "Other", "", Some("-o")), (5, "Twin", "", None), (0, "None", "", Some("-n"))]);
         assert_eq!(read(&file).unwrap().iter().map(|one| one.number).collect::<Vec<_>>(), [5, 6, 5]);
-        assert_eq!((numbers(&file), numbers(b"x")), (Some(vec![5, 6, 5, 0]), None));
+        assert_eq!((numbers(&file), numbers(b"x")), (None, None));
+        assert_eq!(numbers(&made(&[(5, "Twin", "", None), (6, "Other", "", None)])), Some(vec![5, 6]));
         assert_eq!(numbers(b"\x00shortcuts\x00\x000\x00\x01AppName\x00Old\x00\x08\x08\x08"), None);
         let new = read(&changed(&file, &[(5, "-y".to_string())].into()).unwrap()).unwrap();
         assert_eq!(new.iter().map(|one| &one.options[..]).collect::<Vec<_>>(), ["-y", "-o", "-y"]);

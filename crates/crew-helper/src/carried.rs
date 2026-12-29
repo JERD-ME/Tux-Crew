@@ -13,7 +13,7 @@ use crate::helper::{Helper, Step, WRONG};
 use crate::newsources::{Keys, fetch, fingerprints, is_there};
 use crate::own::Own;
 use crate::pattern::is_name;
-use crate::sources::{APT, DNF, ROOM, ZYPPER, done, holding};
+use crate::sources::{APT, DNF, ROOM, ZYPPER, done, holding, says};
 use crate::updates::zypper_worked;
 
 const NO_SOURCE: &str = "Refused: that isn't a source.";
@@ -150,12 +150,23 @@ fn filled(h: &Helper, address: &str) -> Result<String, i32> {
     let major = version.split('.').next().unwrap_or_default();
     // on AlmaLinux 10.1, dnf takes "10" for it, and zypper takes "16.0" on Leap
     let version = if h.pm == Pm::Dnf { major } else { &version };
-    let words = [("releasever_major", major), ("releasever", version), ("basearch", std::env::consts::ARCH)];
-    let whole = words
-        .iter()
-        .fold(address.to_string(), |text, (word, value)| text.replace(&format!("${{{word}}}"), value).replace(&format!("${word}"), value));
-    if whole.contains('$') {
-        return h.end(ended::FAILED, format!("Nothing was set up: the address {address} has a word in it that isn't known here."));
+    let known = |word: &str| match word {
+        "releasever_major" => Some(major),
+        "releasever" => Some(version),
+        "basearch" => Some(std::env::consts::ARCH),
+        _ => None,
+    };
+    let mut parts = address.split('$');
+    let mut whole = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        let (word, rest) = match part.strip_prefix('{') {
+            Some(part) => part.split_once('}').unwrap_or_default(),
+            None => part.split_at(part.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(part.len())),
+        };
+        let Some(value) = known(word) else {
+            return h.end(ended::FAILED, format!("Nothing was set up: the address {address} has a word in it that isn't known here."));
+        };
+        whole.extend([value, rest]);
     }
     Ok(whole)
 }
@@ -169,7 +180,7 @@ fn load(h: &Helper, folder: &Own, keys: &[Key]) -> Result<Vec<(String, Vec<u8>)>
             Key::Address(address) => fetch(h, folder, &file, &filled(h, address)?)?,
             Key::Text(text) => done(h, folder.put(&file, 0o600, text))?,
         }
-        let prints = fingerprints(h, folder, &file);
+        let prints = fingerprints(h, folder, &file)?;
         if prints.is_empty() {
             return h.end(ended::FAILED, "Nothing was set up: what should be the key of this source isn't one.");
         }
@@ -178,10 +189,6 @@ fn load(h: &Helper, folder: &Own, keys: &[Key]) -> Result<Vec<(String, Vec<u8>)>
         found.push((file, bytes));
     }
     Ok(found)
-}
-
-fn armoured(key: &[u8]) -> bool {
-    key.trim_ascii_start().starts_with(b"-----BEGIN PGP")
 }
 
 /// What was written for a source, so that it can go again.
@@ -255,9 +262,23 @@ fn for_rpm(h: &Helper, source: &Carried, folder: &Own, keys: &[(String, Vec<u8>)
     let place = if source.tool == "dnf" { DNF } else { ZYPPER };
     let sources = done(h, Own::found(&h.pc, place))?;
     let files = holding(&sources, source.id);
-    if files.iter().any(|file| sources.read(file).is_ok_and(|text| text.contains(source.address))) {
-        h.say("There is a source of this name and with this address already.");
-        return Ok(());
+    // is there one like this in the file, and is it on?
+    let like = |file: &String| {
+        let text = sources.read(file).ok()?;
+        let said = says(&text, source.id);
+        let get = |what: &str| said.iter().rfind(|(key, _)| key.eq_ignore_ascii_case(what)).map(|(_, value)| *value);
+        let same = get(source.kind)?.split([',', ' ']).any(|address| address == source.address);
+        same.then(|| get("enabled").is_none_or(|on| ["1", "yes", "true", "on"].iter().any(|yes| on.eq_ignore_ascii_case(yes))))
+    };
+    match files.iter().find_map(like) {
+        Some(true) => {
+            h.say("There is a source of this name and with this address already.");
+            return Ok(());
+        }
+        Some(false) => {
+            return h.end(ended::FAILED, "Nothing was set up: there is already a source of this name and with this address, but it is turned off.");
+        }
+        None => {}
     }
     if !files.is_empty() || source.tool == "dnf" && is_there(h, source.id) {
         return h.end(ended::FAILED, "Nothing was set up: there is already a source of this name.");
@@ -292,7 +313,7 @@ fn for_rpm(h: &Helper, source: &Carried, folder: &Own, keys: &[(String, Vec<u8>)
 
 fn for_apt(h: &Helper, source: &Carried, keys: &[(String, Vec<u8>)], written: &mut Written) -> Step {
     let [(_, key)] = keys else { return h.end(WRONG, NO_SOURCE) };
-    let name = format!("tux-crew-{}.{}", source.id, if armoured(key) { "asc" } else { "gpg" });
+    let name = format!("tux-crew-{}.asc", source.id);
     let folder = done(h, Own::found(&h.pc, "/etc/apt").and_then(|apt| apt.found_folder("keyrings")))?;
     written.put_key(h, folder, &name, key, &[APT, "/etc/apt"])?;
     let text = source.stanza(&format!("{APT_KEYS}/{name}"));
@@ -328,7 +349,11 @@ mod tests {
         }
         b.tells(&["dnf", "rpm", "zypper", "apt-get"]);
         b.program("curl", "echo \"$*\" > \"$7\"");
-        b.program("gpg", &format!("printf 'pub:-:4096:1:1:1:::::::\\nfpr:::::::::{PRINT}:\\n'"));
+        // it finds the whole file fine
+        let script = format!(
+            "for f; do :; done; case \"$*\" in *import-export*) /usr/bin/cat \"$f\" ;; *) printf 'pub:-:4096:1:1:1:::::::\\nfpr:::::::::{PRINT}:\\n' ;; esac"
+        );
+        b.program("gpg", &script);
         let mut h = b.helper();
         h.pm = pm;
         (b, h)
@@ -360,6 +385,40 @@ mod tests {
         );
     }
 
+    /// rpm finds a key where gpg passes over it, so it only gets what gpg has seen.
+    #[test]
+    fn a_key_that_gpg_does_not_see() {
+        let (b, mut h) = on(Pm::Dnf);
+        let script = format!(
+            "for f; do :; done; case \"$*\" in *import-export*) /usr/bin/grep seen \"$f\" ;; *) printf 'pub:-:4096:1:1:1:::::::\\nfpr:::::::::{PRINT}:\\n' ;; esac"
+        );
+        b.program("gpg", &script);
+        b.program("rpm", "case \"$*\" in --import*) echo \"KEYS $(/usr/bin/cat \"$2\")\" ;; esac");
+        assert_eq!(h.act(&dnf(&format!("keytext={}", b64("the seen one\n -----BEGIN another\n")))), Ok(()));
+        let said = b.said();
+        assert!(said.contains("KEYS the seen one\n") && !said.contains("another"), "{said}");
+        assert_eq!(b.pc.read("/etc/pki/rpm-gpg/RPM-GPG-KEY-fine-0").as_deref(), Some("the seen one\n"));
+    }
+
+    #[test]
+    fn a_source_with_this_name() {
+        let (b, mut h) = on(Pm::Dnf);
+        let one = dnf("key=https://example.org/k");
+        let address = "https://example.org/$releasever/$basearch/";
+        for (file, says) in [
+            (format!("[fine]\nbaseurl={address}\nenabled=0\n"), "it is turned off"),
+            (format!("[fine]\nbaseurl={address}more\n"), "already a source of this name"),
+            (format!("[fine]\nbaseurl=https://example.com/\n[other] # mine\nbaseurl={address}\n"), "already a source of this name"),
+        ] {
+            b.pc.put("/etc/yum.repos.d/x.repo", &file);
+            assert_eq!(h.act(&one), Err(ended::FAILED), "{file}");
+            assert!(b.said().contains(says), "{file}");
+        }
+        b.pc.put("/etc/yum.repos.d/x.repo", format!("[fine]\nbaseurl={address}\n"));
+        assert_eq!(h.act(&one), Ok(()));
+        assert!(b.said().contains("with this address already"));
+    }
+
     #[test]
     fn a_key_that_came_along() {
         let (b, mut h) = on(Pm::Zypper);
@@ -379,16 +438,16 @@ mod tests {
         let one = format!(
             "add-source apt id=fine name={} uri=https://example.org/deb suites=stable parts=main,more arch=amd64 keytext={}",
             b64("F"),
-            b64("\u{99}k")
+            b64("k")
         );
         assert_eq!(h.act(&one), Ok(()));
-        let file = "Types: deb\nURIs: https://example.org/deb\nSuites: stable\nComponents: main more\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/tux-crew-fine.gpg\n";
+        let file = "Types: deb\nURIs: https://example.org/deb\nSuites: stable\nComponents: main more\nArchitectures: amd64\nSigned-By: /etc/apt/keyrings/tux-crew-fine.asc\n";
         assert_eq!(b.pc.read("/etc/apt/sources.list.d/fine.sources").as_deref(), Some(file));
-        assert_eq!(b.pc.read("/etc/apt/keyrings/tux-crew-fine.gpg").as_deref(), Some("\u{99}k"));
+        assert_eq!(b.pc.read("/etc/apt/keyrings/tux-crew-fine.asc").as_deref(), Some("k"));
         assert!(b.said().contains("RAN apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/fine.sources -o Dir::Etc::sourceparts=- "));
         b.pc.put("/etc/apt/sources.list.d/old.list", "deb x");
         assert_eq!(h.act(&one.replace("id=fine", "id=old")), Err(ended::FAILED));
-        assert!(b.pc.read("/etc/apt/keyrings/tux-crew-old.gpg").is_none());
+        assert!(b.pc.read("/etc/apt/keyrings/tux-crew-old.asc").is_none());
         // without parts, the suite has to be a folder
         assert_eq!(h.act(&one.replace("id=fine", "id=flat").replace("suites=stable parts=main,more", "suites=./")), Ok(()));
         assert_eq!(h.act(&one.replace("id=fine", "id=no").replace(" parts=main,more", "")), Err(WRONG));
@@ -400,6 +459,7 @@ mod tests {
         b.pc.put("/etc/os-release", "ID=fedora\nVERSION_ID=45\n");
         let arch = std::env::consts::ARCH;
         assert_eq!(filled(&h, "https://example.org/$releasever/$basearch/k"), Ok(format!("https://example.org/45/{arch}/k")));
+        assert_eq!(filled(&h, "https://example.org/$releasever_minor/k"), Err(ended::FAILED));
         assert_eq!(filled(&h, "https://example.org/$infra/k"), Err(ended::FAILED));
         assert!(b.said().contains("has a word in it that isn't known here"));
         b.pc.put("/etc/os-release", "ID=almalinux\nVERSION_ID=10.1\n");
@@ -416,7 +476,7 @@ mod tests {
         let one = |id: &str, key: &str| {
             format!("add-source apt id={id} name={} uri=https://example.org/deb suites=stable parts=main keytext={}", b64("F"), b64(key))
         };
-        let key = "/etc/apt/keyrings/tux-crew-fine.gpg";
+        let key = "/etc/apt/keyrings/tux-crew-fine.asc";
         assert_eq!(h.act(&one("fine", "k")), Ok(()));
         assert_eq!(h.act("source apt remove fine.sources"), Ok(()));
         assert_eq!(b.pc.read(key).as_deref(), Some("k"));

@@ -680,18 +680,30 @@ pub fn deleting(pc: &Pc, crashes: &[Crash], programs: Option<&BTreeSet<String>>)
     Fix { record, lost, group: String::new(), ..Fix::own("crash-records", title, note.join("\n"), job(|_, _| ended::DONE)) }
 }
 
-/// Afterwards: those whose files are really gone aren't shown any more. Says whether that is so for all of them.
-pub fn deleted(pc: &Pc, crashes: &[Crash], programs: Option<&BTreeSet<String>>) -> std::io::Result<bool> {
-    let (mut deleted, now) = (Deleted::load(pc), pc.now());
-    let mut left: BTreeSet<&str> = BTreeSet::new();
-    left.extend(crashes.iter().filter(|c| !c.file.is_empty() && pc.exists(&c.file)).map(|c| &c.name[..]));
-    let mine = |name: &&str| programs.is_none_or(|names| names.contains(*name));
-    let all_gone = !left.iter().any(mine);
+/// Those of these files that are there: the pictures of the memory, or the reports.
+pub fn files(pc: &Pc, crashes: &[Crash]) -> BTreeSet<String> {
+    crashes.iter().filter(|c| !c.file.is_empty() && pc.exists(&c.file)).map(|c| c.file.clone()).collect()
+}
+
+/// Afterwards: those that are really gone aren't shown any more. worked: the step did all of it. there: what `files` said before. Says whether
+/// that is so for all of them.
+pub fn deleted(pc: &Pc, crashes: &[Crash], programs: Option<&BTreeSet<String>>, worked: bool, there: &BTreeSet<String>) -> std::io::Result<bool> {
+    let (mut deleted, now, still) = (Deleted::load(pc), pc.now(), files(pc, crashes));
+    // when it didn't work, only what was there before and is gone now says that something was deleted
+    let stays = |c: &&Crash| still.contains(&c.file) || !worked && !there.contains(&c.file);
+    let left: BTreeSet<&str> = crashes.iter().filter(stays).map(|c| &c.name[..]).collect();
+    let mine = |name: &str| programs.is_none_or(|names| names.contains(name));
+    let all_gone = !left.iter().any(|name| mine(name));
+    // one that nobody has seen yet is newer than these. A thousandth of a second: numbers in a file can be rounded
+    let mut newest: BTreeMap<String, f64> = BTreeMap::new();
+    for c in crashes.iter().filter(|c| mine(&c.name) && !left.contains(&c.name[..])) {
+        let at = newest.entry(c.name.clone()).or_default();
+        *at = at.max(c.time + 0.001);
+    }
     if programs.is_none() && all_gone {
-        deleted = Deleted { all: now, programs: BTreeMap::new() };
+        deleted = Deleted { all: newest.into_values().fold(deleted.all, f64::max), programs: BTreeMap::new() };
     } else {
-        let gone = crashes.iter().map(|c| &c.name[..]).filter(|name| mine(name) && !left.contains(name));
-        deleted.programs.extend(gone.map(|name| (name.to_string(), now)));
+        deleted.programs.extend(newest);
     }
     deleted.programs.retain(|_, at| now - *at < f64::from(DAYS) * DAY); // older ones aren't looked at any more
     std::fs::create_dir_all(names::data(pc))?;
@@ -988,15 +1000,20 @@ Stack trace of thread 4243:
         assert!(fix.root && fix.title == "Delete the crash reports of foo", "{}", fix.title);
         assert!(fix.note.starts_with("  foo: 2 crashes\n1 file with a picture of the memory goes, 2 KB."), "{}", fix.note);
         assert!(fix.lost.starts_with("Nothing brings them back"));
-        assert!(!deleted(&pc, &seen.crashes, Some(&chosen)).unwrap()); // the file is still there: it didn't work
+        let there = files(&pc, &seen.crashes);
+        assert_eq!(there.len(), 1 + usize::from(pc.exists("/etc/passwd")));
+        assert!(!deleted(&pc, &seen.crashes, Some(&chosen), true, &there).unwrap()); // the file is still there: it didn't work
         assert_eq!(super::look(&pc).crashes.len(), 3);
         std::fs::remove_file(pc.path("/var/lib/systemd/coredump/core.foo.1000.a.7.1.zst")).unwrap();
-        assert!(deleted(&pc, &seen.crashes, Some(&chosen)).unwrap());
+        assert!(deleted(&pc, &seen.crashes, Some(&chosen), true, &there).unwrap());
         let after = super::look(&pc);
         assert_eq!(names_of(&after), ["bar"]);
         assert!(after.about.starts_with("1 crash of 1 program in the last 30 days. 2 that you have deleted aren't counted."), "{}", after.about);
         // a new one is there again
-        assert!(!Deleted::load(&pc).has(&Crash::new("foo", "", None, NOW + 5.0, "", vec![])));
+        let newest = seen.crashes.iter().filter(|c| c.name == "foo").map(|c| c.time).fold(0.0, f64::max);
+        assert!(newest + 1.0 < NOW);
+        // also when that was before the others were deleted: nobody has seen it, and its file is still there
+        assert!(!Deleted::load(&pc).has(&Crash::new("foo", "", None, newest + 1.0, "", vec![])));
         assert_eq!((records(&pc, 7, false).crashes.len(), records(&pc, 7, false).deleted), (1, 2));
     }
 
@@ -1030,12 +1047,33 @@ Stack trace of thread 4243:
         assert!(told(&fix) == "all" && fix.note.contains("those of other accounts"));
         std::fs::remove_dir_all(pc.path("/var/lib/systemd")).unwrap();
         // the never-touch list can keep one folder: what is gone from another one still counts
-        assert!(!deleted(&pc, &seen.crashes, None).unwrap() || pc.exists("/etc/passwd"));
+        let there = files(&pc, &seen.crashes);
+        assert!(!deleted(&pc, &seen.crashes, None, true, &there).unwrap() || pc.exists("/etc/passwd"));
         assert!(super::look(&pc).crashes.iter().all(|c| c.name == "bar"));
         std::fs::remove_file(pc.path("/etc/passwd")).unwrap();
-        assert!(deleted(&pc, &seen.crashes, None).unwrap());
+        assert!(deleted(&pc, &seen.crashes, None, true, &there).unwrap());
         assert!(super::look(&pc).crashes.is_empty());
         assert!(!deleting(&pc, &[], None).root);
+    }
+
+    /// The window for the password was closed, or the helper left something where it is.
+    #[test]
+    fn a_step_that_did_not_work() {
+        let (pc, _folder) = with_crashes();
+        let crash = |name: &str, time: f64, file: &str| Crash { file: file.into(), ..Crash::new(name, "", None, time, "", vec![]) };
+        let (one, two) = ("/var/lib/systemd/coredump/one", "/var/lib/systemd/coredump/two");
+        [one, two].iter().for_each(|file| drop(pc.put(file, "x")));
+        // the file of the first one was gone before
+        let all = [crash("log", NOW - 9.0, ""), crash("old", NOW - 8.0, "/var/lib/systemd/coredump/gone"), crash("one", NOW - 7.0, one)];
+        let all = [&all[..], &[crash("two", NOW - 6.0, two), crash("two", NOW - 5.0, "")]].concat();
+        let there = files(&pc, &all);
+        assert!(!deleted(&pc, &all, None, false, &there).unwrap());
+        let hidden = |pc: &Pc| all.iter().filter(|c| Deleted::load(pc).has(c)).map(|c| c.name.clone()).collect::<Vec<_>>();
+        assert_eq!(hidden(&pc), Vec::<String>::new());
+        // it did a part of it
+        [one, two].iter().for_each(|file| std::fs::remove_file(pc.path(file)).unwrap());
+        assert!(!deleted(&pc, &all, None, false, &there).unwrap());
+        assert_eq!(hidden(&pc), ["one"]);
     }
 
     #[test]

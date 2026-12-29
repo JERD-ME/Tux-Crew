@@ -18,7 +18,7 @@ use crate::{files, saves, tr};
 pub struct Around {
     pub blocks: Vec<Block>,
     guard: Result<Guard, Unreadable>,
-    backups: Vec<Backup>,
+    backups: Result<Vec<Backup>, String>,
 }
 
 /// What is on a drive, and what to know about it.
@@ -39,7 +39,7 @@ impl Around {
 
     /// blocks: all drives, when they were just read.
     pub fn with(pc: &Pc, blocks: Vec<Block>) -> Around {
-        Around { blocks, guard: keep::guard(pc), backups: copies::load(pc).unwrap_or_default() }
+        Around { blocks, guard: keep::guard(pc), backups: copies::load(pc) }
     }
 
     pub fn block(&self, name: &str) -> Option<&Block> {
@@ -62,7 +62,10 @@ impl Around {
         let on_it = |path: &Path| places.iter().any(|place| pc.shown(&files::real_path(path)).starts_with(place));
         let could = |path: &Path| disk::is_away(pc, &pc.shown(path)) && disk::could_have(pc, shut, &pc.shown(path));
         let mut cautions = vec![];
-        for backup in &self.backups {
+        if let Err(why) = &self.backups {
+            cautions.push(tr!("Nobody can say whether a backup of yours is on it: {why}", why));
+        }
+        for backup in self.backups.iter().flatten() {
             match &backup.to {
                 Place::Folder(to) if on_it(to) => cautions.push(tr!("Your backup \"{name}\" is on it.", name = backup.name)),
                 Place::Folder(to) if could(to) => {
@@ -167,9 +170,13 @@ pub fn kinds(pc: &Pc) -> Vec<(String, String)> {
 pub fn wrong_name(kind: &str, label: &str) -> Option<String> {
     let longest = MAKES.iter().find(|(one, ..)| *one == kind).map_or(0, |(.., longest)| *longest);
     if label.len() > longest {
-        return Some(tr!("The name is too long. With {kind}, it can have {n} letters.", kind, n = longest));
+        return Some(too_long(kind, longest));
     }
     (!disk::takes_name(kind, label)).then(|| tr!("The name can't have a slash in it, or start with a hyphen or a blank."))
+}
+
+pub fn too_long(kind: &str, longest: usize) -> String {
+    tr!("The name is too long. With {kind}, it can have {n} letters.", kind, n = longest)
 }
 
 /// What goes with these, for the second question.
@@ -228,6 +235,17 @@ mod tests {
         assert!(around.target(&pc, "sdx").is_none());
         let fix = step("x y".into(), "Erase".into(), "note".into(), &[&free[0], &free[1]]);
         assert!(fix.twice && fix.root && fix.lost.starts_with("These drives are erased"));
+    }
+
+    /// Then nobody warns of a backup that is on it.
+    #[test]
+    fn a_list_of_backups_that_cant_be_read() {
+        let (_home, pc) = pc();
+        let folder = crew_base::names::config(&pc);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("backups.json"), "[").unwrap();
+        let target = Around::of(&pc).free(&pc, false).remove(0);
+        assert!(target.about.cautions.iter().any(|line| line.starts_with("Nobody can say whether a backup")), "{:?}", target.about);
     }
 
     #[test]

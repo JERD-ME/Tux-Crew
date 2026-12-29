@@ -15,7 +15,7 @@ use crew::step::{Fix, ended};
 use crew::system::Pm;
 use crew::text::{capital, human, printable};
 use crew::uninstall::{self, Item, Left, What};
-use crew::{restore, tr};
+use crew::{leftovers, restore, tr};
 use egui::{Id, Role, Ui, WidgetInfo};
 
 use super::{Page, around, nothing_fits, rescan};
@@ -647,8 +647,8 @@ fn ask_all(app: &mut App, plan: Plan) {
                 "Settings, work, saves and sign-ins, also found by the name. If they stay, the app is as it was if you ever install it again. Deleted, they can't be brought back."
             ));
         }
-        if x.path.join("steamapps").is_dir() {
-            ask = ask.warn(tr!("The installed games are in it, and what they have saved in Proton's folders, which often is nowhere else."));
+        if leftovers::holds_games(&x.path) {
+            ask = ask.warn(leftovers::about_games());
         }
         questions.push_back((ask.part(format!("  {}", row(&x))), vec![x]));
     }

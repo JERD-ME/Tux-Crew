@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crew_base::installs::Collection;
+use crew_base::text::printable;
 use crew_base::typed::without_passwords;
 use crew_base::{base64, system};
 use serde_json::{Value, json};
@@ -32,16 +33,19 @@ pub enum Why {
     Extra,
     /// Its address names the version of the system, and here is another one.
     Version,
+    /// Somebody has written into its file what may come from there.
+    Limits,
     Other,
 }
 
-const WHYS: [(Why, &str); 7] = [
+const WHYS: [(Why, &str); 8] = [
     (Why::Password, "password"),
     (Why::Key, "key"),
     (Why::Address, "address"),
     (Why::Unsigned, "unsigned"),
     (Why::Extra, "extra"),
     (Why::Version, "version"),
+    (Why::Limits, "limits"),
     (Why::Other, "other"),
 ];
 
@@ -54,6 +58,7 @@ impl Why {
             Why::Unsigned => tr!("its packages aren't signed, so nobody can check them"),
             Why::Extra => tr!("it belongs to the distribution, which doesn't turn it on by itself"),
             Why::Version => tr!("its address is for another version of the system"),
+            Why::Limits => tr!("its file says which packages may come from there, or before which others, and this list doesn't keep that"),
             Why::Other => tr!("the app doesn't know how"),
         }
     }
@@ -83,7 +88,7 @@ impl Place {
 
     /// None: that can't be one. The admin helper looks at every word again.
     pub fn read(all: &Value) -> Option<Place> {
-        let text = |key: &str| all[key].as_str().filter(|text| text.len() <= 1000 && !text.chars().any(char::is_control)).map(String::from);
+        let text = |key: &str| all[key].as_str().filter(|text| text.len() <= 1000 && printable(text, 1000) == **text).map(String::from);
         let tool = TOOLS.into_iter().find(|tool| all["tool"] == tool.word())?;
         let how = match all["how"].as_array() {
             Some(words) => {
@@ -98,6 +103,18 @@ impl Place {
 
     pub fn collection(&self) -> Option<Collection> {
         self.how.as_ref().ok().filter(|words| words.len() == 1).and_then(|words| Collection::of(&words[0]))
+    }
+
+    /// The address that is set up. The list has it twice, and somebody can have changed only one of them. In `address`, dnf has put in the version.
+    pub fn target(&self) -> &str {
+        let of = |word: &'_ String| ["baseurl=", "metalink=", "mirrorlist=", "uri="].iter().any(|kind| word.starts_with(kind));
+        let told = self.how.iter().flatten().find(|word| of(word)).and_then(|word| word.split_once('='));
+        told.map_or(&self.address, |(_, address)| address)
+    }
+
+    /// Did a key of it come along in the file?
+    pub fn brings_key(&self) -> bool {
+        self.how.iter().flatten().any(|word| word.starts_with("keytext="))
     }
 
     /// The addresses of its keys. A key that came along in the file has none.
@@ -138,7 +155,7 @@ impl Place {
 
     /// For another version of the system and another kind of processor.
     pub fn moved(mut self, old: &Home, new: &Home) -> Place {
-        if self.how.is_ok() && self.collection().is_none() && self.tool != Tool::Apt && is_for(&self.address, &old.version, &new.version) {
+        if self.how.is_ok() && self.collection().is_none() && self.tool != Tool::Apt && is_for(self.target(), &old.version, &new.version) {
             self.how = Err(Why::Version);
         }
         let suite = |suite: &str| match suite.strip_prefix(&old.codename) {
@@ -293,6 +310,10 @@ fn words_of(pc: &Pc, tool: Tool, said: &HashMap<String, String>, checked: bool, 
     let get = |key: &str| said.get(key).map(String::as_str).unwrap_or_default();
     if ["username", "password", "sslclientcert", "sslclientkey", "proxy_password"].iter().any(|key| !get(key).is_empty()) {
         return Err(Why::Password);
+    }
+    let limited = ["includepkgs", "excludepkgs", "exclude"].iter().any(|key| !get(key).is_empty());
+    if limited || !["", "99"].contains(&get("priority")) {
+        return Err(Why::Limits);
     }
     let first = |text: &str| text.split([' ', ',']).find(|word| !word.is_empty()).map(String::from);
     let (kind, address) = ["baseurl", "metalink", "mirrorlist"].into_iter().find_map(|kind| Some((kind, first(get(kind))?))).ok_or(Why::Other)?;
@@ -473,6 +494,9 @@ mod tests {
             ("loose", "baseurl=https://example.org/7\ngpgcheck=0"),
             ("keyless", "baseurl=https://example.org/8\ngpgcheck=1"),
             ("gone", "baseurl=https://example.org/9\ngpgcheck=1\ngpgkey=file:///nowhere"),
+            ("limited", "baseurl=https://example.org/12\ngpgcheck=1\nincludepkgs=only-this\ngpgkey=https://example.org/k"),
+            ("later", "baseurl=https://example.org/13\ngpgcheck=1\npriority=120\ngpgkey=https://example.org/k"),
+            ("usual", "baseurl=https://example.org/14\ngpgcheck=1\npriority=99\ngpgkey=https://example.org/k"),
         ];
         let text: String = some.iter().map(|(id, said)| format!("[{id}]\nname=The {id}\n{said}\n\n")).collect();
         pc.put("/etc/yum.repos.d/all.repo", format!("{own}\n{text}[off]\nname=Off\nbaseurl=https://example.org/off\nenabled=0\n"));
@@ -493,6 +517,8 @@ mod tests {
             ["secret", "secret2", "open", "loose", "keyless", "gone"].map(|id| of(id).how.clone().unwrap_err()),
             [Why::Password, Why::Password, Why::Address, Why::Unsigned, Why::Key, Why::Key]
         );
+        assert_eq!((&of("limited").how, &of("later").how), (&Err(Why::Limits), &Err(Why::Limits)));
+        assert!(of("usual").how.is_ok());
         assert_eq!(["token", "token2", "disk"].map(|id| of(id).how.clone().unwrap_err()), [Why::Password, Why::Password, Why::Address]);
         assert_eq!((&of("token").address[..], &of("disk").address[..]), ("https://example.org/?token=…", "file://~/repo"));
         assert!(found.iter().all(|place| !place.written().to_string().contains("token=word")));
@@ -551,6 +577,11 @@ mod tests {
         let place = Place { tool: Tool::Zypper, id: "a".into(), name: "A".into(), address: "https://example.org/15.6/".into(), how };
         assert_eq!(place.clone().moved(&home("15.6"), &home("16.0")).how, Err(Why::Version));
         assert_eq!(place.clone().moved(&home("15.6"), &home("15.6")), place);
+        // dnf has put the version into the address, but its file has a word for it
+        let how = Ok(vec!["baseurl=https://example.org/$releasever/".into(), "key=https://example.org/k".into()]);
+        let place = Place { tool: Tool::Dnf, address: "https://example.org/45/".into(), how, ..place };
+        assert_eq!(place.clone().moved(&home("45"), &home("46")), place);
+        assert_eq!(place.target(), "https://example.org/$releasever/");
     }
 
     #[test]
@@ -617,6 +648,8 @@ mod tests {
             ("id", json!("a b")),
             ("id", json!("")),
             ("name", json!("a\nb")),
+            ("name", json!("a\u{202e}b")),
+            ("address", json!("https://example.org/\u{202e}b")),
             ("how", json!(["a b"])),
             ("how", json!([])),
             ("how", json!([1])),

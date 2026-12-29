@@ -138,6 +138,9 @@ impl Store {
             "yarn" => tr!(
                 "What it has downloaded before. Projects of Yarn 2 and newer can run right out of this folder, and then they don't work until \"yarn install\" was run there again."
             ),
+            "pnpm" => tr!(
+                "What it has downloaded before. Projects can be set up to run right out of this folder, and then they don't work until \"pnpm install\" was run there again."
+            ),
             _ => tr!("What it has downloaded or built before. It gets that again when a project needs it, which takes time and data."),
         };
         Choice {
@@ -277,11 +280,15 @@ pub fn made(pc: &Pc, path: &Path) -> Option<Made> {
 }
 
 /// Endings of what a build writes into its folder. All others can be the user's: what they write and collect, and what a program has made that was
-/// started there, such as the results of a simulation. A number is the version of a library.
+/// started there, such as the results of a simulation.
 const BUILT: &str = " a cmake dll dwo dylib elf exe exp gch gcda gcno gmo gresource hex ilk includecache ko la lib lo make map marks mo ninja o obj pc pch pdb \
-    qm res rsp so stamp symbols typelib ";
+    qm rsp so stamp symbols typelib ";
 /// What these tools write into a build, wherever in it.
-const WRITTEN: [&str; 7] = [
+const WRITTEN: [&str; 11] = [
+    "Makefile",
+    ".ninja_log",
+    ".ninja_deps",
+    ".ninja_lock",
     "CMakeCache.txt",
     "TargetDirectories.txt",
     "CMakeRuleHashes.txt",
@@ -319,10 +326,15 @@ fn has_company(pc: &Pc, path: &Path, kind: Made) -> bool {
         if WRITTEN.contains(&&name[..]) {
             return false;
         }
-        let built = |end: String| end.bytes().all(|b| b.is_ascii_digit()) || BUILT.split_whitespace().any(|one| one == end);
-        let other = file.extension().is_some_and(|end| !built(end.to_string_lossy().to_lowercase()));
+        let built = match file.extension().map(|end| end.to_string_lossy().to_lowercase()) {
+            // the version of a library
+            Some(end) if end.bytes().all(|b| b.is_ascii_digit()) => name.contains(".so."),
+            Some(end) => BUILT.split_whitespace().any(|one| one == end),
+            // a program. What one has written often has no ending, either
+            None => crate::files::content(&file, 4).is_some_and(|head| head == b"\x7fELF"),
+        };
         // some file systems only keep whole seconds
-        st.mtime < first - 2.0 || other
+        st.mtime < first - 2.0 || !built
     })
 }
 
@@ -535,7 +547,7 @@ mod tests {
     use crate::cleanup::made_up::{Home, act, list};
 
     fn big(home: &Home, name: &str) {
-        home.put(name, vec![7u8; 2 << 20]);
+        home.put(name, [b"\x7fELF".to_vec(), vec![7u8; 2 << 20]].concat());
     }
 
     fn titles(found: &Found) -> Vec<String> {
@@ -697,13 +709,14 @@ mod tests {
         let found = look(&home.pc, &|| false).unwrap();
         assert_eq!(titles(&found), ["~/code/c/out (CMake)"]);
         // what a program has made that was started there
-        for result in ["result.h5", "data.sqlite", "out.json", "x.xyz"] {
+        for result in ["result.h5", "data.sqlite", "out.json", "x.xyz", "results", "dump.5000", "density.0001", "beam.res"] {
             let file = home.put(&format!("code/c/out/runs/{result}"), "x");
             let found = look(&home.pc, &|| false).unwrap();
             assert_eq!((titles(&found), found.kept), (vec![], 3), "{result}");
             fs::remove_file(file).unwrap();
         }
-        ["libx.so.1.2", "a.o", "b.a", "tests/run"].iter().for_each(|name| drop(home.put(&format!("code/c/out/{name}"), "x")));
+        ["libx.so.1.2", "a.o", "b.a", ".ninja_log"].iter().for_each(|name| drop(home.put(&format!("code/c/out/{name}"), "x")));
+        home.put("code/c/out/tests/run", b"\x7fELF2");
         assert_eq!(titles(&look(&home.pc, &|| false).unwrap()), ["~/code/c/out (CMake)"]);
         // somebody has put something there since
         home.put("code/c/out/notes.md", "x");

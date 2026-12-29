@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::cleanup::{DAY, Id, Stat, shown};
 use crate::files::real_path;
 use crate::pc::{Emit, Pc, Stopper, in_folder};
-use crate::step::{Fix, ended};
+use crate::step::{Closing, Fix, ended};
 use crate::text::{printable, reason};
 use crate::{keep, names, odd, tr, trn};
 
@@ -59,7 +59,8 @@ pub fn scanner(pc: &Pc) -> Option<Scanner> {
 pub fn command(scanner: Scanner, paths: &[PathBuf]) -> Vec<OsString> {
     let words: &[&str] = match scanner {
         Scanner::Service => &["clamdscan", "--fdpass", "--multiscan", "--stdout", "--no-summary", "--"],
-        Scanner::Program => &["clamscan", "-r", "--stdout", "--no-summary", "--alert-exceeds-max=yes", "--"],
+        // it leaves out what is more than 15 folders deep without a word, unless it gets another limit
+        Scanner::Program => &["clamscan", "-r", "--max-dir-recursion=1000", "--stdout", "--no-summary", "--alert-exceeds-max=yes", "--"],
     };
     words.iter().map(OsString::from).chain(paths.iter().map(OsString::from)).collect()
 }
@@ -218,6 +219,8 @@ impl Scan {
                 self.refused += 1;
                 say(line, emit);
             }
+        } else if line.starts_with(b"WARNING: ") && line.ends_with(b"recursion limit reached") {
+            self.partly = true; // the service has a limit of its own for how deep it goes
         } else if self.is_message(line) {
             say(line, emit);
         } else if !line.trim_ascii().is_empty() && self.strange.len() < 3 && !line.starts_with(b"LibClamAV Warning") && !line.starts_with(b"WARNING")
@@ -624,7 +627,7 @@ pub fn can_update(pc: &Pc) -> bool {
 pub fn update() -> Fix {
     let note = tr!("ClamAV loads what has been added since the last time. The first time, these are some hundred megabytes.");
     let fix = Fix::admin("virus-update", tr!("Renew the list of known viruses"), note);
-    Fix { record: "tool".into(), group: String::new(), ..fix }
+    Fix { record: "tool".into(), group: String::new(), closing: Closing::Stops, ..fix }
 }
 
 #[cfg(test)]
@@ -798,6 +801,18 @@ mod tests {
         );
         assert_eq!(work("echo '/x: Access denied. ERROR'; echo '/y: Access denied. ERROR'; exit 2").0, ended::FAILED);
         assert_eq!(work("echo 'ERROR: Could not connect to clamd'; exit 2").0, ended::FAILED);
+    }
+
+    /// ClamAV leaves out what is more than some folders deep. The program does that without a word, unless it gets another limit.
+    #[test]
+    fn folders_that_are_deep() {
+        let words = command(Scanner::Program, &["/x".into()]);
+        assert!(words.iter().any(|word| word.to_string_lossy().starts_with("--max-dir-recursion=")), "{words:?}");
+        let home = Home::new();
+        let mut scan = Scan::new(Scanner::Service, &["/x".into()]);
+        let script = "echo 'WARNING: Directory recursion limit reached'; exit 0";
+        assert_eq!(scan.work(&with(&home, "clamdscan", script), &mut vec![]), 0);
+        assert!(!scan.has_looked_at(Path::new("/x/a")) && scan.words().contains("weren't looked at"), "{}", scan.words());
     }
 
     #[test]

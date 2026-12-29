@@ -297,7 +297,7 @@ impl Inside {
             *rows = rows.iter().map(|row| next(*row)).collect();
         }
         self.styles = self.styles.iter().map(|(row, style)| (next(*row), *style)).collect();
-        self.row += 1;
+        self.row += usize::from(self.row >= at);
         self.floor += usize::from(self.floor >= at);
         if let Some(top) = self.top {
             self.top = Some(top + 1);
@@ -605,6 +605,16 @@ mod tests {
         w.screen.note("note", Style::Plain);
         w.feed("\x1b[1A\r\x1b[0Jbar 2%\nbar 2%");
         assert_eq!(w.lines, ["a", "note", "bar 2%", "bar 2%"]);
+    }
+
+    /// The display goes up to draw again, and only then the note comes.
+    #[test]
+    fn a_note_in_the_middle_of_a_progress() {
+        let mut w = Window::default();
+        w.feed("start\na 0%\nb 0%\n\x1b[?25l\x1b[2A");
+        w.screen.note("note", Style::Plain);
+        w.feed("a 9%\nb 9%\n");
+        assert_eq!(w.lines.iter().filter(|l| !l.is_empty()).collect::<Vec<_>>(), ["start", "a 9%", "b 9%", "note"]);
     }
 
     #[test]

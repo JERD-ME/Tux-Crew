@@ -286,10 +286,12 @@ fn empty(h: &mut Helper, key: &str, all: &[&str]) -> Step {
     for path in paths(all).into_iter().filter(|p| shown.contains(p)) {
         let Ok(folder) = Folder::open(&h.pc, &path) else { continue };
         if h.spare(&[&path]).is_err() {
+            end = Err(ended::KEPT);
             continue;
         }
         if mounts.iter().any(|m| m.place != path && m.place.starts_with(&path)) {
             h.say(format!("Left alone: something is mounted in {}.", path.display()));
+            end = Err(ended::PARTLY);
             continue;
         }
         let mut tally = Tally::default();
@@ -556,7 +558,8 @@ pub fn older_logs(h: &mut Helper, words: &[&str]) -> Step {
 
 // ---------- old versions of snaps ---------------------------------------------------
 
-/// Name and revision of each version that another one has replaced. An app that is turned off has "disabled" on its only version, too.
+/// Name and revision of each version that a newer one has replaced. An app that is turned off has "disabled" on its only version, too, and after a
+/// way back to an older version, the newer one has it.
 fn old_snaps(h: &Helper) -> Result<Vec<(String, String)>, i32> {
     let mut on = BTreeMap::new();
     let mut old = vec![];
@@ -570,12 +573,13 @@ fn old_snaps(h: &Helper) -> Result<Vec<(String, String)>, i32> {
         if notes.split(',').any(|n| n == "disabled") {
             old.push((name.to_string(), revision.to_string()));
         } else {
-            on.insert(name.to_string(), ());
+            on.insert(name.to_string(), revision.to_string());
         }
     }
-    let number = |r: &str| r.strip_prefix('x').unwrap_or(r).parse::<u32>().is_ok();
+    let number = |r: &str| r.strip_prefix('x').unwrap_or(r).parse::<u32>().ok();
+    let is_older = |name: &str, one: &str| on.get(name).is_some_and(|now| number(one).zip(number(now)).is_some_and(|(one, now)| one < now));
     let mut list = vec![];
-    for (name, revision) in old.into_iter().filter(|(name, revision)| on.contains_key(name) && is_snap(name) && number(revision)) {
+    for (name, revision) in old.into_iter().filter(|(name, revision)| is_snap(name) && is_older(name, revision)) {
         if !h.keeps_snap(&name)? {
             list.push((name, revision));
         }
@@ -848,7 +852,7 @@ mod tests {
         assert_eq!((h.act("preview-tmp"), h.act("tmp"), there(&b, "/tmp")), (Ok(()), Ok(()), vec!["build root".to_string()]));
         assert!(b.pc.exists("/tmp/build root/home/letter"));
         b.said();
-        assert_eq!((h.act("preview-crash-files"), h.act("crash-files")), (Ok(()), Ok(())));
+        assert_eq!((h.act("preview-crash-files"), h.act("crash-files")), (Ok(()), Err(ended::PARTLY)));
         assert!(b.pc.exists("/var/crash/in/letter") && b.said().ends_with("Left alone: something is mounted in /var/crash.\n"));
     }
 
@@ -882,7 +886,7 @@ mod tests {
         put(&b, &["/var/lib/systemd/coredump/new"]);
         h.never = Never::read(&words(&["f/var/crash/a"]));
         b.said();
-        assert_eq!(h.act("crash-files"), Ok(()));
+        assert_eq!(h.act("crash-files"), Err(ended::KEPT));
         assert_eq!(b.said(), "/var/crash stays: it is on your never-touch list, or a part of it is.\n");
         assert!(b.pc.exists("/var/crash/a") && b.pc.exists("/var/lib/systemd/coredump/new"));
         assert_eq!((h.act("preview-crash-files"), b.said()), (Ok(()), "/var/lib/systemd/coredump  8.0KB\n".into()));
@@ -1043,13 +1047,14 @@ mod tests {
     #[test]
     fn an_app_that_is_turned_off_stays() {
         let b = Bench::new();
-        let rows = "gimp 2.10 400 latest/stable x disabled\\ngimp 2.10 412 latest/stable x -\\nobsidian 1.5 26 latest/stable x disabled,classic\\n\
+        // of inkscape, the older one is in use again
+        let rows = "inkscape 1 40 latest/stable x -\\ninkscape 1 41 latest/stable x disabled\\ninkscape 1 39 latest/stable x disabled\\ngimp 2.10 400 latest/stable x disabled\\ngimp 2.10 412 latest/stable x -\\nobsidian 1.5 26 latest/stable x disabled,classic\\n\
                     obsidian 1.5 27 latest/stable x disabled,classic\\nslack 4 9 latest/stable x classic\\nslack 4 8 latest/stable x disabled\\n-x 1 1 a b disabled\\n-x 1 2 a b -\\n";
         b.program("snap", &format!("[ \"$1\" = list ] && printf 'Name Version Rev Tracking Publisher Notes\\n{rows}' || echo \"RAN $*\""));
         let mut h = b.helper();
-        assert_eq!((h.act("preview-snap-old"), b.said()), (Ok(()), "gimp 400\nslack 8\n".into()));
+        assert_eq!((h.act("preview-snap-old"), b.said()), (Ok(()), "inkscape 39\ngimp 400\nslack 8\n".into()));
         h.never = Never::read(&words(&["pslack"]));
-        assert_eq!((h.act("snap-old"), b.said()), (Ok(()), "RAN remove --revision=400 gimp\n".into()));
+        assert_eq!((h.act("snap-old"), b.said()), (Ok(()), "RAN remove --revision=39 inkscape\nRAN remove --revision=400 gimp\n".into()));
     }
 
     #[test]

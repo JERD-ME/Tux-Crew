@@ -178,10 +178,10 @@ fn iec(bytes: u64) -> String {
 }
 
 impl Helper {
-    /// What df says about the disk of the system, in bytes.
-    fn df(&self, what: &str) -> u64 {
+    /// What df says about the disk of the system, in bytes. None: it gives no answer.
+    fn df(&self, what: &str) -> Option<u64> {
         let said = self.ask(&["df", "-B1", &format!("--output={what}"), &self.pc.path("/").to_string_lossy()]);
-        said.lines().last().and_then(|line| line.trim().parse().ok()).unwrap_or(0)
+        said.lines().last().and_then(|line| line.trim().parse().ok()).filter(|_| said.worked())
     }
 
     /// btrfs only counts what it has written down.
@@ -189,7 +189,7 @@ impl Helper {
         self.ask(&["sync", "-f", &self.pc.path("/").to_string_lossy()]);
     }
 
-    fn free_space(&self) -> u64 {
+    fn free_space(&self) -> Option<u64> {
         self.write_down();
         self.df("avail")
     }
@@ -290,8 +290,10 @@ fn too_many(all: Vec<Point>, new: &str, limit: &str) -> Vec<Point> {
 
 /// A snapshot takes no space at first, and then keeps everything that is changed or deleted later.
 fn make_room(h: &Helper, clear: bool) -> Step {
-    let need = (h.df("size") / 10).clamp(3 * GIB, 20 * GIB);
-    let mut free = h.free_space();
+    let (Some(size), Some(mut free)) = (h.df("size"), h.free_space()) else {
+        return h.end(ended::FAILED, "Needs you: no restore point was made, because the PC doesn't say how much room is left on the system disk.");
+    };
+    let need = (size / 10).clamp(3 * GIB, 20 * GIB);
     let mut old = points(&h.pc, "auto");
     old.pop(); // the newest one stays
     if clear && free < need && !old.is_empty() {
@@ -302,7 +304,7 @@ fn make_room(h: &Helper, clear: bool) -> Step {
         // the kernel frees the space in the background, and counts it as free only after writing that down
         h.write_down();
         h.ask_how(&["btrfs", "subvolume", "sync", &h.pc.path("/").to_string_lossy()], How { limit: 120.0, ..How::default() });
-        free = h.free_space();
+        free = h.free_space().unwrap_or(0);
     }
     if free < need {
         let text = format!("Needs you: no restore point was made, because the system disk has only {} free and it needs {}", iec(free), iec(need));
@@ -491,6 +493,16 @@ mod tests {
 
     fn left(b: &Bench, place: usize) -> Vec<String> {
         b.pc.list(PLACES[place]).iter().map(|p| p.file_name().unwrap().to_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn a_disk_that_doesnt_say_how_full_it_is() {
+        let b = bench(100, 500);
+        put(&b, 0, &[AUTO, "20200102-000000-auto", "20200103-000000-auto"]);
+        b.program("df", "echo 'df: no answer' >&2; exit 1");
+        assert_eq!(b.helper().act("restore-point auto"), Err(ended::FAILED));
+        assert!(b.said().contains("how much room is left"));
+        assert_eq!(left(&b, 0).len(), 3);
     }
 
     fn day(ago: f64) -> String {

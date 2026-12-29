@@ -12,7 +12,7 @@ pub const HIDDEN: &str = "(hidden)";
 
 /// Patterns, and what is written instead: "$1" is what stays.
 static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
-    const PATTERNS: [(&str, &str); 24] = [
+    const PATTERNS: [(&str, &str); 25] = [
         // UUID
         (r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b", "(hidden)"),
         // Network adapters that are named after their address
@@ -37,6 +37,8 @@ static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         // And the sign-in for their disk
         (r"(?i)(passw(?:or)?d=)\S+", "${1}(hidden)"),
         (r"(?i)(username=)\S+", "${1}(hidden)"),
+        // Drives of a server: the name often has a serial number in it, and what the user calls it
+        (r"\b(?:iqn|eui|naa)\.[^\s,\]]+", "(hidden)"),
         // Speakers in the network
         (r"(\braop_sink\.)\S+", "${1}(hidden)"),
         (r"(\btunnel\.)\S+", "${1}(hidden)"),

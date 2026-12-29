@@ -22,7 +22,7 @@ use crate::names;
 use crate::pc::{Pc, in_folder};
 use crate::system::has_systemd;
 use crate::text::reason;
-use crate::tr;
+use crate::{timers, tr};
 
 const SECOND: f64 = 1_000_000.0;
 const TIMES: [&str; 5] =
@@ -397,6 +397,9 @@ pub fn switch(pc: &Pc, entry: &Entry, on: bool) -> Result<(), String> {
         let mut said: Vec<String> = vec![];
         let cmd: [&OsStr; 4] = ["systemctl".as_ref(), "--user".as_ref(), if on { "enable" } else { "disable" }.as_ref(), &entry.file];
         return match pc.stream(&cmd, &mut said) {
+            0 if !on && timers::comes_back(pc, &entry.file.to_string_lossy()) => {
+                Err(tr!("{name} is turned on for every account of this PC, so it can't be turned off for yours alone.", name = entry.name))
+            }
             0 => Ok(()),
             _ if said.is_empty() => Err(tr!("systemd refused.")),
             _ => Err(said.join(" ")),
@@ -789,6 +792,20 @@ mod tests {
         );
         assert_eq!(turned_off(b"[Desktop Entry]", b"").unwrap(), b"[Desktop Entry]\nHidden=true\n");
         assert_eq!(turned_off(b"Name=A", b""), None);
+    }
+
+    /// systemd says yes, and it starts all the same.
+    #[test]
+    fn a_service_that_is_on_for_every_account() {
+        let folder = tempfile::tempdir().unwrap();
+        let turn_off = |state: &str| {
+            let pc = Pc::pretend(folder.path()).programs(&[("systemctl --user disable", 0, ""), ("systemctl --user show", 0, state)]);
+            let (file, name) = ("syncthing.service".into(), "syncthing".into());
+            let entry = Entry { file, name, about: String::new(), on: true, part: false, service: true };
+            switch(&pc, &entry, false)
+        };
+        assert_eq!(turn_off("UnitFileState=disabled\nWantedBy=\n"), Ok(()));
+        assert!(turn_off("UnitFileState=enabled\nWantedBy=default.target\n").unwrap_err().contains("every account"));
     }
 
     #[test]

@@ -552,6 +552,13 @@ const PLACES: &[Place] = &[
         0,
     ),
     (
+        "DEVICES & PORTS",
+        word!("Find the devices in your network and their open ports"),
+        word!("nmap ncat netcat nc scan scanner port ports ip address host open closed lan mac telnet listen who is in my network"),
+        "",
+        0,
+    ),
+    (
         "NETWORK",
         word!("Set up a VLAN or a bond of network cards"),
         word!("vlan bond bonding lacp 802.3ad 802.1q teaming aggregation failover tag trunk nmcli static address"),

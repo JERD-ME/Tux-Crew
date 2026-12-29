@@ -90,6 +90,12 @@ fn nothing_when_it_is_not_certain() {
     with("steamapps/libraryfolders.vdf", "\"libraryfolders\"\n{", "couldn't be read");
     with("steamapps/libraryfolders.vdf", "", "couldn't be read");
     with("config/libraryfolders.vdf", "x", "couldn't be read");
+    // the older form, which names a library without "path"
+    with(
+        "config/libraryfolders.vdf",
+        "\"LibraryFolders\"\n{\n\t\"TimeNextStatsReport\"\t\t\"1\"\n\t\"1\"\t\t\"/mnt/games\"\n}\n",
+        "couldn't be read",
+    );
     with(&format!("userdata/{ANN}/config/shortcuts.vdf"), "x", "shortcuts.vdf couldn't be read");
     let fix = p.fix("compatdata/77");
     assert_eq!(list(&p.pc, &fix).0, ended::DONE);
@@ -195,6 +201,41 @@ fn a_memory_card_that_is_taken_out() {
     assert!(not.why.contains("Steam doesn't list it now") && not.gone.as_ref() == Some(&card), "{not:?}");
     forget(&p.pc, &card).unwrap();
     assert_eq!(p.offered(), ["compatdata/77", "compatdata/78", "shadercache/77"]);
+}
+
+#[test]
+fn another_card_in_the_same_place() {
+    let p = Player::new();
+    let list = p.pc.path(format!("{HOME}/steamapps/libraryfolders.vdf"));
+    let more = "\t\"9\"\n\t{\n\t\t\"path\"\t\t\"/run/media/card\"\n\t}\n}\n";
+    let all = fs::read_to_string(&list).unwrap().trim_end().strip_suffix('}').unwrap().to_string() + more;
+    fs::write(&list, all).unwrap();
+    let about = |number: &str| format!("\"libraryfolder\"\n{{\n\t\"contentid\"\t\t\"{number}\"\n\t\"label\"\t\t\"\"\n}}\n");
+    let card = p.pc.path("/run/media/card");
+    p.pc.put("/run/media/card/steamapps/appmanifest_77.acf", "x");
+    p.pc.put("/run/media/card/libraryfolder.vdf", about("7001"));
+    assert_eq!(p.offered(), ["compatdata/78"]);
+    // the other one has the same path
+    fs::rename(&card, p.pc.path("/run/media/away")).unwrap();
+    p.pc.put("/run/media/card/steamapps/appmanifest_12.acf", "x");
+    p.pc.put("/run/media/card/libraryfolder.vdf", about("7002"));
+    let not = look(&p.pc, &|| false).err().unwrap();
+    assert!(not.why.contains("another library was in the place") && not.gone.as_ref() == Some(&card), "{not:?}");
+    forget(&p.pc, &card).unwrap();
+    assert_eq!(p.offered(), ["compatdata/77", "compatdata/78", "shadercache/77"]);
+    fs::remove_dir_all(&card).unwrap();
+    assert!(p.why().contains("isn't there. Connect its drive"), "{}", p.why());
+}
+
+#[test]
+fn the_page_gaming_keeps_libraries_in_mind_too() {
+    let p = Player::new();
+    crate::steam::library::look(&p.pc, None, None).unwrap();
+    assert_eq!(remembered(&p.pc).unwrap().into_keys().collect::<Vec<_>>(), [p.pc.path("/mnt/big disk")]);
+    // a list that was written without the numbers of the libraries
+    fs::write(memory(&p.pc), "[\"/mnt/gone\"]").unwrap();
+    assert_eq!(remembered(&p.pc).unwrap().into_keys().collect::<Vec<_>>(), [PathBuf::from("/mnt/gone")]);
+    assert!(p.why().contains("Steam doesn't list it now"), "{}", p.why());
 }
 
 #[test]

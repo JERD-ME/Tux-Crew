@@ -252,10 +252,14 @@ impl Walls {
 
     fn loosen(&self, rules: &str) -> Next {
         let name = self.state.as_ref().map_or("", |s| s.kind.name());
-        let note = tr!(
+        let mut note = tr!(
             "{name} doesn't protect against this one program any more: what it isn't allowed to do is only written down, now and after each start. All others stay protected. That is much better than turning {name} off, but undo it when you don't need it.",
             name
         );
+        if self.state.as_ref().is_some_and(|s| s.kind == Kind::AppArmor) {
+            note += " ";
+            note += &tr!("The same goes for what else has its rules in the same file.");
+        }
         by_admin(confine::loosen(rules, true), tr!("Only log what {rules} does", rules), Part::Warn(note)).into()
     }
 

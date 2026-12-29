@@ -35,7 +35,7 @@ pub const NO_OPENGL: &str = "--no-opengl";
 pub fn cannot_start(pc: &Pc, why: &str) -> ExitCode {
     eprintln!("{why}");
     let name = names::NAME;
-    let head = format!("{name} can't start");
+    let head = tr!("Tux Crew can't start");
     let ways: [&[&str]; 4] = [
         &["kdialog", "--title", name, "--error", why],
         &["zenity", "--error", "--title", name, "--width", "420", "--no-markup", "--text", why],
@@ -50,8 +50,14 @@ pub fn cannot_start(pc: &Pc, why: &str) -> ExitCode {
 
 /// What to do about the one library that a very small desktop may not have.
 fn with_package(why: String) -> String {
-    let install = " Install the package libxkbcommon-x11. Debian, Ubuntu and openSUSE call it libxkbcommon-x11-0.";
-    if why.contains("libxkbcommon-x11") { why + install } else { why }
+    if !why.contains("libxkbcommon-x11") {
+        return why;
+    }
+    why + " " + &tr!("Install the package libxkbcommon-x11. Debian, Ubuntu and openSUSE call it libxkbcommon-x11-0.")
+}
+
+fn no_window(why: impl std::fmt::Display) -> String {
+    tr!("Tux Crew can't open its window. {why}", why = why.to_string())
 }
 
 type Unfinished = Arc<Mutex<Vec<JoinHandle<()>>>>;
@@ -75,12 +81,14 @@ pub struct Start {
     show_last: bool,
     brought: Option<Brought>,
     wayland: Option<Wayland>,
+    /// OpenGL is on trial as long as this file is there.
+    trial: Option<PathBuf>,
     rest: Arc<Mutex<Rest>>,
 }
 
 impl Start {
     pub fn shell(self, ctx: &Context, window: &Arc<Window>) -> Shell {
-        let Start { pc, admin, desk, show_last, brought, wayland, rest } = self;
+        let Start { pc, admin, desk, show_last, brought, wayland, trial, rest } = self;
         let mut app = App::new(pc.clone(), admin, desk, ctx);
         app.bridge.screens = screens(window);
         app.bridge.frames = wayland.as_ref().is_none_or(Wayland::draws_frames);
@@ -110,7 +118,7 @@ impl Start {
             moving::tidy(&late);
             renew::tidy(&late);
         });
-        Shell { app, trial: Some(trial(&pc)), decorated: None, _watch: watch, focused: true, window: window.clone(), wayland, rest }
+        Shell { app, trial, decorated: None, _watch: watch, focused: true, window: window.clone(), wayland, rest }
     }
 }
 
@@ -237,14 +245,20 @@ fn slow(pc: &Pc, gl: Option<&Arc<glow::Context>>) -> bool {
 }
 
 /// A file that is there while OpenGL starts. When it is still there at the next start, the graphics driver crashed or hung. It goes with the
-/// session, so after the next login OpenGL has another chance.
+/// session, so after the next login OpenGL has another chance, and at the latest after the next start of the PC.
 fn trial(pc: &Pc) -> PathBuf {
     names::runtime(pc).join(format!("{}.opengl", names::ID))
 }
 
+/// Stands for the time since this PC was started.
+fn boot(pc: &Pc) -> String {
+    pc.word("/proc/sys/kernel/random/boot_id")
+}
+
 /// Opens the window with OpenGL. Gives back what it didn't need when that doesn't work here.
 fn with_opengl(events: &mut EventLoop<UserEvent>, viewport: ViewportBuilder, start: Start, trial: &Path) -> Result<Option<Start>, String> {
-    let _ = std::fs::write(trial, "");
+    let _ = std::fs::write(trial, boot(&start.pc));
+    let file = trial.to_path_buf();
     let options = NativeOptions { viewport, renderer: Renderer::Glow, ..NativeOptions::default() };
     let start = Rc::new(Cell::new(Some(start)));
     let taken = start.clone();
@@ -254,7 +268,7 @@ fn with_opengl(events: &mut EventLoop<UserEvent>, viewport: ViewportBuilder, sta
             taken.set(Some(start));
             return Err("it would only be slower".into());
         }
-        Ok(Box::new(start.shell(&cc.egui_ctx, window)))
+        Ok(Box::new(Start { trial: Some(file), ..start }.shell(&cc.egui_ctx, window)))
     });
     let mut program = eframe::create_native(names::NAME, options, creator, events);
     let result = events.run_app_on_demand(&mut program);
@@ -264,13 +278,20 @@ fn with_opengl(events: &mut EventLoop<UserEvent>, viewport: ViewportBuilder, sta
 
 pub fn open(pc: &Pc, admin: Arc<dyn Admin>, show_last: bool, brought: Option<Brought>, opengl: bool) -> ExitCode {
     let mut only = Only::default();
-    if !only.first(pc) {
-        if only.call_first(pc, if show_last { notices::SHOW } else { "" }) {
+    match other(&mut only, pc, if show_last { notices::SHOW } else { "" }) {
+        Other::None => {}
+        Other::Came => {
             println!("{}", tr!("Tux Crew is already open. Its window comes to the front."));
             return ExitCode::SUCCESS;
         }
-        eprintln!("{}", tr!("Tux Crew is already open, but its window doesn't answer."));
-        return ExitCode::FAILURE;
+        Other::Stuck => {
+            return cannot_start(
+                pc,
+                &tr!(
+                    "Tux Crew is already open, but its window doesn't answer. End it with the task manager of your desktop, or sign out and in again. Then start it once more."
+                ),
+            );
+        }
     }
     // what stays from last time is brought up to date. The app itself works without this
     let _ = moving::settle(pc);
@@ -281,7 +302,7 @@ pub fn open(pc: &Pc, admin: Arc<dyn Admin>, show_last: bool, brought: Option<Bro
     // without one of its libraries it doesn't give an error, it panics
     let mut events = match whole(|| EventLoop::<UserEvent>::with_user_event().build()).and_then(|built| built.map_err(|e| e.to_string())) {
         Ok(events) => events,
-        Err(why) => return cannot_start(pc, &format!("Tux Crew can't open its window. {}", with_package(why))),
+        Err(why) => return cannot_start(pc, &no_window(with_package(why))),
     };
     let wayland = Wayland::of(&events);
     let frames = wayland.as_ref().is_none_or(Wayland::draws_frames);
@@ -294,10 +315,10 @@ pub fn open(pc: &Pc, admin: Arc<dyn Admin>, show_last: bool, brought: Option<Bro
         .with_decorations(!own_frame)
         .with_icon(logo::icon());
     let rest = Arc::new(Mutex::new(Rest { only, ..Rest::default() }));
-    let start = Start { pc: pc.clone(), admin, desk, show_last, brought, wayland, rest: rest.clone() };
+    let start = Start { pc: pc.clone(), admin, desk, show_last, brought, wayland, trial: None, rest: rest.clone() };
     let trial = trial(pc);
     let chosen = opengl;
-    let opengl = opengl && !trial.exists();
+    let opengl = opengl && !has_failed(pc, &trial);
     let left = if opengl { with_opengl(&mut events, viewport.clone(), start, &trial) } else { Ok(Some(start)) };
     let result = left.and_then(|left| left.map_or(Ok(()), |start| software::run(&mut events, viewport, start)));
     drop(events); // the window only disappears for certain with the connection to the window system
@@ -307,7 +328,7 @@ pub fn open(pc: &Pc, admin: Arc<dyn Admin>, show_last: bool, brought: Option<Bro
     if closed && result.is_ok() {
         renew::worked(pc);
         if again && let Err(e) = renew::start(pc, if chosen { &[][..] } else { &[NO_OPENGL] }) {
-            eprintln!("The new version can't be started: {e}");
+            eprintln!("{}", tr!("The new version can't be started: {e}", e = e.to_string()));
         }
     }
     let threads = std::mem::take(&mut *lock(&unfinished));
@@ -316,9 +337,77 @@ pub fn open(pc: &Pc, admin: Arc<dyn Admin>, show_last: bool, brought: Option<Bro
         // what still runs only reads, or is finished by the helper: don't wait for it
         Ok(()) if closed || !opengl => std::process::exit(0),
         // the graphics driver gave up
-        Ok(()) => {
-            cannot_start(pc, &format!("Tux Crew can't open its window. {}", std::process::Command::new("/proc/self/exe").arg(NO_OPENGL).exec()))
+        Ok(()) => cannot_start(pc, &no_window(std::process::Command::new("/proc/self/exe").arg(NO_OPENGL).exec())),
+        Err(e) => cannot_start(pc, &no_window(e)),
+    }
+}
+
+/// Did it crash or hang since this PC was started? Without a folder that goes with the session, the file is there for longer.
+fn has_failed(pc: &Pc, trial: &Path) -> bool {
+    std::fs::read_to_string(trial).is_ok_and(|text| text == boot(pc))
+}
+
+/// What became of the window that is open already.
+#[derive(Debug, PartialEq)]
+enum Other {
+    /// There is none, so this is the first one.
+    None,
+    Came,
+    Stuck,
+}
+
+/// How often it is asked, once a second. One that is just opening needs a moment.
+const TRIES: u32 = 5;
+
+/// Calls the window that is open already to the front.
+fn other(only: &mut Only, pc: &Pc, wish: &str) -> Other {
+    for n in 0..TRIES {
+        if n > 0 {
+            pc.sleep(1.0);
         }
-        Err(e) => cannot_start(pc, &format!("{} {e}", "Tux Crew can't open its window.")),
+        if only.first(pc) {
+            return Other::None;
+        }
+        if only.call_first(pc, wish) {
+            return Other::Came;
+        }
+    }
+    Other::Stuck
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BOOT: &str = "/proc/sys/kernel/random/boot_id";
+
+    #[test]
+    fn opengl_gets_another_chance_after_a_restart() {
+        let folder = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(folder.path());
+        pc.put(BOOT, "one\n");
+        let trial = folder.path().join("trial");
+        assert!(!has_failed(&pc, &trial));
+        std::fs::write(&trial, boot(&pc)).unwrap();
+        assert!(has_failed(&pc, &trial));
+        pc.put(BOOT, "two\n");
+        assert!(!has_failed(&pc, &trial));
+    }
+
+    /// One that is just opening doesn't answer yet, and one that hangs never does.
+    #[test]
+    fn the_window_that_is_open_already() {
+        let folder = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(folder.path());
+        std::fs::create_dir_all(names::runtime(&pc)).unwrap();
+        let (mut one, mut two) = (Only::default(), Only::default());
+        assert_eq!(other(&mut one, &pc, ""), Other::None);
+        let begun = pc.steady();
+        assert_eq!(other(&mut two, &pc, ""), Other::Stuck);
+        assert!(pc.steady() - begun >= 3.0);
+        one.listen(&pc, |_| {});
+        assert_eq!(other(&mut two, &pc, ""), Other::Came);
+        drop(one);
+        assert_eq!(other(&mut two, &pc, ""), Other::None);
     }
 }

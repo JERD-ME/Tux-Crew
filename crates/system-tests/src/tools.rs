@@ -220,6 +220,7 @@ fn there_and_back(b: &mut Bench, tool: &str) {
             marked: false,
             through: false,
             clean: false,
+            inside: vec![],
         };
         b.expect(
             &(what.clone() + "nothing is wrong with it"),

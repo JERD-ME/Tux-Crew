@@ -33,6 +33,7 @@ pub mod logs;
 pub mod loose;
 pub mod modems;
 pub mod netcheck;
+pub mod netscan;
 pub mod network;
 pub mod newapps;
 pub mod newpc;
@@ -102,7 +103,7 @@ const JOINED: &[(&str, &[&str])] = &[
     ("SECURITY", &["SECURITY CHECK", "VIRUS SCAN", "BLOCKED PROGRAMS", "CAMERA AND MIC", "APP PERMISSIONS", "BROWSER EXTENSIONS"]),
     ("ACCOUNTS", &["ACCOUNTS", "LEAKED PASSWORDS"]),
     ("STARTUP", &["STARTUP", "TIMERS", "DEFAULT APPS"]),
-    ("CONNECTIONS", &["NETWORK", "NETWORK CHECK", "MOBILE MODEM", "BLUETOOTH", "PRINTERS"]),
+    ("CONNECTIONS", &["NETWORK", "NETWORK CHECK", "DEVICES & PORTS", "MOBILE MODEM", "BLUETOOTH", "PRINTERS"]),
     ("SCHEDULE", &["SCHEDULE", "PROFILES"]),
     ("DRIVES", &["DRIVES", "AT EACH START", "RAID", "SERVER DRIVES", "WRITE A USB STICK"]),
     ("GAMING", &["GAMES", "GAME SAVES", "LEFTOVER GAME DATA", "MEMORY & LIMITS"]),
@@ -160,6 +161,7 @@ pub struct Pages {
     pub atstart: atstart::AtStart,
     pub raids: raids::Raids,
     pub serverdrives: serverdrives::ServerDrives,
+    pub netscan: netscan::DevicesAndPorts,
     pub modems: modems::MobileModems,
     pub sticks: sticks::Sticks,
     pub network: network::Network,
@@ -226,6 +228,7 @@ impl Pages {
             atstart: atstart::AtStart::new(bridge),
             raids: raids::Raids::new(bridge),
             serverdrives: serverdrives::ServerDrives::new(bridge),
+            netscan: netscan::DevicesAndPorts::new(bridge),
             modems: modems::MobileModems::new(bridge),
             sticks: sticks::Sticks::new(bridge),
             network: network::Network::new(bridge),
@@ -330,6 +333,7 @@ impl Pages {
             "WRITE A USB STICK" => &mut self.sticks,
             "NETWORK" => &mut self.network,
             "NETWORK CHECK" => &mut self.netcheck,
+            "DEVICES & PORTS" => &mut self.netscan,
             "MOBILE MODEM" => &mut self.modems,
             "BLUETOOTH" => &mut self.bluetooth,
             "PRINTERS" => &mut self.printers,

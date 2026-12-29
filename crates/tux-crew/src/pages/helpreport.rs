@@ -77,7 +77,7 @@ impl HelpReport {
         let start = bridge.pc.log_dir().with_file_name("tux-crew-help-report.txt");
         bridge.pick(&tr!("Save the help report"), Wanted::Save, &start, |app, path: PathBuf| {
             let text = app.pages.helpreport.text.clone();
-            app.bridge.aside(
+            app.bridge.saves(
                 move |_| files::write_whole(&path, text).map(|()| path).map_err(|e| reason(&e)),
                 |app, result| {
                     app.pages.helpreport.said = match result.and_then(|r| r) {

@@ -419,37 +419,60 @@ fn understood(pc: &Pc, engine: Engine, said: &Answers) {
     }
 }
 
-/// How an engine is reached when that isn't by a socket on this PC. What is somewhere else must not look as if it was here.
-fn far_away(pc: &Pc, engine: Engine) -> Option<String> {
-    let set = pc.env(if engine == Engine::Docker { "DOCKER_HOST" } else { "CONTAINER_HOST" });
-    let host = match set.filter(|host| !host.trim().is_empty()) {
-        Some(host) => host,
-        None if engine == Engine::Docker => {
-            let context = pc.run(["docker", "context", "show"]).1;
-            if ["", "default"].contains(&context.trim()) {
-                return None;
-            }
-            let (code, host) = pc.run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]);
-            if code == 0 { host } else { context }
-        }
-        None => return None,
+/// Where the engine runs that the commands of this account talk to.
+enum Place {
+    /// On this PC, and how it is reached.
+    Here(String),
+    Far(String),
+    Unknown,
+}
+
+/// What is somewhere else must not look as if it was here.
+fn place(pc: &Pc, engine: Engine) -> Place {
+    let set = |name: &str| pc.env(name).map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
+    let of = |host: &str| {
+        let here = host.is_empty() || ["unix:", "fd:", "/"].iter().any(|begin| host.starts_with(begin));
+        if here { Place::Here(host.into()) } else { Place::Far(printable(host, LONG)) }
     };
-    let host = host.trim();
-    let here = host.is_empty() || ["unix:", "fd:", "/"].iter().any(|begin| host.starts_with(begin));
-    (!here).then(|| printable(host, LONG))
+    let ask = |cmd: &[&str]| {
+        let (code, said) = pc.run(cmd);
+        (code == 0).then(|| said.trim().to_string())
+    };
+    if engine == Engine::Docker {
+        let host = set("DOCKER_HOST").or_else(|| ask(&["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"]));
+        return host.map_or(Place::Unknown, |host| of(&host));
+    }
+    if let Some(host) = set("CONTAINER_HOST") {
+        return of(&host);
+    }
+    if let Some(name) = set("CONTAINER_CONNECTION") {
+        return Place::Far(printable(&name, LONG));
+    }
+    match ask(&["podman", "info", "--format", "{{.Host.ServiceIsRemote}}"]).as_deref() {
+        Some("false") => Place::Here(String::new()),
+        Some("true") => Place::Far(tr!("a connection of its own")),
+        _ => Place::Unknown,
+    }
 }
 
 fn is_far(engine: Engine, host: &str) -> String {
     tr!("{name} is set to be reached at {host}, which can be another PC, so nothing of it is listed or deleted here.", name = engine.name(), host)
 }
 
-/// Docker itself isn't asked before it is known to run, because the question could start it, and with it containers that were off.
-fn ask_docker(pc: &Pc) -> Result<Answers, Why> {
-    let elsewhere = pc.env("DOCKER_HOST").is_some() || !["", "default"].contains(&pc.run(["docker", "context", "show"]).1.trim());
-    if !elsewhere && containers::is_off(&pc.run(containers::SERVICE).1) {
-        return Err(Why::Off);
+/// What an engine on this PC says. Docker itself isn't asked before it is known to run, because the question could start it, and with it
+/// containers that were off.
+fn ask_here(pc: &Pc, engine: Engine) -> Result<Answers, Why> {
+    match place(pc, engine) {
+        Place::Far(host) => return Err(Why::Far(host)),
+        Place::Unknown => return Err(Why::Trouble(tr!("it isn't known whether it runs on this PC"))),
+        Place::Here(host) => {
+            let usual = pc.env("DOCKER_HOST").is_none() && ["", "unix:///var/run/docker.sock", "unix:///run/docker.sock"].contains(&&host[..]);
+            if engine == Engine::Docker && usual && containers::is_off(&pc.run(containers::SERVICE).1) {
+                return Err(Why::Off);
+            }
+        }
     }
-    answers(pc, Engine::Docker)
+    answers(pc, engine)
 }
 
 /// secret: what the admin helper said to `LOOK`.
@@ -469,7 +492,7 @@ pub fn look(pc: &Pc, secret: Option<&[String]>) -> Found {
         }
     };
     if pc.have("docker") && containers::is_docker(&asker(pc)) {
-        match far_away(pc, Engine::Docker).map_or_else(|| ask_docker(pc), |host| Err(Why::Far(host))) {
+        match ask_here(pc, Engine::Docker) {
             Err(Why::Far(host)) => found.notes.push(is_far(Engine::Docker, &host)),
             Ok(said) => of_docker(&mut found, &said, false),
             Err(Why::Off) => found.notes.push(tr!(
@@ -490,7 +513,7 @@ pub fn look(pc: &Pc, secret: Option<&[String]>) -> Found {
         // asking for the first time would make all of its folders
         let begun = pc.data_home().join("containers/storage").is_dir() || pc.config_home().join("containers/storage.conf").exists();
         if begun {
-            match far_away(pc, Engine::Podman).map_or_else(|| answers(pc, Engine::Podman), |host| Err(Why::Far(host))) {
+            match ask_here(pc, Engine::Podman) {
                 Err(Why::Far(host)) => found.notes.push(is_far(Engine::Podman, &host)),
                 Ok(said) => found.things.extend(things(Engine::Podman, &said, false)),
                 Err(Why::Off | Why::Denied) => trouble(&mut found, "Podman", &tr!("no answer")),
@@ -612,8 +635,10 @@ impl Thing {
             Err(code)
         };
         let silent = || tr!("{name} doesn't answer, so nothing is deleted.", name = self.engine.name());
-        if let Some(host) = far_away(pc, self.engine) {
-            return stop(ended::BLOCKED, is_far(self.engine, &host));
+        match place(pc, self.engine) {
+            Place::Here(_) => {}
+            Place::Far(host) => return stop(ended::BLOCKED, is_far(self.engine, &host)),
+            Place::Unknown => return stop(ended::FAILED, silent()),
         }
         match containers::state(self.engine, self.kind, &self.id, &asker(pc)) {
             State::Free => {}
@@ -757,6 +782,7 @@ pub mod samples {
             ("podman volume ls --format json", format!("[{data},{loose},{own}]\n")),
             ("podman volume ls --filter dangling=true --format json", format!("[{loose},{own}]\n")),
             ("podman system df -v", sizes),
+            ("podman info --format {{.Host.ServiceIsRemote}}", "false\n".into()),
         ]
         .map(|(cmd, out)| (cmd.to_string(), 0, out))
         .into()
@@ -774,7 +800,7 @@ pub mod samples {
             [name(NGINX, "nginx", "latest", "sha256:77"), name(NGINX, "nginx", "1.29", "sha256:77"), name(MINE, "mine", "1", "<none>")].join("\n");
         [
             ("docker --version", "Docker version 29.1.3, build x\n".to_string()),
-            ("docker context show", "default\n".into()),
+            ("docker context inspect --format {{.Endpoints.docker.Host}}", "unix:///var/run/docker.sock\n".into()),
             ("systemctl show --property=LoadState,ActiveState -- docker.service", "LoadState=loaded\nActiveState=active\n".into()),
             ("docker system df -v --format {{json .}}", all + "\n"),
             ("docker image ls --no-trunc --digests --format {{json .}}", names + "\n"),
@@ -1130,8 +1156,7 @@ mod tests {
     fn docker_of_another_machine() {
         let b = installed(bench(docker()), &["docker"]);
         let fix = fixes(&look(&b.pc, None).things).remove(0);
-        let context = swapped_or_new(docker(), "docker context show", "nas\n");
-        let context = swapped_or_new(context, "docker context inspect --format {{.Endpoints.docker.Host}}", "ssh://nas\n");
+        let context = swapped_or_new(docker(), "docker context inspect --format {{.Endpoints.docker.Host}}", "ssh://nas\n");
         let by_context = installed(bench(context), &["docker"]);
         for pc in [&b.pc.clone().with_env("DOCKER_HOST", "tcp://192.0.2.7:2375"), &by_context.pc] {
             let found = look(pc, None);
@@ -1141,6 +1166,30 @@ mod tests {
         // a socket of this account
         let own = b.pc.clone().with_env("DOCKER_HOST", "unix:///run/user/1000/docker.sock");
         assert_eq!(look(&own, None).things.len(), 6);
+        // it doesn't say where that is
+        let silent = docker().into_iter().filter(|(cmd, ..)| !cmd.contains(" context ")).collect();
+        let silent = installed(bench(silent), &["docker"]);
+        let found = look(&silent.pc, None);
+        assert!(found.things.is_empty() && found.notes.len() == 1 && found.notes[0].contains("isn't known whether"), "{found:?}");
+        assert_eq!(run(&silent.pc, fix.job.as_ref()).0.code, ended::FAILED);
+    }
+
+    #[test]
+    fn podman_of_another_machine() {
+        const QUESTION: &str = "podman info --format {{.Host.ServiceIsRemote}}";
+        let b = installed(bench(podman()), &["podman"]);
+        let fix = fixes(&look(&b.pc, None).things).remove(0);
+        let remote = installed(bench(swapped_or_new(podman(), QUESTION, "true\n")), &["podman"]);
+        for pc in
+            [&b.pc.clone().with_env("CONTAINER_HOST", "ssh://nas/run/podman.sock"), &b.pc.clone().with_env("CONTAINER_CONNECTION", "nas"), &remote.pc]
+        {
+            let found = look(pc, None);
+            assert!(found.things.is_empty() && found.notes.len() == 1 && found.notes[0].starts_with("Podman is set to be reached at "), "{found:?}");
+            assert_eq!(run(pc, fix.job.as_ref()).0.code, ended::BLOCKED);
+        }
+        let silent = installed(bench(swapped_or_new(podman(), QUESTION, "")), &["podman"]);
+        assert!(look(&silent.pc, None).things.is_empty());
+        assert_eq!(run(&silent.pc, fix.job.as_ref()).0.code, ended::FAILED);
     }
 
     /// What may have been built here counts as if it can't be downloaded again.

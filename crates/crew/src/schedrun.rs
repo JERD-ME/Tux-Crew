@@ -20,15 +20,15 @@ use crate::live::{self, Record, Step, Summary, needs_you, package_changes, uptim
 use crate::names::NAME;
 use crate::pc::{Emit, Pc, Stopper};
 use crate::schednote::{Outcome, Password, Stage, end_words, notify, remember, start_words};
+use crate::schedule::whole_plan;
 use crate::schedule::{
     ADMIN, Group, Item, Often, State, TWO_DAYS, delete, items, looks, my_plan, now_file, results, root_folder, root_plan, root_unit,
 };
-use crate::schedule::{Plan, whole_plan};
 use crate::settings::Settings;
 use crate::step::{Ended, Fix, Mark, ended};
 use crate::system::{System, on_battery, online};
 use crate::text::{clean_line, reason};
-use crate::{changes, copies, crashes, health, instance, restore, saves, security, tr, trn};
+use crate::{changes, copies, crashes, health, instance, looks, restore, saves, security, steam, tr, trn};
 
 /// Held by a scheduled run, from its beginning to its end.
 const RUN_LOCK: &str = "tux-crew-run.lock";
@@ -382,6 +382,7 @@ fn once(pc: &Pc, tools: &mut Tools, password: &mut Password) -> bool {
         return false;
     }
 
+    steam::left::remember(pc); // so that a card with games is known before somebody takes it out
     let system = System::detect(pc);
     let mut summary = Summary::default();
     let all = (tools.items)(pc, &system, &mine.keys().cloned().collect());
@@ -431,7 +432,7 @@ fn once(pc: &Pc, tools: &mut Tools, password: &mut Password) -> bool {
         notes,
         warned: BTreeMap::new(),
     };
-    round.work(tools, password, &plan, &due, now, todo, asks, seen)
+    round.work(tools, password, &due, now, todo, asks, seen)
 }
 
 struct Round<'a> {
@@ -507,7 +508,7 @@ impl Round<'_> {
             }
         }
         found.iter().for_each(|report| self.log.write(&report.record()));
-        let bad: Vec<_> = found.iter().filter(|r| r.status == Mark::Warn).collect();
+        let bad: Vec<_> = found.iter().filter(|r| looks::is_problem(r)).collect();
         // that there is no backup is true at every run, so it would only be noise
         let attention = bad.iter().filter(|r| r.title != tr!("Backups")).map(|r| format!("{}: {}", r.title, r.summary)).collect();
         let mut said = vec![];
@@ -599,6 +600,7 @@ impl Round<'_> {
                         let (step, late) = within(left, stop, || do_step(self.pc, item, fix, &mut self.log));
                         if late {
                             let words = tr!("Stopped after 12 hours. What is done stays, and the next run goes on from there");
+                            self.summary.attention.push(format!("{}: {words}", item.title));
                             Step { why: String::new(), ..Step::new(&item.title, Mark::Warn, words, step.seconds) }
                         } else {
                             step
@@ -618,7 +620,6 @@ impl Round<'_> {
         &mut self,
         tools: &mut Tools,
         password: &mut Password,
-        plan: &Plan,
         now: f64,
         todo: &mut BTreeSet<String>,
         mut asks: BTreeSet<String>,
@@ -631,7 +632,7 @@ impl Round<'_> {
         self.so_far(&asks, Mark::Skip, &tr!("Waits for your password"));
         let then = self.state().disks;
         (tools.limit)(0);
-        let end = password.wait(&asks, plan, now, tools.pause);
+        let end = password.wait(&asks, now, tools.pause);
         (tools.limit)(LIMIT);
         self.since = self.pc.steady();
         for (mount, free) in self.state().disks {
@@ -710,7 +711,6 @@ impl Round<'_> {
         mut self,
         tools: &mut Tools,
         password: &mut Password,
-        plan: &Plan,
         due: &BTreeSet<Often>,
         now: f64,
         mut todo: BTreeSet<String>,
@@ -755,7 +755,7 @@ impl Round<'_> {
 
         let mut end = None;
         if !asks.is_empty() {
-            end = Some(self.asked_steps(tools, password, plan, now, &mut todo, asks, &mut disks));
+            end = Some(self.asked_steps(tools, password, now, &mut todo, asks, &mut disks));
         }
         self.look_around(&mut todo, tools.checks);
         if self.summary.steps.is_empty() && self.summary.attention.is_empty() {

@@ -120,7 +120,19 @@ fn open(h: &Helper, folder: &str) -> Result<Own, i32> {
 
 /// The name in a line that begins a source.
 fn head(line: &str) -> Option<&str> {
-    line.trim().strip_prefix('[')?.strip_suffix(']')
+    let (name, rest) = line.trim().strip_prefix('[')?.split_once(']')?;
+    let rest = rest.trim_start();
+    (rest.is_empty() || rest.starts_with(['#', ';'])).then_some(name)
+}
+
+/// What a file says about a source, line by line.
+pub fn says<'a>(text: &'a str, name: &str) -> Vec<(&'a str, &'a str)> {
+    let of_it = text.lines().skip_while(|line| head(line) != Some(name)).skip(1).take_while(|line| head(line).is_none());
+    of_it
+        .filter(|line| !line.trim_start().starts_with(['#', ';']))
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.trim(), value.trim()))
+        .collect()
 }
 
 /// The text without what belongs to this source, or None if there is no such one in it. What was turned into a remark below it stays, because it
@@ -296,6 +308,14 @@ mod tests {
         std::fs::remove_file(b.pc.path(format!("{APT}/my.list"))).unwrap();
         assert_eq!(h.act("source apt on my.list.disabled"), Ok(()));
         assert_eq!(b.pc.word(format!("{APT}/my.list")), "deb x");
+    }
+
+    #[test]
+    fn a_remark_behind_the_head() {
+        let text = "[one]\nname=One\n[two] # mine\nname=Two\n";
+        assert_eq!(without(text, "one").as_deref(), Some("[two] # mine\nname=Two\n"));
+        assert_eq!(says(text, "two"), [("name", "Two")]);
+        assert_eq!(head("[a] b"), None);
     }
 
     const TWO: &str = "# made by hand\n[one]\nname=One\n#baseurl=http://x\nbaseurl=https://one.example/\n  https://two.example/\n\n# the second\n\

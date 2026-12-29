@@ -130,6 +130,25 @@ fn to_a_cloud_and_changed() {
     assert_eq!((b.gone, &b.to), (Gone::Follows, &Place::Cloud("my nas".into(), "backup".into())));
 }
 
+/// Nobody is asked before a scheduled run.
+#[test]
+fn an_exact_copy_that_is_on_the_schedule() {
+    let mut rig = open();
+    let mine = rig.pc.home.join(".config/tux-crew/schedule.json");
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    std::fs::write(&mine, r#"{"time": "12:00", "often": {"backups": "daily"}}"#).unwrap();
+    rig.press("New, to a cloud…");
+    choose(&mut rig, "Documents");
+    rig.until("the fields are there", |app| app.sheets.is_empty());
+    rig.frames(4);
+    rig.take("Files that you change or delete", "Delete and replace them, an exact copy");
+    rig.press("Add it to the list");
+    rig.asks("Add Documents?");
+    assert!(rig.warned("Your backups are on the schedule."), "{}", rig.output());
+    rig.answer("n");
+    assert!(copies::load(&rig.pc).unwrap().is_empty());
+}
+
 #[test]
 fn all_of_them_say_first_what_will_happen() {
     let mut rig = open();
@@ -146,6 +165,7 @@ fn all_of_them_say_first_what_will_happen() {
         marked: clean,
         through: clean,
         clean,
+        inside: vec![],
     };
     std::fs::create_dir_all(rig.pc.home.join("other")).unwrap();
     std::fs::write(rig.pc.home.join("drive/.tux-crew-backup"), "").unwrap();

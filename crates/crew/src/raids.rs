@@ -108,6 +108,7 @@ pub fn member_state(raid: &Raid, member: &Member) -> String {
         State::Broken => tr!("Broken, or it didn't answer any more"),
         _ if !raid.runs => tr!("Belongs to it"), // the kernel doesn't say more of one that doesn't run
         State::Whole => tr!("Works"),
+        State::Journal => tr!("Keeps the journal of the RAID"),
         State::Spare if raid.missing > 0 && raid.is_busy() => tr!("Is being filled"),
         State::Spare => tr!("Waits as a spare"),
     }
@@ -207,6 +208,9 @@ pub fn out(pc: &Pc, raid: &Raid, member: &Member) -> Result<Fix, String> {
     if !raid.can_go(&member.name) {
         return Err(match () {
             () if !raid.runs => tr!("The RAID doesn't run. Start it first."),
+            () if member.state == State::Journal => {
+                tr!("All that is written to this RAID goes through this drive first. Without it, nothing more could be written.")
+            }
             () if raid.is_busy() => tr!("The RAID is at work. Wait until that is done."),
             () if !raid.has_spares() => tr!("All drives of this kind of RAID are needed for its files."),
             () => tr!("Without this drive, files would be gone. Add another one first, and wait until it is filled."),

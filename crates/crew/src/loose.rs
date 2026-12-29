@@ -124,7 +124,15 @@ fn on_a_drive(pc: &Pc, path: &Path, folder: &Path) -> bool {
     let whole = crate::cleanup::normal(&folder.join(path));
     let path = whole.strip_prefix(pc.path("/")).map_or(whole.clone(), |rest| Path::new("/").join(rest));
     let fixed = || !matches!(leftovers::not_mounted(pc, &pc.path(&path)), Ok(None));
-    DRIVES.iter().any(|drive| path.as_os_str().as_bytes().starts_with(drive.as_bytes())) || path.is_absolute() && fixed()
+    let on_drive = DRIVES.iter().any(|drive| path.as_os_str().as_bytes().starts_with(drive.as_bytes()));
+    on_drive || path.is_absolute() && fixed() || is_closed(pc, &whole)
+}
+
+/// A vault or a folder in the cloud is an empty folder in the home folder while it is closed.
+fn is_closed(pc: &Pc, path: &Path) -> bool {
+    let near = path.ancestors().skip(1).find(|folder| folder.is_dir());
+    let is_empty = |folder: &Path| fs::read_dir(folder).is_ok_and(|mut inside| inside.next().is_none());
+    near.is_some_and(|folder| folder != pc.home && folder.starts_with(&pc.home) && is_empty(folder))
 }
 
 /// A link whose target isn't there. A target that only can't be reached, such as in the home of somebody else, says nothing.
@@ -261,6 +269,10 @@ fn trash_for(pc: &Pc, path: &Path) -> io::Result<(PathBuf, PathBuf)> {
         return Ok((own.join("Trash"), path.into()));
     }
     let top = folder.ancestors().take_while(|above| fs::metadata(above).is_ok_and(|about| about.dev() == disk)).last().unwrap_or(folder);
+    // a subvolume of btrfs has a number of its own, too, and nobody looks for a Trash in it
+    if !crate::files::mount_points(pc).contains(&crate::files::real_path(top)) {
+        return Err(io::Error::other(tr!("it is in a part of the disk without a Trash of its own. Your file manager can delete it")));
+    }
     Ok((top.join(format!(".Trash-{}", pc.uid)), path.strip_prefix(top).unwrap_or(path).into()))
 }
 
@@ -439,6 +451,35 @@ mod tests {
                 ("without-gone", "nothere", false),
             ]
         );
+    }
+
+    /// Such as a vault or a folder in the cloud, which is an empty folder while it is closed.
+    #[test]
+    fn into_a_folder_that_is_closed_now() {
+        let home = Home::new();
+        fs::create_dir_all(home.path("Vaults/work")).unwrap();
+        std::os::unix::fs::symlink(home.path("Vaults/work/deep/plan.odt"), home.path("plan")).unwrap();
+        let of = |home: &Home| links(&home.pc, &|| false).0.into_iter().map(|one| one.away).collect::<Vec<_>>();
+        assert_eq!(of(&home), [true]);
+        home.put("Vaults/work/other.odt", "x");
+        assert_eq!(of(&home), [false]);
+    }
+
+    /// A subvolume of btrfs has a number of its own without being mounted, and no file manager looks for a Trash in it.
+    #[test]
+    fn a_trash_only_where_something_is_mounted() {
+        let home = Home::new();
+        let Ok(other) = tempfile::tempdir_in("/dev/shm") else { return };
+        let file = other.path().join("a/x.iso");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, "x").unwrap();
+        if fs::metadata(&file).unwrap().dev() == fs::metadata(&home.pc.home).unwrap().dev() {
+            return;
+        }
+        assert!(trash_for(&home.pc, &file).unwrap_err().to_string().contains("file manager"));
+        home.pc.put("/proc/self/mountinfo", "30 25 0:26 / /dev/shm rw,nosuid shared:5 - tmpfs tmpfs rw\n");
+        let (trash, _) = trash_for(&home.pc, &file).unwrap();
+        assert!(trash == Path::new(&format!("/dev/shm/.Trash-{}", home.pc.uid)));
     }
 
     #[test]

@@ -16,10 +16,10 @@ use crew::live::{self, PACKAGE_STEPS, Record, Step, StepOutput, Summary, Watch};
 use crew::pc::{Emit, Pc, Stopper};
 use crew::settings::Settings;
 use crew::step::{Ended, Fix, Mark, ended, verb};
-use crew::{changes, checks, rescue, restore, saves, sticks, topgrade, tr};
+use crew::{changes, checks, rescue, restore, saves, scan, sticks, topgrade, tr};
 
 use crate::app::App;
-use crate::bridge::{Bridge, How, Work};
+use crate::bridge::{Bridge, Cut, How, Work};
 use crate::output::Part;
 use crate::prompt::Ask;
 use crate::rows::{FixList, PERMANENT};
@@ -269,7 +269,7 @@ pub fn what_happens(pc: &Pc, fixes: &[&Fix], lists: &BTreeMap<String, Vec<String
     for (n, f) in fixes.iter().enumerate() {
         let _ = writeln!(out, "  {}. {}", n + 1, f.title);
         // whoever says yes to a source says yes to its address and its key, and not only to a name
-        for line in f.note.lines().filter(|_| f.verb() == "add-source") {
+        for line in f.note.lines().filter(|_| ["add-source", "source"].contains(&f.verb())) {
             let _ = writeln!(out, "     {line}");
         }
     }
@@ -406,20 +406,7 @@ pub fn try_again(app: &mut App, place: Place) {
 
 // ---------- the run ----------------------------------------------------------
 
-/// A step hears itself: what it printed, and what the helper says besides.
-fn listen(work: &Work, line: &str) {
-    let line = line.to_string();
-    work.act(move |app| {
-        let now = app.bridge.pc.steady();
-        if let Some(job) = &mut app.bridge.job {
-            job.heard = Instant::now();
-            if let Some(download) = &mut job.download {
-                download.line(&line, now);
-            }
-        }
-    });
-}
-
+/// What the helper says besides the output.
 fn news(work: &Work, place: Option<(Place, usize)>, what: &str, value: &str) {
     let (what, value) = (what.to_string(), value.to_string());
     work.act(move |app| {
@@ -458,20 +445,20 @@ fn begin(app: &mut App, fix: &Fix, row: Option<(Place, usize)>) {
     app.bridge.set_phase("");
     app.bridge.set_doing(fix.title.clone());
     let root = if fix.root { app.bridge.admin.pid() } else { std::process::id() as i32 };
-    let watch = Watch::new(&app.bridge.pc, root, fix.root, Instant::now());
+    let watch = (!fix.looks).then(|| Watch::new(&app.bridge.pc, root, fix.root, Instant::now()));
     if let Some(job) = &mut app.bridge.job {
-        (job.watch, job.changing, job.root_step) = (Some(watch), true, fix.root);
-        job.fix.clone_from(&fix.id);
+        (job.watch, job.changing) = (watch, true);
         job.stop_words = match fix.verb() {
             "scrub" => Some(tr!("Stop the disk check")),
             topgrade::ID => Some(tr!("Stop Topgrade")),
             sticks::WRITE => Some(tr!("Stop writing")),
             rescue::RESCUE => Some(tr!("Stop the copy")),
+            scan::ACTION => Some(tr!("Stop the scan")),
             // it is stopped in the middle, and not after it
             _ if fix.stop.is_some() && !fix.root => Some(tr!("Stop")),
             _ => None,
         };
-        job.follow(fix.stop.clone());
+        job.follow(fix);
     }
 }
 
@@ -499,16 +486,18 @@ impl SoFar {
         self.once.write(pc, run.clone());
         run
     }
-    fn cut_short(&self, pc: &Pc, title: &str, cancelled: bool) {
+    fn cut_short(&self, pc: &Pc, title: &str, cut: Cut) {
         let mut summary = locked(&self.summary);
         summary.seconds = self.began.elapsed().as_secs_f64();
         let mut run = history::of(pc, self.kind, &summary, &self.log, &self.name);
         drop(summary);
         let text = run.text;
-        run.text = if cancelled {
-            tr!("{text}\n  CLOSED   {title}: the download was cancelled, so nothing was installed. The steps after it were skipped.", text, title)
-        } else {
-            tr!("{text}\n  CLOSED   {title}: it finishes in the background. The steps after it were skipped.", text, title)
+        run.text = match cut {
+            Cut::Cancelled => {
+                tr!("{text}\n  CLOSED   {title}: the download was cancelled, so nothing was installed. The steps after it were skipped.", text, title)
+            }
+            Cut::Stopped => tr!("{text}\n  CLOSED   {title}: it was stopped. The steps after it were skipped.", text, title),
+            Cut::Finishes => tr!("{text}\n  CLOSED   {title}: it finishes in the background. The steps after it were skipped.", text, title),
         };
         run.headline = tr!("The window was closed during this run.");
         if !self.name.is_empty() {
@@ -549,8 +538,8 @@ pub fn run_fixes(app: &mut App, place: Place, rows: Vec<(usize, Fix)>, lists: BT
             if let Some(job) = &mut app.bridge.job {
                 job.changing = true;
             }
-            app.bridge.on_close(move |fix, cancelled| {
-                theirs.cut_short(&their_pc, titles.get(fix).map_or("", String::as_str), cancelled);
+            app.bridge.on_close(move |fix, cut| {
+                theirs.cut_short(&their_pc, titles.get(fix).map_or("", String::as_str), cut);
             });
         });
         let ended = crate::bridge::whole(|| steps_of(work, place, &rows, &lists, &so_far, screen, &mut log));
@@ -606,7 +595,7 @@ fn steps_of(
     let shared = Rc::new(RefCell::new(log));
     let mut record = Shared(shared.clone());
     let mut emit = StepOutput::new(screen, &mut record, |line| {
-        listen(work, line);
+        work.printed(line);
         if *heard.borrow() == "upgrade"
             && let Some(note) = explain.explain(line)
         {
@@ -859,7 +848,7 @@ fn ask_about(bridge: &mut Bridge, fix: &Fix, about: String, list: Vec<String>, a
 }
 
 fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send + 'static) {
-    if !bridge.take_turn() {
+    if !fix.looks && !bridge.take_turn() {
         bridge.tell(not_now());
         return;
     }
@@ -901,12 +890,15 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
         };
         let mut record = Boxed(&mut *log);
         let last = Arc::new(Mutex::new(String::new())); // for when the window closes
-        let heard = last.clone();
+        let (heard, reads) = (last.clone(), fix.heard.clone());
         let mut emit = StepOutput::new(screen, &mut record, move |line| {
             if !line.trim().is_empty() {
                 *locked(&heard) = line.trim().into();
             }
-            listen(work, line);
+            if let Some(heard) = &reads {
+                heard(line);
+            }
+            work.printed(line);
         });
         if restore::wanted(pc, &work.system, &Settings::of(pc), [&fix.id]) {
             if !restore_point(work, &mut emit).1 {
@@ -920,12 +912,12 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
         }
         let closed = note.clone();
         work.act(move |app| {
-            app.bridge.on_close(move |_, cancelled| {
+            app.bridge.on_close(move |_, cut| {
                 let said = locked(&last).clone();
-                let words = if cancelled {
-                    tr!("the window was closed, and the download was cancelled, so nothing was installed")
-                } else {
-                    tr!("the window was closed, and it finishes in the background")
+                let words = match cut {
+                    Cut::Cancelled => tr!("the window was closed, and the download was cancelled, so nothing was installed"),
+                    Cut::Stopped => tr!("the window was closed, and it was stopped"),
+                    Cut::Finishes => tr!("the window was closed, and it finishes in the background"),
                 };
                 closed(&words, &said, &[], false);
             });
@@ -942,7 +934,8 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
                 ends.push(ended::STOPPED.into());
             } else if fix.root {
                 let code = work.admin.act(pc, &fix.id, &mut emit, &mut |what, value| news(work, None, what, value));
-                ends.push(code.map_err(|e| e.to_string())?.into());
+                let code = code.map_err(|e| e.to_string())?;
+                ends.push(fix.tells.as_ref().map_or_else(|| code.into(), |tells| tells(pc, code)));
             }
             Ok(())
         });

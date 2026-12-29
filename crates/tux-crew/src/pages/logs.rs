@@ -69,7 +69,7 @@ fn thing(e: &Entry) -> Thing<Messages> {
 fn save(bridge: &mut Bridge, text: String, path: &Path) {
     let (path, there) = (path.to_path_buf(), path.display().to_string());
     let write = move |_: &crate::bridge::Work| files::write_whole(&path, text).map_err(|e| reason(&e));
-    bridge.aside(write, move |app, result| {
+    bridge.saves(write, move |app, result| {
         app.pages.logs.say(match result.and_then(|r| r) {
             Ok(()) => tr!("Saved as {path}", path = there),
             Err(e) => tr!("It couldn't be saved: {e}", e),

@@ -598,6 +598,11 @@ pub fn zypper_looked(pc: &Pc) -> Option<f64> {
     newest(&sources.map(|f| f.join("solv")).collect::<Vec<_>>())
 }
 
+/// Too long ago for "nothing is waiting" to mean anything.
+pub fn is_stale(pc: &Pc, at: f64) -> bool {
+    pc.now() - at > 7.0 * 86400.0
+}
+
 pub fn when(pc: &Pc, at: f64) -> String {
     match ((pc.now() - at) / 86400.0).floor() as i64 {
         ..1 => tr!("today"),

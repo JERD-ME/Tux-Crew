@@ -144,7 +144,8 @@ fn list_for(h: &Helper, name: &str, take: Take) -> Result<Vec<Package>, Vec<u8>>
             Ok(list)
         }
         Pm::Pacman => {
-            let said = ask(&["pacman", if with { "-Rs" } else { "-R" }, "--print", "--print-format", "%n  %v", "--", name]);
+            // a warning beside the answer is no package
+            let said = h.ask(&["pacman", if with { "-Rs" } else { "-R" }, "--print", "--print-format", "%n  %v", "--", name]);
             if !said.worked() {
                 return Err(pacman_trouble(&String::from_utf8_lossy(&trouble(&said))));
             }
@@ -418,6 +419,16 @@ mod tests {
             assert_eq!(h.act(&format!("uninstall-snap{bad}")), Err(WRONG), "{bad}");
         }
         assert!(is_snap("gimp-2_two") && is_snap("0ad"));
+    }
+
+    /// pacman warns about old words in its settings at every call.
+    #[test]
+    fn a_warning_is_no_package() {
+        let (b, mut h) = with(Pm::Pacman);
+        let warns = "echo \"warning: config file /etc/pacman.conf, line 34: directive 'TotalDownload' not recognized.\" >&2";
+        b.program("pacman", &format!("{warns}; case \"$*\" in *--print*) echo 'gimp  3-1' ;; esac"));
+        assert_eq!((h.act("preview-uninstall gimp"), b.said()), (Ok(()), "gimp  3-1\n".into()));
+        assert!(!Package::new("warning:", "config").is_sound() && Package::new("libc6:i386", "2").is_sound());
     }
 
     #[test]

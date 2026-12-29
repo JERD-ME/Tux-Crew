@@ -3,7 +3,7 @@
 
 use crew::pc::Pc;
 use crew::printers::{self, ACTION, Paper, Printer, SERVICE, State};
-use crew::step::Fix;
+use crew::step::{self, Fix, ended, job};
 use crew::text::{capital, human};
 use crew::{tr, trn};
 
@@ -83,20 +83,33 @@ fn paper(p: &Printer, paper: &Paper) -> Thing<Desk> {
         .can(Item::Paper(paper.clone()), [Act::Cancel])
 }
 
-/// Only what is the user's own can go without the administrator. numbers: of the documents.
+/// Only what is the user's own can go without the administrator.
 fn cancel(papers: &[Paper], title: String, note: String) -> Fix {
-    if papers.iter().all(|p| p.mine) {
-        let commands = papers.iter().map(|p| vec!["cancel".into(), p.number.to_string()]).collect();
-        return Fix { record: "tool".into(), ..by_commands("cancel-print", title, note, commands) };
-    }
     let numbers: Vec<String> = papers.iter().map(|p| p.number.to_string()).collect();
-    by_admin(format!("{ACTION} cancel {}", numbers.join(" ")), title, note)
+    if papers.iter().any(|p| !p.mine) {
+        return Fix { partly: step::in_part(), ..by_admin(format!("{ACTION} cancel {}", numbers.join(" ")), title, note) };
+    }
+    let work = job(move |pc, emit| {
+        // one can be printed by now, which must not keep the others
+        let (failed, all) = (numbers.iter().filter(|number| pc.stream(&["cancel", number], emit) != 0).count(), numbers.len());
+        if failed > 0 && all > 1 {
+            emit.line(&tr!("{failed} of {all} couldn't be stopped. They may be printed already.", failed, all));
+        }
+        match failed {
+            0 => ended::DONE,
+            n if n < all => ended::PARTLY,
+            _ => ended::FAILED,
+        }
+    });
+    Fix { record: "tool".into(), partly: step::in_part(), ..Fix::own("cancel-print", title, note, work) }
 }
 
 /// All that waits at this printer now.
 fn clear(pc: &Pc, name: &str) -> Result<Fix, String> {
     let now = printers::read(pc);
-    let Some(p) = now.printers.iter().find(|p| p.name == name && !p.papers.is_empty()) else { return Err(tr!("Nothing waits there any more.")) };
+    let Some(p) = now.printers.iter().find(|p| p.name == name && !p.papers.is_empty()) else {
+        return Err(now.unsure().unwrap_or_else(|| tr!("Nothing waits there any more.")));
+    };
     let mut note: Vec<String> = p.papers.iter().map(|p| format!("  {}, {}", paper_words(p), human(p.bytes))).collect();
     if p.papers.iter().any(|p| !p.mine) {
         note.push(tr!("Some of these belong to other accounts of this PC."));
@@ -137,8 +150,7 @@ impl Tool for Desk {
             let known = pc.run_for(10.0, ["systemctl", "show", "-p", "LoadState", "--value", SERVICE]).1;
             let can = if known.trim() == "loaded" { vec![Act::Restart] } else { vec![] };
             let note = match () {
-                () if !now.runs => tr!("The print service doesn't answer."),
-                () if now.slow => tr!("The print service didn't answer in time, so something can be missing in this list."),
+                () if now.unsure().is_some() => now.unsure().unwrap_or_default(),
                 () if now.printers.is_empty() => tr!("No printer is set up, and none was found in the network."),
                 () if now.printers.iter().all(|p| p.papers.is_empty()) => tr!("Nothing waits to be printed."),
                 () => String::new(),

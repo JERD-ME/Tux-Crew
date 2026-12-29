@@ -17,6 +17,7 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use crate::files;
 use crate::pc::{Pc, in_folder};
 
 /// Where Steam can be, as a package of the system, a Flatpak or a Snap.
@@ -77,9 +78,11 @@ pub(crate) fn homes(pc: &Pc) -> Vec<PathBuf> {
     there.filter(|p| seen.insert(p.canonicalize().unwrap_or_else(|_| p.clone()))).collect()
 }
 
-/// The folders that games are in: Steam's own one, and those on other disks.
+/// The folders that games are in: Steam's own one, and those on other disks. One with two names is in it once: Debian's package has a link to its
+/// folder, and Steam lists the other name.
 pub(crate) fn libraries(pc: &Pc, home: &Path) -> Vec<PathBuf> {
     let mut all = vec![home.to_path_buf()];
+    let mut seen = BTreeSet::from([files::real_path(home)]);
     // the Flatpak has a home folder of its own, but calls it by the name of the real one
     let own_home = pc.home.join(".var/app").join(FLATPAK);
     let meant = |path: PathBuf| match path.strip_prefix(&pc.home).map(|below| own_home.join(below)) {
@@ -90,7 +93,7 @@ pub(crate) fn libraries(pc: &Pc, home: &Path) -> Vec<PathBuf> {
         let words = quoted(&String::from_utf8_lossy(&slurp(&home.join(list)).unwrap_or_default()));
         let paths = words.windows(2).filter(|w| w[0].eq_ignore_ascii_case("path") && w[1].starts_with('/')).map(|w| meant(pc.path(&w[1])));
         for path in paths {
-            if !all.contains(&path) {
+            if seen.insert(files::real_path(&path)) {
                 all.push(path);
             }
         }

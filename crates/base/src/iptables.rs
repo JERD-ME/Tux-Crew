@@ -212,7 +212,7 @@ pub fn target<S: AsRef<str>>(words: &[S]) -> Option<&str> {
 
 /// Could iptables read its own tables? Where nft has put a rule into one of them that iptables doesn't know, it only says so and leaves them out.
 pub fn is_whole(text: &str) -> bool {
-    !text.lines().any(|line| line.starts_with("# Table ") && line.contains("is incompatible"))
+    !text.lines().any(|line| line.starts_with("# Table ") && line.contains("incompatible"))
 }
 
 /// All tables with their chains and rules. "filter" is always one of them.
@@ -426,6 +426,14 @@ pub fn basics(table: &Table, chain: &Chain, six: bool) -> Vec<&'static str> {
     }
     if six && !kinds.all(|kind| is_let_in(table, chain, |words| all(words) || finds(words, kind))) {
         found.push("-p ipv6-icmp -j ACCEPT");
+    }
+    // the question for an address goes to all, so what comes back doesn't count as an answer
+    let has_it = |ports: &str| {
+        let ends = |one: &str| one.split_once(':').map_or((one.parse(), one.parse()), |(first, last)| (first.parse::<u16>(), last.parse::<u16>()));
+        ports.split(',').any(|one| matches!(ends(one), (Ok(first), Ok(last)) if (first..=last).contains(&546)))
+    };
+    if six && card == "-i" && !is_let_in(table, chain, |words| all(words) || value(words, &["--dport", "--dports"]).is_some_and(has_it)) {
+        found.push("-s fe80::/10 -p udp -m udp --dport 546 -j ACCEPT");
     }
     found
 }
@@ -750,17 +758,25 @@ COMMIT
     fn what_has_to_be_let_through() {
         const ANSWERS: &str = "-m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT";
         let missing = |rules: &[&str], six| basics(&table(rules), &table(rules).chains[0], six);
-        assert_eq!(missing(&[], true), [ANSWERS, "-i lo -j ACCEPT", "-p ipv6-icmp -j ACCEPT"]);
+        assert_eq!(missing(&[], true), [ANSWERS, "-i lo -j ACCEPT", "-p ipv6-icmp -j ACCEPT", "-s fe80::/10 -p udp -m udp --dport 546 -j ACCEPT"]);
         assert_eq!(missing(&[ANSWERS], false), ["-i lo -j ACCEPT"]);
         assert_eq!(missing(&["! -i lo -j ACCEPT", "-i lo -p tcp -j ACCEPT", ANSWERS], false), ["-i lo -j ACCEPT"]);
         // a ping alone, or one of the messages, isn't enough for IPv6
         let kind = |n: &str| format!("-p ipv6-icmp -m icmp6 --icmpv6-type {n} -j ACCEPT");
         let with = |kinds: &[&str]| {
             let more: Vec<String> = kinds.iter().map(|n| kind(n)).collect();
-            missing(&[&[ANSWERS, "-i lo -j ACCEPT"], &more.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat(), true).is_empty()
+            missing(
+                &[
+                    &[ANSWERS, "-i lo -j ACCEPT", "-s fe80::/10 -p udp --dport 546 -j ACCEPT"],
+                    &more.iter().map(String::as_str).collect::<Vec<_>>()[..],
+                ]
+                .concat(),
+                true,
+            )
+            .is_empty()
         };
         assert!(with(&["134", "135", "neighbour-advertisement"]) && !with(&["128"]) && !with(&["135"]) && !with(&["135", "136"]));
-        assert!(missing(&[ANSWERS, "-i lo -j ACCEPT", "-p ipv6-icmp -j ACCEPT"], true).is_empty());
+        assert!(missing(&[ANSWERS, "-i lo -j ACCEPT", "-p ipv6-icmp -j ACCEPT", "-p udp -m multiport --dports 53,546 -j ACCEPT"], true).is_empty());
         assert!(!missing(&[ANSWERS, "-i lo -j ACCEPT", "-s fe80::/10 -p ipv6-icmp -j ACCEPT"], true).is_empty());
         assert!(missing(&["-j ACCEPT"], true).is_empty());
         let filter = Table::new("filter");

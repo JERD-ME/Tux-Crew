@@ -165,8 +165,9 @@ fn older_flatpaks(pc: &Pc, item: &Item) -> Result<Vec<Older>, String> {
         return Err(not_looked_up(&said));
     }
     let all = commits(&said);
-    // what is newer than this one isn't older. If the store doesn't know this one any more, nobody can say
-    let at = all.iter().position(|one| one.key == now).unwrap_or(all.len());
+    // what is newer than this one isn't older
+    let at = all.iter().position(|one| one.key == now);
+    let at = at.ok_or_else(|| tr!("The store doesn't know the version that is installed, so nobody can say which ones are older."))?;
     Ok(all.into_iter().skip(at + 1).take(MOST).collect())
 }
 
@@ -431,6 +432,8 @@ mod tests {
         assert_eq!(older(&pc(B, 0), &draw("--system")), Ok(vec![c.clone()]));
         assert_eq!(older(&pc(A, 0), &draw("--system")).unwrap().len(), 2);
         assert_eq!(older(&pc(C, 0), &draw("--system")), Err("The store of Draw doesn't have an older version any more.".into()));
+        let gone = "4444444444444444444444444444444444444444444444444444444444444444";
+        assert!(older(&pc(gone, 0), &draw("--system")).unwrap_err().contains("doesn't know the version that is installed"));
         assert_eq!(older(&pc(B, 1), &draw("--system")), Err("The older versions couldn't be looked up: error: no network".into()));
         assert!(older(&pc("?", 0), &draw("--system")).unwrap_err().contains("where Draw came from"));
         // for everyone, that is the administrator's

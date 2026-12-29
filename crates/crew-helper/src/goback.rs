@@ -51,6 +51,10 @@ pub fn settled(h: &Helper, removes: bool) -> Step {
             "This is the system that was kept, and the next start of the PC takes the other one. Restart the PC first, or make this one the usual system first, under Restore points."
         }
         State::After(_) if removes => "The other system may still need the older kernels. Decide about that one first, under Restore points.",
+        // a new kernel takes its options from this start, where the system still had its other name
+        State::After(_) if !goback::is_started_by_its_name(&h.pc) => {
+            "This system has just become the usual one. Restart the PC first, so that it also starts by that name."
+        }
         State::After(_) | State::Plain => return Ok(()),
     };
     h.end(ended::HELD, format!("{}Nothing was changed. {why}", if h.unwatched { "Needs you: " } else { "" }))
@@ -252,7 +256,12 @@ fn revived(h: &Helper, then: &Path, me: Option<&str>) -> Vec<String> {
         other || leads(&groups_then, name) > leads(&groups_now, name)
     };
     let passwd = read(then, "etc/passwd");
-    people(&passwd).into_iter().filter(changed).map(String::from).collect()
+    let keys = |top: &Path| -> BTreeSet<String> {
+        let all = read(top, "root/.ssh/authorized_keys");
+        all.lines().map(|line| line.trim().to_string()).filter(|line| !line.is_empty() && !line.starts_with('#')).collect()
+    };
+    let gone_keys = !keys(then).is_subset(&keys(&now));
+    people(&passwd).into_iter().chain(["root"]).filter(|name| changed(name) || *name == "root" && gone_keys).map(String::from).collect()
 }
 
 fn disk_lists_differ(h: &Helper, then: &Path) -> bool {
@@ -432,6 +441,11 @@ fn furnish(h: &Helper, new: &Path, others: &[PathBuf]) -> io::Result<()> {
             fs::remove_file(link)?;
         }
     }
+    todays_disks(h, new)
+}
+
+/// The lists of the other system become those of this one.
+fn todays_disks(h: &Helper, new: &Path) -> io::Result<()> {
     for file in DISK_LISTS {
         let (from, to) = (h.pc.path(file), new.join(&file[1..]));
         let now = match fs::read(&from) {
@@ -622,8 +636,8 @@ pub fn goback_return(h: &mut Helper, _: &[&str]) -> Step {
     // which of the two comes, and which one is kept
     let (comes, stays) = if aside { (&this, &other) } else { (&other, &this) };
     let new = Mark { at: h.pc.now() as i64, boot: this_boot(&h.pc), fresh: false, back: !mark.back, entry: last.clone(), ..mark.clone() };
-    // what was scheduled there can have been turned off here since
-    if !aside && schedule::carry(h, comes).is_err()
+    // what was scheduled there can have been turned off here since, and a drive that it waits for can be gone
+    if !aside && schedule::carry(h, comes).and_then(|()| todays_disks(h, comes)).is_err()
         || !unused && carry_new_points(h, stays, comes, mark.at).is_err()
         || put_mark(comes, &new).is_err()
     {
@@ -979,10 +993,34 @@ mod tests {
         b.pc.put("/etc/shadow", "root:!:1\nalex:one:1\nlou:!l:1::::1:\nmax:m:1:::::\nsam:s:1:::::\n");
         b.pc.put("/etc/group", "wheel:x:10:alex\n");
         assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again lou".into(), "again max".into()]));
+        // the administrator itself: the password, and keys that were taken away since
+        b.pc.put("/etc/shadow", "root:$6$new:1\nalex:one:1\nlou:l:1:::::\nmax:m:1:::::\nsam:s:1:::::\n");
+        assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again max".into(), "again root".into()]));
+        b.pc.put("/etc/shadow", "root:!:1\nalex:one:1\nlou:l:1:::::\nmax:m:1:::::\nsam:s:1:::::\n");
+        assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again max".into()]));
+        then(&b, "/root/.ssh/authorized_keys", "ssh-ed25519 AAAA old\n");
+        assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again max".into(), "again root".into()]));
+        b.pc.put("/root/.ssh/authorized_keys", "ssh-ed25519 BBBB new\nssh-ed25519 AAAA old\n");
+        assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again max".into()]));
         b.pc.put("/etc/fstab", format!("# a remark\n{FSTAB}"));
         assert!(!disk_lists_differ(&h, &top));
         b.pc.put("/etc/fstab", format!("{FSTAB}UUID=2 /games ext4 defaults 0 0\n"));
         assert!(disk_lists_differ(&h, &top));
+    }
+
+    /// Back in the other system, a drive that is gone since would keep it from starting.
+    #[test]
+    fn the_other_system_gets_todays_list_of_disks() {
+        let b = bench();
+        b.pc.put("/kept/etc/fstab", format!("{FSTAB}UUID=2 /data ext4 defaults 1 2\n"));
+        b.pc.put("/kept/etc/crypttab", "old UUID=3 none\n");
+        let h = b.helper();
+        todays_disks(&h, &b.pc.path("/kept")).unwrap();
+        assert_eq!((b.pc.read("/kept/etc/fstab").unwrap().as_str(), b.pc.read("/kept/etc/crypttab").unwrap().as_str()), (FSTAB, ""));
+        b.pc.put("/etc/crypttab", "new UUID=4 none\n");
+        fs::remove_file(b.pc.path("/kept/etc/crypttab")).unwrap();
+        todays_disks(&h, &b.pc.path("/kept")).unwrap();
+        assert_eq!(b.pc.read("/kept/etc/crypttab").unwrap(), "new UUID=4 none\n");
     }
 
     #[test]
@@ -1024,6 +1062,11 @@ mod tests {
             assert!(said.starts_with("Needs you: ") && said.contains(words), "{said}");
             assert_eq!(h.act("ping"), Ok(()));
         }
+        // it is the usual one since a moment ago, and was started under its other name
+        b.pc.put("/proc/cmdline", format!("root=UUID=1 ro rootflags=subvol={KEPT}\n"));
+        let mut h = b.helper();
+        assert_eq!(h.act("upgrade"), Err(ended::HELD));
+        assert!(b.said().contains("has just become the usual one. Restart the PC first"));
         assert!(!b.pc.path("/usr/bin/dnf.ran").exists());
     }
 }

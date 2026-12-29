@@ -62,6 +62,10 @@ pub trait Tool: Default + 'static {
     fn soon(&self) -> Option<Duration> {
         None
     }
+    /// What "Rescan" does, where it is more than reading the list again.
+    fn again(&self) -> Option<Self::Act> {
+        None
+    }
     /// What the last step did can only be seen with the rest, so the admin helper is asked for that, too.
     fn wants_rest(&self) -> bool {
         false
@@ -229,6 +233,10 @@ impl<T: Tool> Thing<T> {
         (self.item, self.can) = (Some(item), can.into());
         self
     }
+    /// Without this button.
+    pub fn cannot(&mut self, act: T::Act) {
+        self.can.retain(|one| *one != act);
+    }
     fn has(&self, wanted: &str) -> bool {
         wanted.is_empty() || search::fits(&format!("{} {}", self.cells.join(" "), self.more).to_lowercase(), wanted)
     }
@@ -316,12 +324,14 @@ pub struct Field {
     only_if: Option<(&'static str, Vec<&'static str>)>,
     /// It takes a whole line.
     long: bool,
+    /// So many lines can be written in it. 0: only one, which has no line ends.
+    rows: usize,
     /// A new line starts with it.
     below: bool,
 }
 impl Field {
     fn new(id: impl Into<Name>, title: String, kind: Kind) -> Field {
-        Field { id: id.into(), title, hint: String::new(), kind, only_if: None, long: false, below: false }
+        Field { id: id.into(), title, hint: String::new(), kind, only_if: None, long: false, rows: 0, below: false }
     }
     pub fn text(id: impl Into<Name>, title: String) -> Field {
         Field::new(id, title, Kind::Text(String::new()))
@@ -357,6 +367,10 @@ impl Field {
     pub fn long(mut self) -> Field {
         self.long = true;
         self
+    }
+    /// Text of more than one line.
+    pub fn rows(self, rows: usize) -> Field {
+        Field { rows, ..self.long().below() }
     }
     pub fn below(mut self) -> Field {
         self.below = true;
@@ -452,6 +466,10 @@ impl Form {
                         }
                         let wide = wanted.min(ui.available_width());
                         match &mut field.kind {
+                            Kind::Text(text) if field.rows > 0 => {
+                                let room = |ui: &mut Ui| kit::pad(ui, &field.title, text, &field.hint, field.rows);
+                                Some(ui.allocate_ui(egui::vec2(wide, 0.0), room).inner)
+                            }
                             Kind::Text(text) => {
                                 let response = kit::entry(ui, id, text, &field.hint, wide);
                                 response.widget_info(|| {
@@ -477,7 +495,7 @@ impl Form {
                     if std::mem::take(&mut first) {
                         response.request_focus();
                     }
-                    if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    if field.rows == 0 && response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                         end = Some(true);
                     }
                 }
@@ -917,7 +935,10 @@ impl<T: Tool> ListPage<T> {
     fn pressed(&mut self, bridge: &mut Bridge, what: Pressed<T::Act>) {
         self.said.clear();
         let (act, of_line) = match what {
-            Pressed::Again => return self.renew(bridge, false),
+            Pressed::Again => match self.tool.again().filter(|_| self.missing.is_none()) {
+                Some(act) => (act, false),
+                None => return self.renew(bridge, false),
+            },
             Pressed::Unlock => return self.unlock(bridge),
             Pressed::Act(act, of_line) => (act, of_line),
         };

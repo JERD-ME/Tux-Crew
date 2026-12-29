@@ -4,6 +4,8 @@
 
 mod common;
 
+use std::sync::atomic::Ordering;
+
 use common::{Rig, alive, rig_with};
 use crew::pc::Pc;
 use crew::{base64, disk, iscsi, raid, stick};
@@ -151,8 +153,16 @@ fn the_data_of_a_failing_drive() {
     rig.asks("Copy Example Disk (sdb) with ddrescue?");
     assert!(rig.warned("sdf, 57.3 GB"), "{}", rig.output());
     let line = format!("rescue sdb {} drive sdf {}", mark(&rig, "sdb"), mark(&rig, "sdf"));
+    rig.helper.hold(&line);
     sure(&mut rig);
-    does(&mut rig, &line);
+    rig.answer("y");
+    rig.until("it copies", |app| app.bridge.stop_words().as_deref() == Some("Stop the copy"));
+    rig.frames(2);
+    assert!(!rig.helper.cancelled.load(Ordering::SeqCst));
+    rig.press("Stop the copy");
+    assert!(rig.helper.cancelled.load(Ordering::SeqCst), "the helper hears of it");
+    rig.idle();
+    assert!(rig.helper.asked().contains(&line));
     // into a file, which is chosen first
     rig.choose("Example Disk (sdb), 28");
     rig.press("Rescue its data…");

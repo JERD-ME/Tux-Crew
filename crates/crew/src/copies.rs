@@ -98,6 +98,8 @@ pub struct Backup {
     pub through: bool,
     /// It went through before and has taken away what isn't in the folder. Until then, the files of somebody else can be there.
     pub clean: bool,
+    /// Drives that were mounted inside the folder the last time, as paths from there on. Without one of them, its files only seem to be deleted.
+    pub inside: Vec<String>,
 }
 
 // ---------- remembering them ------------------------------------------------------------
@@ -125,8 +127,9 @@ impl Backup {
         let through = row["through"].as_bool().unwrap_or(good.is_some());
         let clean = row["clean"].as_bool().unwrap_or(good.is_some() && gone != Gone::Stays);
         let marked = row["marked"].as_bool().unwrap_or(through);
+        let inside = row["inside"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect();
         let (id, name, from) = (word("id")?, word("name")?, word("from")?.into());
-        Some(Backup { id, name, from, to, gone, skip, no_caches, last, good, marked, through, clean })
+        Some(Backup { id, name, from, to, gone, skip, no_caches, last, good, marked, through, clean, inside })
     }
 
     fn row(&self) -> Value {
@@ -139,7 +142,7 @@ impl Backup {
             "id": self.id, "name": self.name, "from": self.from.to_string_lossy(), "kind": kind, "who": who, "folder": folder,
             "gone": self.gone.word(), "skip": self.skip, "no caches": self.no_caches,
             "last": self.last.as_ref().map(|l| l.at), "worked": self.last.as_ref().map(|l| l.worked), "good": self.good,
-            "marked": self.marked, "through": self.through, "clean": self.clean,
+            "marked": self.marked, "through": self.through, "clean": self.clean, "inside": self.inside,
         })
     }
 }
@@ -201,7 +204,9 @@ fn note_end(pc: &Pc, id: &str, worked: bool, through: bool, asked: bool) {
         b.last = Some(Last { at: pc.now(), worked });
         if through {
             b.through = true;
-            b.marked = mark(b);
+            b.inside = drives_in(&b.from, &files::mount_table(pc));
+            // it isn't made again on whatever is there without the drive
+            b.marked = b.marked || mark(b);
             // rsync takes nothing away when it couldn't read something, so files of somebody else can still be there
             b.clean |= (worked || asked) && b.gone != Gone::Stays;
         }
@@ -565,6 +570,19 @@ fn elsewhere(from: &Path, table: &[Mount]) -> Vec<String> {
     inside.map(|rest| format!("/{}", rest.to_string_lossy())).collect()
 }
 
+/// The drives that are mounted in this folder. Their files are copied, too.
+fn drives_in(from: &Path, table: &[Mount]) -> Vec<String> {
+    let real = real_path(from);
+    let other = elsewhere(from, table);
+    let own =
+        table.iter().filter(|m| m.place != real && !["tmpfs", "ramfs", "autofs", "squashfs", "overlay", "proc", "sysfs"].contains(&m.kind.as_str()));
+    let mut all: Vec<String> = own.filter_map(|m| Some(format!("/{}", m.place.strip_prefix(&real).ok()?.to_string_lossy()))).collect();
+    all.retain(|place| !other.contains(place));
+    all.sort();
+    all.dedup();
+    all
+}
+
 // ---------- what would happen -------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -588,6 +606,8 @@ pub struct Plan {
     pub lines: Vec<String>,
     /// What couldn't be read.
     pub trouble: Vec<String>,
+    /// Places in the folder where a drive was mounted the last time, and isn't now.
+    pub away: Vec<String>,
 }
 
 impl Plan {
@@ -715,10 +735,12 @@ pub fn plan(pc: &Pc, b: &Backup, stopper: &Stopper) -> Result<Plan, String> {
     if let Some(why) = b.why_not(pc) {
         return Err(why);
     }
-    let mut found = Plan::default();
+    let here = drives_in(&b.from, &files::mount_table(pc));
+    let shown = |place: &&String| crate::cleanup::shown(pc, &b.from.join(place.trim_start_matches('/')));
+    let mut found = Plan { away: b.inside.iter().filter(|place| !here.contains(place)).map(|place| shown(&place)).collect(), ..Plan::default() };
     let code = if let Place::Cloud(..) = b.to {
         let mut ask = |more: &[&str]| {
-            let (mut new, mut moved) = (Plan::default(), vec![]);
+            let (mut new, mut moved) = (Plan { away: found.away.clone(), ..Plan::default() }, vec![]);
             let cmd = b.forward(pc, &[&["--dry-run", "--use-json-log", "--stats=1h", "-v", "--retries=1"], more].concat());
             let code = pc.stream_with(&cmd, &mut Counts(|line: &str| new.rclone(line, &mut moved)), None, stopper);
             found = new;
@@ -786,6 +808,9 @@ pub fn cautions(pc: &Pc, b: &Backup, plan: &Plan) -> Vec<String> {
     if plan.taken {
         all.push(tr!("Files with the same names are there already. They are replaced and can't be brought back."));
     }
+    if plan.going() > 0 && !plan.away.is_empty() {
+        all.push(tr!("The drive that belongs into {places} isn't mounted, so its files only seem to be deleted.", places = plan.away.join(", ")));
+    }
     if too_many(b, plan) {
         all.push(tr!("That is more than half of the backup. Look whether the folder is still what you think it is."));
     }
@@ -840,6 +865,16 @@ fn too_many(b: &Backup, plan: &Plan) -> bool {
 
 /// Why this doesn't run without somebody who looks at it first, if so.
 fn waits(b: &Backup, plan: &Plan) -> Option<String> {
+    if plan.going() > 0 && !plan.away.is_empty() {
+        return Some(tr!(
+            "The drive that belongs into {places} isn't mounted, so it waits for you. Its files would be taken out of the copy.",
+            places = plan.away.join(", ")
+        ));
+    }
+    // the other computer doesn't say that its drive is missing. It has the empty folder then
+    if b.through && !plan.mixed && plan.all > 0 && plan.new == plan.all && !matches!(b.to, Place::Folder(_)) {
+        return Some(tr!("Nothing of this backup is there any more, so it waits for you. Is the drive of the other computer connected?"));
+    }
     if !b.clean && plan.gone > 0 || plan.taken {
         return Some(tr!(
             "There is a folder with this name there already, with other files in it, so it waits for you. Start it on the page Backups if they may go."
@@ -889,7 +924,13 @@ pub fn run(pc: &Pc, b: &Backup, plan: &Plan, most: Option<usize>, emit: &mut dyn
     let most = most.filter(|_| b.gone == Gone::Follows).map(|n| format!("--max-delete={n}"));
     let more: Vec<&str> = see(b, emit).iter().copied().chain(most.as_deref()).collect();
     let code = pc.stream_with(&b.forward(pc, &more), emit, None, stopper);
-    let end = judge(b, code, !plan.trouble.is_empty(), stopper);
+    let mut end = judge(b, code, !plan.trouble.is_empty(), stopper);
+    if end.code != ended::STOPPED
+        && let Some(why) = b.absent(pc)
+    {
+        emit.line(&why); // it went away in the meantime
+        end = ended::FAILED.into();
+    }
     if let Some(hint) = let_in(b).filter(|_| code == NOT_IN) {
         emit.line(&hint);
     }
@@ -917,7 +958,7 @@ pub fn run_all(pc: &Pc, seen: Option<&Seen>, emit: &mut dyn Emit, stopper: &Stop
         Ok(all) => all,
         Err(why) => return Ended::with(ended::FAILED, why),
     };
-    let (mut done, mut failed, mut later, mut asks, mut old) = (0, 0, 0, 0, vec![]);
+    let (mut done, mut partly, mut failed, mut later, mut asks, mut old) = (0, 0, 0, 0, 0, vec![]);
     for b in &all {
         if stopper.stopped() {
             return ended::STOPPED.into();
@@ -950,8 +991,13 @@ pub fn run_all(pc: &Pc, seen: Option<&Seen>, emit: &mut dyn Emit, stopper: &Stop
                     asks += 1;
                     continue;
                 }
-                match run(pc, b, &plan, most, emit, stopper).code {
+                let end = run(pc, b, &plan, most, emit, stopper);
+                if let Some(words) = &end.words {
+                    emit.line(words);
+                }
+                match end.code {
                     ended::DONE => done += 1,
+                    ended::PARTLY => partly += 1,
                     _ => failed += 1,
                 }
             }
@@ -961,6 +1007,9 @@ pub fn run_all(pc: &Pc, seen: Option<&Seen>, emit: &mut dyn Emit, stopper: &Stop
         return ended::STOPPED.into();
     }
     let mut words = vec![trn!("{n} backup is up to date", "{n} backups are up to date", done)];
+    if partly > 0 {
+        words.push(trn!("{n} lacks some files, and the output says why", "{n} lack some files, and the output says why", partly));
+    }
     if failed > 0 {
         words.push(trn!("{n} didn't work", "{n} didn't work", failed));
     }
@@ -975,7 +1024,7 @@ pub fn run_all(pc: &Pc, seen: Option<&Seen>, emit: &mut dyn Emit, stopper: &Stop
     }
     let code = match () {
         () if failed > 0 => ended::FAILED,
-        () if asks > 0 || !old.is_empty() || done == 0 && later > 0 => ended::HELD,
+        () if partly > 0 || asks > 0 || !old.is_empty() || done == 0 && later > 0 => ended::HELD,
         () => ended::DONE,
     };
     Ended::with(code, words.join(", "))
@@ -1145,6 +1194,7 @@ mod tests {
             marked: false,
             through: false,
             clean: false,
+            inside: vec![],
         }
     }
 
@@ -1385,6 +1435,84 @@ mod tests {
         }
         let kept = Backup { clean: true, ..b };
         assert!(too_many(&kept, &plan(200, 300, 300)) && !too_many(&kept, &plan(90, 300, 300)));
+    }
+
+    fn mounted(home: &Home, rows: &[(&Path, &str)]) {
+        let row = |(place, kind): &(&Path, &str)| format!("30 20 8:17 / {} rw - {kind} /dev/sdb1 rw\n", place.display());
+        home.pc.put("/proc/self/mountinfo", "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n".to_string() + &rows.iter().map(row).collect::<String>());
+    }
+
+    /// Its files are gone from the folder then, and nobody has deleted them.
+    #[test]
+    fn a_drive_inside_the_folder_that_is_not_mounted() {
+        let home = Home::new();
+        let (b, drive) = ready(&home);
+        std::fs::write(drive.join(MARK), "x").unwrap();
+        let videos = home.pc.home.join("Documents/Videos");
+        let others = [home.pc.home.join("Documents/cloud"), home.pc.home.join("Documents/ram"), home.pc.home.join("Other")];
+        let rest = [(others[0].as_path(), "fuse.rclone"), (others[1].as_path(), "tmpfs"), (others[2].as_path(), "ext4")];
+        mounted(&home, &[&[(videos.as_path(), "ext4")][..], &rest].concat());
+        put(&home.pc, Backup { gone: Gone::Follows, marked: true, through: true, clean: true, ..b }).unwrap();
+        let pc = home.pc.clone().answers(|cmd| {
+            let gone = "*deleting  |0|Videos/a\n*deleting  |0|Videos/b\nNumber of files: 90 (reg: 80, dir: 10)\n";
+            (cmd[0] == "rsync").then(|| (0, if cmd.contains(&"--dry-run") { gone } else { "copied" }.into()))
+        });
+        let go = |said: &mut Vec<String>| run_all(&pc, None, said, &Stopper::default());
+        assert_eq!(go(&mut vec![]).code, ended::DONE);
+        assert_eq!(load(&pc).unwrap()[0].inside, ["/Videos"]);
+        mounted(&home, &rest);
+        let mut said = vec![];
+        let end = go(&mut said);
+        assert_eq!((end.code, end.words.unwrap().as_str()), (ended::HELD, "0 backups are up to date, 1 needs you"));
+        assert!(!said.contains(&"copied".into()) && said.iter().any(|l| l.contains("Documents/Videos isn't mounted")), "{said:?}");
+        // whoever says that they may go doesn't get asked again
+        let b = load(&pc).unwrap().remove(0);
+        let found = plan(&pc, &b, &Stopper::default()).unwrap();
+        assert!(cautions(&pc, &b, &found).iter().any(|c| c.contains("only seem to be deleted")));
+        assert_eq!(run(&pc, &b, &found, None, &mut vec![], &Stopper::default()).code, ended::DONE);
+        assert_eq!(go(&mut vec![]).code, ended::DONE);
+    }
+
+    #[test]
+    fn some_files_that_can_not_be_read() {
+        let home = Home::new();
+        let (b, _) = ready(&home);
+        put(&home.pc, b).unwrap();
+        let mut said = vec![];
+        let end = run_all(&home.pc.clone().programs(&[("rsync", 23, "")]), None, &mut said, &Stopper::default());
+        let words = "0 backups are up to date, 1 lacks some files, and the output says why";
+        assert_eq!((end.code, end.words.unwrap().as_str()), (ended::HELD, words));
+        assert_eq!(said.last().unwrap(), "Some files couldn't be saved. The output says which.");
+    }
+
+    /// The empty folder below it is no place for a backup.
+    #[test]
+    fn a_drive_that_goes_away_during_a_run() {
+        let home = Home::new();
+        let (b, drive) = ready(&home);
+        std::fs::write(drive.join(MARK), "x").unwrap();
+        put(&home.pc, Backup { marked: true, through: true, ..b }).unwrap();
+        let mark = drive.join(MARK);
+        let pc = home.pc.clone().answers(move |cmd| {
+            if cmd[0] == "rsync" && !cmd.contains(&"--dry-run") {
+                std::fs::remove_file(&mark).unwrap();
+            }
+            (cmd[0] == "rsync").then(|| (23, "Number of files: 9 (reg: 8, dir: 1)\n".into()))
+        });
+        assert_eq!(run_all(&pc, None, &mut vec![], &Stopper::default()).code, ended::FAILED);
+        assert!(load(&pc).unwrap()[0].marked && !drive.join(MARK).exists());
+    }
+
+    #[test]
+    fn a_drive_that_is_missing_on_the_other_computer() {
+        let home = Home::new();
+        let (b, _) = ready(&home);
+        let far = Backup { to: Place::Computer("me@pi".into(), "/mnt/usb".into()), ..b };
+        let all_new = Plan { new: 8, all: 8, ..Plan::default() };
+        assert!(waits(&far, &all_new).is_none(), "the first time, that is how it should be");
+        let far = Backup { through: true, ..far };
+        assert!(waits(&far, &all_new).is_some_and(|why| why.contains("the other computer")));
+        assert!(waits(&far, &Plan { all: 9, ..all_new }).is_none());
     }
 
     /// Files of somebody else with the same names would be replaced for good.

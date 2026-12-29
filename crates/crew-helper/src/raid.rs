@@ -186,7 +186,9 @@ fn out(h: &Helper, one: &Raid, member: &str) -> Step {
     if !one.can_go(member) {
         return h.end(WRONG, "Refused: without this drive, files of the RAID would be gone.");
     }
-    let (raid, drive) = (path(one), format!("/dev/{member}"));
+    // one that was unplugged has no file any more, and mdadm only takes the kernel's name for it
+    let (raid, is_there) = (path(one), h.pc.exists(format!("/dev/{member}")));
+    let drive = if is_there { format!("/dev/{member}") } else { member.to_string() };
     if one.members.iter().any(|m| m.name == member && m.state != State::Broken) {
         h.step(&["mdadm", &raid, "--fail", &drive])?;
     }
@@ -200,7 +202,7 @@ fn out(h: &Helper, one: &Raid, member: &str) -> Step {
     if !gone {
         return h.end(ended::FAILED, "The RAID still holds it. Try again in a moment.");
     }
-    if h.pc.exists(&drive) && !h.run(&["mdadm", "--zero-superblock", &drive]) {
+    if is_there && !h.run(&["mdadm", "--zero-superblock", &drive]) {
         h.say("It still says of itself that it belongs to the RAID.");
     }
     h.say("The drive doesn't belong to the RAID any more.");
@@ -322,6 +324,27 @@ mod tests {
         b.said();
         assert_eq!(h.act(&format!("raid out md0 {} sdb1 -", mark(&b))), Ok(()));
         assert!(b.said().starts_with("RAN mdadm /dev/md0 --fail /dev/sdb1\nRAN mdadm /dev/md0 --remove /dev/sdb1\n"));
+    }
+
+    /// mdadm knows a drive that was unplugged only by the kernel's name for it.
+    #[test]
+    fn a_drive_that_is_gone() {
+        let b = bench();
+        raid::made_up::raid(&b.pc, "md0", "raid1", 3, &[("sdb1", "in_sync"), ("sdc1", "in_sync"), ("sdx1", "in_sync")]);
+        assert_eq!(b.helper().act(&format!("raid out md0 {} sdx1 -", mark(&b))), Ok(()));
+        assert_eq!(b.said(), "RAN mdadm /dev/md0 --fail sdx1\nRAN mdadm /dev/md0 --remove sdx1\nThe drive doesn't belong to the RAID any more.\n");
+    }
+
+    #[test]
+    fn one_that_is_a_little_too_small() {
+        let b = bench();
+        raid::made_up::raid(&b.pc, "md0", "raid1", 2, &[("sdb1", "in_sync")]);
+        // what it uses of each drive, and the room before that
+        let each = 60_062_500 / 2 - 4096;
+        b.pc.put("/sys/block/md0/md/component_size", format!("{each}\n"));
+        b.pc.put("/sys/block/md0/md/dev-sdb1/offset", "264192\n");
+        assert_eq!(b.helper().act(&format!("raid add md0 {} {}", mark(&b), pair(&b, "sdd"))), Err(WRONG));
+        assert_eq!(b.said(), "Refused: it is smaller than the others in this RAID.\n");
     }
 
     #[test]

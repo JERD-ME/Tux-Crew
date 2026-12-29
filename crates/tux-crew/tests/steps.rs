@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use common::{Rig, rig, rig_with};
 use crew::history;
 use crew::pc::{Pc, Stopper};
-use crew::step::{Fix, Mark, ended, job};
+use crew::step::{Closing, Fix, Mark, ended, job};
 use crew::topgrade;
 use egui::Key;
 use egui_kittest::kittest::Queryable;
@@ -612,4 +612,97 @@ fn the_turn_is_kept_until_the_step_has_ended() {
     go.send(()).unwrap();
     rig.until("the step has ended", |app| !app.bridge.is_unfinished());
     assert!(free(&rig));
+}
+
+/// Such as a file on a slow stick.
+#[test]
+fn what_is_saved_is_finished_before_the_app_ends() {
+    let mut rig = rig();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    rig.app().bridge.saves(move |_| wait.recv().is_ok(), |app, done| app.bridge.tell(format!("Saved: {done:?}")));
+    assert!(rig.app().bridge.is_unfinished());
+    go.send(()).unwrap();
+    rig.until("it is saved", |app| !app.bridge.is_unfinished());
+    rig.frames(2);
+    assert!(rig.output().contains("Saved: Ok(true)"), "{}", rig.output());
+}
+
+/// Runs until it is stopped, like a scan or something that waits for others.
+fn endless(closing: Closing) -> Fix {
+    let stopper = Stopper::default();
+    let stop = Some(stopper.clone());
+    let work = job(move |_, _| {
+        while !stopper.stopped() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        ended::STOPPED
+    });
+    Fix { free: true, looks: true, record: String::new(), stop, closing, ..Fix::own("endless", "Wait for others", "", work) }
+}
+
+#[test]
+fn what_only_waits_ends_with_the_window() {
+    let mut rig = rig();
+    run::run_one_fix(&mut rig.app().bridge, &endless(Closing::Stops), |_| {});
+    rig.until("the step runs", |app| app.bridge.job.as_ref().is_some_and(|job| job.changing));
+    // nobody has to wait for it, and its silence means nothing
+    assert!(crew::instance::hold(&rig.pc, crew::schedrun::WORK_LOCK).is_some());
+    assert!(rig.app().bridge.job.as_ref().unwrap().watch.is_none());
+    assert!(!rig.app().may_close());
+    rig.asks("Close anyway?");
+    assert!(rig.output().contains("A step is still running. If you close now, it is stopped.\n"), "{}", rig.output());
+    rig.answer("y");
+    rig.until("the step has ended", |app| !app.bridge.is_unfinished());
+}
+
+#[test]
+fn what_the_window_takes_along_is_written_down() {
+    let mut rig = rig();
+    rig.helper.hold("rescue sdb");
+    let fix = Fix { closing: Closing::Pauses, free: true, record: "tool".into(), ..Fix::admin("rescue sdb", "Copy the drive", "") };
+    run::run_one_fix(&mut rig.app().bridge, &fix, |_| {});
+    let helper = rig.helper.clone();
+    rig.until("the step runs", |_| helper.asked().contains(&"rescue sdb".to_string()));
+    rig.frames(3);
+    assert!(!rig.app().may_close());
+    rig.asks("Close anyway?");
+    let words = "If you close now, it is stopped. Start it again later, and it goes on from there.";
+    assert!(rig.output().contains(words), "{}", rig.output());
+    rig.answer("y");
+    assert_eq!(history::runs(&rig.pc)[0].headline, "Copy the drive: the window was closed, and it was stopped.");
+    rig.helper.go_on();
+}
+
+/// The helper forgets a "cancel" that comes before the step has begun there.
+#[test]
+fn a_stop_is_said_again() {
+    let mut rig = rig();
+    rig.helper.hold("scrub");
+    run::run_one_fix(&mut rig.app().bridge, &Fix { free: true, stop: Some(Stopper::default()), ..Fix::admin("scrub", "Check", "") }, |_| {});
+    let helper = rig.helper.clone();
+    rig.until("the step runs", |_| helper.asked().contains(&"scrub".to_string()));
+    rig.frames(3);
+    rig.app().bridge.request_stop();
+    // as if it had come too early
+    helper.cancelled.store(false, Ordering::SeqCst);
+    rig.until("it is told again", |_| helper.cancelled.load(Ordering::SeqCst));
+    rig.idle();
+}
+
+/// Others can send as much as they like to a port that waits for them.
+#[test]
+fn fast_output_does_not_pile_up() {
+    let mut rig = rig();
+    let (said, hear) = std::sync::mpsc::channel::<()>();
+    let said = Mutex::new(said);
+    let work = job(move |_, emit| {
+        (0..60_000).for_each(|_| emit.line("y"));
+        let _ = said.lock().unwrap().send(());
+        ended::DONE
+    });
+    run::run_one_fix(&mut rig.app().bridge, &Fix { free: true, record: String::new(), ..Fix::own("much", "Much", "", work) }, |_| {});
+    hear.recv().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    rig.frames(5);
+    assert!(rig.app().bridge.job.is_none(), "the window is still busy with old lines");
 }

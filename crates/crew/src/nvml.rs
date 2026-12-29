@@ -199,7 +199,8 @@ impl Library {
     }
 
     fn programs(&self, name: &CStr, card: Handle) -> Option<Vec<Program>> {
-        let (mut count, mut rows) = (MOST as c_uint, vec![Program::default(); MOST]);
+        // with room for the longer rows of some drivers
+        let (mut count, mut rows) = (MOST as c_uint, vec![Program::default(); MOST * 2]);
         let said = ask!(self, name, (Handle, *mut c_uint, *mut Program), card, &mut count, rows.as_mut_ptr());
         rows.truncate(count as usize);
         said.then_some(rows)
@@ -343,11 +344,21 @@ fn card(library: &Library, handle: Handle, address: String, driver: String, samp
     }
 }
 
+/// The first drivers of the series 535 write one more number behind each program.
+fn has_longer_rows(driver: &str) -> bool {
+    let mut parts = driver.split('.').map(|part| part.parse::<u32>().unwrap_or(0));
+    parts.next() == Some(535) && parts.next().is_some_and(|n| n < 104)
+}
+
 fn programs(library: &Library, handle: Handle, shares: &mut Shares, pc: &Pc) -> BTreeMap<i32, (u32, u64)> {
     let mut found: BTreeMap<i32, (u32, u64)> = BTreeMap::new();
     // the same answer, with older drivers too
-    let graphics = [c"nvmlDeviceGetGraphicsRunningProcesses_v3", c"nvmlDeviceGetGraphicsRunningProcesses_v2"];
-    let compute = [c"nvmlDeviceGetComputeRunningProcesses_v3", c"nvmlDeviceGetComputeRunningProcesses_v2"];
+    let mut graphics = [c"nvmlDeviceGetGraphicsRunningProcesses_v3", c"nvmlDeviceGetGraphicsRunningProcesses_v2"];
+    let mut compute = [c"nvmlDeviceGetComputeRunningProcesses_v3", c"nvmlDeviceGetComputeRunningProcesses_v2"];
+    if has_longer_rows(&library.driver()) {
+        graphics.reverse();
+        compute.reverse();
+    }
     for versions in [graphics, compute] {
         for row in versions.iter().find_map(|name| library.programs(name, handle)).unwrap_or_default() {
             // many programs are in both lists, with the same memory
@@ -387,6 +398,15 @@ pub fn once(pc: &Pc) -> Vec<Card> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drivers_with_longer_rows() {
+        for (driver, longer) in
+            [("535.43.02", true), ("535.98", true), ("535.104.05", false), ("530.41.03", false), ("550.54.14", false), ("", false)]
+        {
+            assert_eq!(has_longer_rows(driver), longer, "{driver}");
+        }
+    }
     use crate::hwinfo::Sensors;
     use crate::pc::Clock;
     use std::process::Command;

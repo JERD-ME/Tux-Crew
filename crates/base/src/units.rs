@@ -105,14 +105,14 @@ pub fn is_vital(unit: &str) -> bool {
 
 /// Programs that do the same, also where there is no systemd.
 #[rustfmt::skip]
-const VITAL: [&str; 59] = [
+const VITAL: [&str; 63] = [
     "systemd", "init", "(sd-pam)", "dbus-daemon", "dbus-broker", "dbus-broker-launch", "polkitd", "login", "Xorg", "X", "startplasma-wayland",
     "startplasma-x11", "plasma_session", "ksmserver", "gnome-session-binary", "gnome-session-service", "gnome-session-init-worker",
     "cinnamon-session", "cinnamon-session-binary", "xfce4-session", "mate-session", "lxqt-session", "lxsession", "budgie-session",
     "budgie-session-binary", "cosmic-session", "sddm", "sddm-helper", "gdm", "gdm-session-worker", "gdm-wayland-session", "gdm-x-session", "lightdm",
     "greetd", "elogind", "elogind-daemon", "seatd", "udevd", "eudevd", "systemd-udevd", "systemd-logind", "runit", "runsvdir", "runsv", "s6-svscan",
     "s6-supervise", "supervise-daemon", "dinit", "openrc-init", "x-session-manager", "plasmalogin", "plasmalogin-helper", "lxdm-binary",
-    "lxdm-session", "ly", "slim", "xdm", "xinit", "startx",
+    "lxdm-session", "ly", "slim", "xdm", "xinit", "startx", "gdm3", "startdde", "dde-session", "ukui-session",
 ];
 
 /// Linux only keeps 15 letters of a name, and not every program says the rest.
@@ -216,6 +216,10 @@ mod tests {
             "Xorg",
             "x-session-manag",
             "plasmalogin-hel",
+            "startdde",
+            "dde-session",
+            "ukui-session",
+            "gdm3",
         ] {
             assert!(is_vital_program(name), "{name}");
         }

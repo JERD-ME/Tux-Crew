@@ -62,8 +62,6 @@ fn power() {
     rig.idle();
     rig.choose("Battery: X1");
     rig.press("Where charging stops…");
-    rig.press("Set it");
-    assert!(rig.sees("It stops there already."));
     rig.take("Stop at", "80 %");
     rig.press("Set it");
     rig.asks("Stop charging at 80 %?");

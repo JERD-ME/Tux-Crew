@@ -24,6 +24,7 @@ mod looks;
 mod moving;
 mod points;
 mod repairs;
+mod scans;
 mod schedule;
 mod scheduled;
 mod session;
@@ -69,11 +70,13 @@ const TESTS: &[(&str, Who, fn(&mut Bench))] = &[
     ("session", Who::User, session::run),
     // with the programs that some pages use
     ("firewalls", Who::Root, firewalls::run),
-    ("codecs", Who::Root, codecs::run),  // needs the internet
-    ("moving", Who::Root, moving::run),  // the same
-    ("sticks", Who::Root, sticks::run),  // needs an emulated PC with a USB stick
-    ("disks", Who::Root, disks::run),    // needs one with more drives
-    ("links", Who::Root, links::run),    // needs one with three network cards
+    ("codecs", Who::Root, codecs::run), // needs the internet
+    ("moving", Who::Root, moving::run), // the same
+    ("sticks", Who::Root, sticks::run), // needs an emulated PC with a USB stick
+    ("disks", Who::Root, disks::run),   // needs one with more drives
+    ("links", Who::Root, links::run),   // needs one with three network cards
+    ("scans", Who::User, scans::run),   // needs nmap, ncat and two other devices
+    ("scans-admin", Who::Root, scans::admin),
     ("stores", Who::Root, stores::run),  // needs the internet
     ("snaps", Who::Root, stores::snaps), // the same
     ("tools", Who::User, tools::run),

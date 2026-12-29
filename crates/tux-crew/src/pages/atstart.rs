@@ -1,10 +1,12 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! What is mounted at each start of the PC, a view of the page Drives: the files fstab and crypttab.
 
+use std::io::ErrorKind;
+
 use crew::atstart::{self, Row, Wish};
 use crew::drives::{self, Block, Can};
-use crew::fstab::{Line, shown};
-use crew::tr;
+use crew::fstab::{FILE, Line, shown};
+use crew::{text, tr};
 
 use super::Pages;
 use crate::app::App;
@@ -123,7 +125,13 @@ impl Tool for Table {
             let blocks = drives::read(pc).unwrap_or_default();
             let mut rows = atstart::rows(pc, &blocks);
             rows.sort_by_key(|row| row.line.is_none()); // what can be changed comes first
-            let note = if rows.is_empty() { tr!("The file fstab has no lines.") } else { String::new() };
+            let note = match std::fs::read(pc.path(FILE)) {
+                Err(e) if e.kind() != ErrorKind::NotFound => {
+                    tr!("The file {file} can't be read, so its lines are missing here: {why}", file = FILE, why = text::reason(&e))
+                }
+                _ if rows.is_empty() => tr!("The file fstab has no lines."),
+                _ => String::new(),
+            };
             let is_free = |b: &&Block| b.can_be_set_up().contains(&Can::AtStart) && b.is_free();
             let known = |b: &Block| rows.iter().any(|row| row.drive == drives::name(b));
             let mut free: Vec<Block> = blocks.iter().flat_map(Block::all).filter(is_free).filter(|b| !known(b)).cloned().collect();
@@ -141,6 +149,9 @@ impl Tool for Table {
                 }
                 let names = self.drives.iter().map(|b| (format!("{}, {}", drives::name(b), drives::words(b)), b.path.clone())).collect();
                 Next::Fill(Form::new(tr!("Mount a drive at each start"), tr!("Go on…"), vec![Field::choice("drive", tr!("Drive"), names)]))
+            }
+            (Act::Change, Some(line)) if shown(&line.options) != line.options => {
+                Next::Say(tr!("There is a password in this line. Change it by hand, in the file {file}.", file = FILE))
             }
             (Act::Change, Some(line)) => {
                 let fields = vec![

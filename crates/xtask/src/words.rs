@@ -230,6 +230,12 @@ fn quoted(text: &str) -> String {
     }
 }
 
+/// Does this language have one form for one and one for many? The app knows no more than these.
+fn two_forms(file: &str) -> bool {
+    let number = |line: &str| line.split_once("nplurals=")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse::<u32>().ok();
+    file.lines().filter(|line| line.contains("Plural-Forms:")).find_map(number).is_none_or(|n| n <= 2)
+}
+
 /// The file of a language, with these texts and what is translated of them.
 fn renewed(old: &str, texts: &[Text]) -> String {
     // what a translator wrote for a text, finished or not, with remarks such as "#, fuzzy"
@@ -320,6 +326,9 @@ pub fn update() -> Result<()> {
         fs::write(&path, &file)?;
         let done = words::read(&file).1;
         println!("{}: {} of {}", language.code, texts.iter().filter(|t| done.contains_key(&t.english)).count(), texts.len());
+        if !two_forms(&file) {
+            wrong.push(format!("{}.po: the app can only tell one from many, and this language has more forms", language.code));
+        }
         wrong.extend(mistakes(&file).into_iter().map(|problem| format!("{}.po: {problem}", language.code)));
     }
     if wrong.is_empty() { Ok(()) } else { Err(wrong.join("\n").into()) }
@@ -331,6 +340,12 @@ mod tests {
 
     fn found(file: &str, code: &str) -> Vec<String> {
         collect(file, code).0.into_iter().map(|t| t.english).collect()
+    }
+
+    #[test]
+    fn a_language_with_three_forms() {
+        assert!(two_forms("\"Plural-Forms: nplurals=2; plural=(n != 1);\\n\"") && two_forms("nothing about it"));
+        assert!(!two_forms("\"Plural-Forms: nplurals=3; plural=(n==1 ? 0 : 2);\\n\""));
     }
 
     #[test]

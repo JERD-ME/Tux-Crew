@@ -67,6 +67,8 @@ impl Kind {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Load {
     pub name: String,
+    /// The number of the thread of the processor.
+    pub thread: String,
     /// Percent, or something else when "full" says what the most is.
     pub amount: f64,
     pub words: String,
@@ -403,7 +405,7 @@ impl Meter {
                 part.graphs.push(Load { second, legend: Some(legend), ..Load::share(tr!("Utilization"), used) });
                 part.add(tr!("Utilization"), percent(used));
             } else {
-                part.threads.push(Load { second, ..Load::share(tr!("Thread {n}", n = n), used) });
+                part.threads.push(Load { thread: n.into(), second, ..Load::share(tr!("Thread {n}", n = n), used) });
             }
         }
     }
@@ -1625,13 +1627,15 @@ mod tests {
         bench.put("/proc/sys/fs/file-nr", "15000\t0\t9223372036854775807\n");
         bench.put("/sys/class/powercap/intel-rapl:0/name", "package-0");
         bench.look(&mut [], "", Some(&mut || vec!["package-0 1000000".into(), "core 5".into()]));
-        bench.put("/proc/stat", "cpu  140 0 160 1100 0 0 0 0 0 0\ncpu0 30 0 10 160 0 0 0 0 0 0\nintr 5\n");
+        // the second one is turned off
+        bench.put("/proc/stat", "cpu  140 0 160 1100 0 0 0 0 0 0\ncpu0 30 0 10 160 0 0 0 0 0 0\ncpu2 30 0 10 160 0 0 0 0 0 0\nintr 5\n");
         let found = bench.look(&mut [task(1), task(2)], "", Some(&mut || vec!["package-0 201000000".into(), "core 9".into()]));
         let cpu = part(&found, "cpu");
         assert_eq!(words(cpu), [("Utilization", "25%"), ("Clock speed", "3.48 GHz"), ("Temperature", "52 °C"), ("Power", "100 W")]);
         assert_eq!((cpu.graphs[0].second, cpu.graphs[0].legend.clone()), (15.0, Some(("programs 10%".into(), "system 15%".into()))));
         assert_eq!(cpu.graphs[1].full, 5083.0);
-        assert_eq!(cpu.threads.iter().map(|t| (t.name.as_str(), t.words.as_str())).collect::<Vec<_>>(), [("Thread 0", "20%")]);
+        let threads: Vec<_> = cpu.threads.iter().map(|t| (t.name.as_str(), t.thread.as_str(), t.words.as_str())).collect();
+        assert_eq!(threads, [("Thread 0", "0", "20%"), ("Thread 2", "2", "20%")]);
         check(
             cpu,
             &[

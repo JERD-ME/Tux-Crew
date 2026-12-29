@@ -6,7 +6,7 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops. One window
 
 It looks at your PC, tells you what it found, and offers steps with a tick box each. Before it deletes, removes or installs anything, it shows what will happen and asks `y` or `n`. Simple switches, such as the ones for apps that start by themselves, work at once and can be switched back. The live output shows every command it runs and what came back, like a terminal, and you can copy all of it.
 
-**This is version 1.2.1.** [Release notes](RELEASE-NOTES.md)
+**This is version 1.3.** [Release notes](RELEASE-NOTES.md)
 
 **Contents:** [Read this first](#read-this-first) · [Start it](#start-it) · [The crew](#the-crew) · [Programs it can use](#programs-it-can-use) · [Your data](#your-data) · [Where it runs](#where-it-runs) · [More](#more) · [License](#license)
 
@@ -14,7 +14,7 @@ It looks at your PC, tells you what it found, and offers steps with a tick box e
 
 **This app deletes files, removes packages and changes system settings.** Make a backup of what you can't lose before you use it.
 
-- **It is new.** It was tested mostly by automatic tests, in copies of the distros listed below and with throwaway data. Only Few people have used it on their own PC. The whole source was reviewed, but not by anybody from outside the project. [What was tested and what wasn't](docs/manual.md#what-was-tested)
+- **It is new.** It was tested mostly by automatic tests, in copies of the distros listed below and with throwaway data. Only few people have used it on their own PC. The whole source was reviewed, but not by anybody from outside the project. [What was tested and what wasn't](docs/manual.md#what-was-tested)
 - **What is deleted is gone.** There is no undo, except for old installers, broken links, duplicates and photos, which go into the Trash. Restore points are for system files. Your own are only in them where `/home` isn't kept apart, and the page says so.
 - **Read the list** that you see before each deletion. The app can't know which of your files matter to you.
 - **Some steps on the page Drives erase whole drives:** encryption, a new RAID, writing a USB stick, and a copy of a failing drive onto another one. The question says what is on the drive, and a second one follows. The drive that the system runs from is never offered.
@@ -62,7 +62,7 @@ Each section of the menu has its own penguin.
 | Monitoring | shows what the PC is doing |
 |---|---|
 | **Task Manager** | Graphs for the processor, memory, graphics card, disks, network, swap space, fans and battery, and everything that runs, services included, with the real names of apps and games. Closes, stops, force stops or restarts what you choose |
-| **System info** | Every part of the PC in detail, with live sensors, and the sound with its device, sample rate and delay. Can be saved as text, without serial numbers and addresses. How the PC starts, and which kernels it has. For an NVIDIA card, everything that `nvidia-smi` says. **Kernel settings** (sysctl) can be changed, each one on trial for 30 seconds first. **Health over time** draws disk space, wear of the drives, temperatures and start times over weeks and months |
+| **System info** | Every part of the PC in detail, with live sensors, and the sound with its device, sample rate and delay. Can be saved as text, without serial numbers and addresses. How the PC starts, and which kernels it has. For an NVIDIA card, everything that `nvidia-smi` says. **Kernel settings** (sysctl) can be changed, and what could do harm is on trial for 30 seconds first. **Health over time** draws disk space, wear of the drives, temperatures and start times over weeks and months |
 | **Alerts** | Tells you when a disk is nearly full or starts to fail, or something stays too hot. Off until you turn it on |
 
 | System | sets up the machine |
@@ -74,7 +74,7 @@ Each section of the menu has its own penguin.
 
 | Network and time | keeps you connected |
 |---|---|
-| **Connections** | Wi-Fi, saved connections, VPN, encrypted DNS and a made-up Wi-Fi address. VLANs, and several network cards as one (bonding). **Mobile modem** for the internet and text messages with a SIM. **Network check** finds out where the internet fails: this PC, the router, the provider or the names. Bluetooth devices. Printers and what is stuck in them |
+| **Connections** | Wi-Fi, saved connections, VPN, encrypted DNS and a made-up Wi-Fi address. VLANs, and several network cards as one (bonding). **Mobile modem** for the internet and text messages with a SIM. **Network check** finds out where the internet fails: this PC, the router, the provider or the names. **Devices & ports** shows who is in your network and which ports are open there, with nmap, and tries single ports, with ncat. Bluetooth devices. Printers and what is stuck in them |
 | **Date & Time** | Time zone, and who sets the clock |
 
 | Automation | takes care of things on time |
@@ -95,6 +95,7 @@ Every page lists only what this PC has, and fits screens that stand upright. The
 | ![A question in the live output](docs/pictures/question.png)<br>Every question is asked in the live output | ![The page Task Manager](docs/pictures/tasks.png)<br>Task Manager |
 | ![The page Privacy](docs/pictures/privacy.png)<br>Privacy | ![The page System info](docs/pictures/system-info.png)<br>System info |
 | ![The page Connections](docs/pictures/network.png)<br>Connections | ![Software sources, a part of the page Apps & Sources](docs/pictures/software-sources.png)<br>Software sources, in Apps & Sources |
+| ![Devices & ports, a part of the page Connections](docs/pictures/devices-ports.png)<br>Devices & ports, in Connections | ![RAID, a part of the page Drives](docs/pictures/raid.png)<br>RAID, in Drives |
 | ![The page Firewall](docs/pictures/firewall.png)<br>Firewall | ![Undo an update, a part of the page Fix something](docs/pictures/undo-update.png)<br>Undo an update, in Fix something |
 | ![The page Gaming](docs/pictures/gaming.png)<br>Gaming | ![The page Startup](docs/pictures/startup.png)<br>Startup |
 | ![Get new apps, a part of the page Apps & Sources](docs/pictures/new-apps.png)<br>Get new apps, in Apps & Sources | ![A graphics card on the page System info](docs/pictures/graphics-card.png)<br>A graphics card, in System info |
@@ -112,6 +113,7 @@ Many pages are a window for a program that your system already has, such as `jou
 - **Virus scan** needs ClamAV.
 - **Backups** needs rsync, or rclone for cloud storages.
 - **Drives** needs `cryptsetup` for encryption, `mdadm` for a RAID, `ddrescue` for a failing drive, `iscsiadm` (open-iscsi) for the drives of a server, and smartmontools (`smartctl`) for the self-test.
+- **Devices & ports** needs `nmap`, and `ncat` for single ports. On some systems, both are in one package.
 - **Mobile modem** needs ModemManager.
 - **"Update everything else with Topgrade"** on the Check-up page is there once you have [Topgrade](https://github.com/topgrade-rs/topgrade), a separate free program (GPL-3.0) that updates developer tools, extensions of editors and more. It isn't part of this app and isn't installed with it: [its page](https://github.com/topgrade-rs/topgrade#installation) has the package for each distro. You see its commands before anything runs. [More about it](docs/manual.md#everything-else-with-topgrade)
 
@@ -125,7 +127,7 @@ No telemetry, no uploads, no account.
 - "Get new apps" sends the words that you look for to Snap's store if you have Snap, only when you press the button. Flatpak looks for them in a list on this PC, which it downloads from its stores. What you install comes from there.
 - The page Gaming asks the project of a compatibility tool, on GitHub, Codeberg or GitLab, for its newest version, only when you press the button, and downloads it after you said yes.
 - Missing video codecs can come from RPM Fusion on Fedora and from Packman on openSUSE. The app asks before it sets up such a source.
-- The network check asks two public DNS servers, github.com and a test page of GNOME whether they answer, only when you start it or choose "No internet, or a bad one" or "Updates don't work" under "What's wrong?".
+- The network check asks two public DNS servers and a test page of GNOME whether they answer, and looks up the name github.com, only when you start it or choose "No internet, or a bad one" or "Updates don't work" under "What's wrong?".
 - "Leaked passwords" asks "Have I Been Pwned" (api.pwnedpasswords.com), only when you press the button. It gets the first 5 of the 40 characters of a checksum of the password, never the password or the whole checksum.
 - None of that says anything about your PC.
 - It starts tools of your system that go online, such as your package manager for updates, ClamAV for its list of viruses, and rclone for a backup that you set up. [The whole list](docs/manual.md#network-use)

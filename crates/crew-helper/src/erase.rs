@@ -59,6 +59,11 @@ pub fn unmount(h: &Helper, places: &[PathBuf], shut: &[Shut]) -> Step {
         return h.end(ended::KEPT, format!("{} {why}", name_of(folder)));
     }
     h.spare(&places.iter().map(PathBuf::as_path).collect::<Vec<_>>())?;
+    let_go(h, places)
+}
+
+/// Only unmounts it, for what changes nothing on it.
+pub fn let_go(h: &Helper, places: &[PathBuf]) -> Step {
     for place in places {
         let Some(place) = place.to_str() else { return h.end(ended::HELD, "Unmount it first: the name of its folder isn't text.") };
         if !h.run(&["umount", place]) {

@@ -113,18 +113,15 @@ fn load(bridge: &mut Bridge, path: std::path::PathBuf) {
 fn take_over(bridge: &mut Bridge, found: carry::Carried) {
     let settings = bridge.settings.all();
     let next = found.clone();
-    let work = move |work: &Work| {
-        carry::save(&work.pc, &settings, &carry::before(&work.pc))?;
-        Ok::<_, String>(found.apply(&work.pc))
-    };
-    bridge.aside(work, move |app, done| {
+    let work = move |work: &Work| found.take_over(&work.pc, &settings);
+    bridge.saves(work, move |app, done| {
         let problems = match done.and_then(|done| done) {
             Ok(problems) => problems,
             Err(e) => return app.bridge.tell(tr!("The settings of now couldn't be saved, so nothing was changed: {e}", e)),
         };
+        // the file has them already, and this window still those from before
         next.choose(&app.bridge.settings);
         if let Some(code) = next.language.filter(|code| code != words::current()) {
-            let _ = words::choose(&names::config(&app.bridge.pc).join("language"), &code);
             words::choose_now(&code);
         }
         let ctx = app.bridge.hand.ctx().clone();
@@ -394,7 +391,7 @@ impl SettingsPage {
                     bridge.pick(&tr!("Save the settings"), Wanted::Save, &start, |app, path| {
                         let settings = app.bridge.settings.all();
                         let work = move |work: &Work| carry::save(&work.pc, &settings, &path).map(|()| path.display().to_string());
-                        app.bridge.aside(work, |app, saved| match saved.and_then(|saved| saved) {
+                        app.bridge.saves(work, |app, saved| match saved.and_then(|saved| saved) {
                             Ok(path) => app.bridge.tell(tr!("Saved as {path}", path)),
                             Err(e) => app.bridge.tell(tr!("It couldn't be saved: {e}", e)),
                         });
@@ -436,7 +433,7 @@ impl SettingsPage {
                 let done = if add { menuentry::add_to_menu(&work.pc) } else { menuentry::remove_from_menu(&work.pc) };
                 (done.map_err(|e| crew::text::reason(&e)), MenuState::now(&work.pc))
             };
-            bridge.aside(work, move |app, result| {
+            bridge.saves(work, move |app, result| {
                 let page = &mut app.pages.settings;
                 page.at_menu = false;
                 let done = result.and_then(|(done, state)| {
@@ -570,7 +567,13 @@ impl Page for SettingsPage {
                     Err(e) => bridge.tell(tr!("The folder couldn't be made: {e}", e = crew::text::reason(&e))),
                 }
             }
-            kit::dim(ui, tr!("Every run is saved in {log_dir}, with everything each step printed.", log_dir = folder.display().to_string()));
+            kit::dim(
+                ui,
+                tr!(
+                    "Runs are saved in {log_dir}, with everything that each step printed. What is found under Devices & ports isn't.",
+                    log_dir = folder.display().to_string()
+                ),
+            );
 
             head(ui, tr!("License"));
             if button(&tr!("Licenses and bundled components")).show(ui).clicked() {

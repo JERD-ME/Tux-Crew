@@ -14,9 +14,9 @@ use crate::removals::{Kind, Package};
 
 /// Never removed without a person looking at the list. On purpose too wide rather than too narrow.
 const PROTECTED: [&str; 11] = [
-    "tar|gzip|xz|xz-utils|findutils|grep|sed|gawk|mawk|netcfg|timezone|tzdata|sysuser.*|filesystem|basesystem|setup|base|base-files|glibc.*|libc6|libc-bin|bash|dash|coreutils.*|util-linux.*|systemd.*|libsystemd.*|udev|init|dbus.*|pam|libpam.*|shadow.*|passwd|login|sudo.*|polkit.*|policykit.*|pkexec|doas|ca-certificates.*|crypto-policies|openssl|selinux-policy.*|apparmor|.*-release(-.*)?|.*-keyring",
+    "tar|gzip|xz|xz-utils|findutils|grep|sed|gawk|mawk|netcfg|timezone|tzdata|sysuser.*|filesystem|basesystem|setup|base|base-files|glibc.*|libc6|libc-bin|bash|dash|coreutils.*|util-linux.*|systemd.*|libsystemd.*|udev|init|dbus.*|pam|libpam.*|shadow.*|passwd|login|sssd.*|winbind|samba-winbind.*|sudo.*|polkit.*|policykit.*|pkexec|doas|ca-certificates.*|crypto-policies|openssl|selinux-policy.*|apparmor|.*-release(-.*)?|.*-keyring",
     "dnf.*|libdnf.*|yum|rpm|rpm-.*|librpm.*|apt|apt-.*|libapt-pkg.*|dpkg|pacman.*|zypper|libzypp|snapd|flatpak|packagekit.*|fwupd.*",
-    "grub.*|shim.*|efibootmgr|mokutil|sdbootutil.*|refind|limine.*|syslinux.*|dracut.*|initramfs-tools.*|mkinitcpio.*|plymouth.*|linux-firmware.*|firmware-.*|.*-firmware|.*-ucode.*|.*microcode.*|cryptsetup.*|lvm2|mdadm|btrfs-progs|e2fsprogs|xfsprogs|zfs.*",
+    "grub.*|shim.*|efibootmgr|mokutil|sdbootutil.*|refind|limine.*|syslinux.*|dracut.*|initramfs-tools.*|mkinitcpio.*|plymouth.*|linux-firmware.*|firmware-.*|.*-firmware|.*-ucode.*|.*microcode.*|cryptsetup.*|lvm2|mdadm|btrfs-?progs|e2fsprogs|xfsprogs|bcachefs-tools|f2fs-tools|zfs.*",
     "kernel|kernel-(core|modules.*|uek.*|rt.*|default.*|longterm.*|firmware.*|(ml|lt|surface|cachyos|vanilla|zen|xanmod|lqx|bazzite|fsync|azure|kvmsmall)(-.*)?)|patterns-(base|kde|gnome|xfce|desktop|yast|microos|sway|lxqt|mate|budgie|cosmic)-.*|aaa_base.*|python3|python3[.0-9]*|python3[.0-9]*-(base|minimal)|libpython3.*|linux|linux[0-9]+|linux-(lts|zen|hardened|rt|cachyos|generic|image|headers|modules|xanmod|surface|lqx|liquorix|mainline|bazzite|clear|libre|tkg|ck|g14|amd|asahi|raspi|oem|virtual|lowlatency).*",
     "booster|bcmwl-.*|broadcom-.*|.*-dkms(-git)?",
     "raspberrypi-(kernel|bootloader|firmware|sys-mods).*|rpi-eeprom.*|u-?boot.*|flash-kernel|m1n1.*|asahi-.*|kernel-[0-9]+k.*|linux-(aarch64|rpi).*",
@@ -31,7 +31,7 @@ const PROTECTED: [&str; 11] = [
 /// of Python.
 const NEEDED: [&str; 8] = [
     "systemd|systemd-(sysv|udev|boot|networkd|resolved)|udev|openrc|runit|elogind|sudo|polkit|polkitd|policykit-1|pkexec|dnf|dnf5|apt|dpkg|rpm|pacman|zypper",
-    "grub|grub2?-(efi|pc|common|tools|x86_64-efi|arm64-efi|i386-pc).*|shim.*|limine|refind|sdbootutil|dracut|mkinitcpio|initramfs-tools|cryptsetup|cryptsetup-initramfs|lvm2|mdadm|btrfs-progs|e2fsprogs",
+    "grub|grub2?-(efi|pc|common|tools|x86_64-efi|arm64-efi|i386-pc).*|shim.*|limine|refind|sdbootutil|dracut|mkinitcpio|initramfs-tools|cryptsetup|cryptsetup-initramfs|lvm2|mdadm|btrfs-?progs|e2fsprogs",
     "networkmanager|networkmanager-wifi|network-manager|wpa_?supplicant|iwd|wicked|connman|ifupdown|netplan.io|netctl|dhcpcd|modemmanager|bluez|booster",
     "bcmwl-kernel-source|broadcom-(wl|sta)(-dkms)?|akmod-wl|(rtl|r8)[0-9][0-9a-z]*(-.*)?-dkms(-git)?",
     "plasma-(desktop|workspace)|kwin|kwin-(wayland|x11)|sddm|gdm3?|lightdm|lxdm|greetd|gnome-(shell|session|session-bin|settings-daemon|control-center)|mutter|cinnamon|cinnamon-session|mate-(session-manager|panel)|xfce4-(session|panel)|xfwm4|lxqt-(session|panel)|cosmic-(comp|session)|budgie-desktop",
@@ -155,7 +155,10 @@ impl Helper {
     fn what_starts(&self) -> Option<Names> {
         let mut files = ["/sbin/init", "/usr/sbin/init", "/lib/systemd/systemd", "/usr/lib/systemd/systemd"].map(String::from).to_vec();
         let screen = self.pc.shown(&files::real_path(&self.pc.path("/etc/systemd/system/display-manager.service")));
-        files.push(screen.to_string_lossy().into_owned());
+        // dpkg only knows a file by the name that it has in the package, and there many are still in /lib
+        let screen = screen.to_string_lossy().into_owned();
+        files.extend(screen.strip_prefix("/usr/lib/").map(|rest| format!("/lib/{rest}")));
+        files.push(screen);
         self.owners(&files)
     }
 

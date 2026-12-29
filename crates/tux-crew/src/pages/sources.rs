@@ -118,12 +118,14 @@ fn found((all, closed): (Vec<Source>, Vec<String>)) -> Found<Places> {
     Found { things: order.into_iter().map(|(n, s)| thing(n, s)).collect(), note, ..Found::default() }
 }
 
+/// "" if it stands alone in its file.
+fn together(s: &Source) -> String {
+    if s.together > 1 { tr!("All {n} sources in the file {file} go with it.", n = s.together, file = s.file) } else { String::new() }
+}
+
 /// What is said before a source is removed.
 fn removal(s: &Source) -> Part {
-    let mut text = vec![];
-    if s.together > 1 {
-        text.push(tr!("All {n} sources in the file {file} go with it.", n = s.together, file = s.file));
-    }
+    let mut text: Vec<String> = Some(together(s)).filter(|text| !text.is_empty()).into_iter().collect();
     text.push(tr!("What you installed from there stays, but gets no more updates."));
     text.push(if s.tool == Manager::Flatpak {
         tr!("To get it back, you have to set it up again.")
@@ -173,17 +175,20 @@ impl Tool for Places {
     fn press(&mut self, act: Act, item: Option<&Source>, _: &List<Places>, _: &mut Bridge) -> Next {
         let Some(s) = item else { return Next::Nothing };
         let name = &s.name;
+        let with = |note: String| [together(s), note].into_iter().filter(|text| !text.is_empty()).collect::<Vec<_>>().join(" ");
         let (title, note) = match act {
             Act::Off => {
                 let note = tr!("What you installed from there stays, but gets no more updates. You can turn it on again here.");
-                (tr!("Turn off {name}", name), Part::Text(note))
+                (tr!("Turn off {name}", name), Part::Text(with(note)))
             }
-            Act::On if s.checked => {
-                (tr!("Turn on {name}", name), Part::Text(tr!("Its packages can be installed again, and come with the next updates.")))
+            // all that stand in one file come together
+            Act::On if s.checked && !s.loose => {
+                let note = tr!("Its packages can be installed again, and come with the next updates.");
+                (tr!("Turn on {name}", name), Part::Text(with(note)))
             }
             Act::On => {
                 let note = tr!("Its packages aren't checked. Whoever controls that server, or the way to it, controls this PC.");
-                (tr!("Turn on {name}", name), Part::Warn(note))
+                (tr!("Turn on {name}", name), Part::Warn(with(note)))
             }
             Act::Remove => (tr!("Remove {name}", name), removal(s)),
         };

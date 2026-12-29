@@ -131,6 +131,8 @@ pub fn real_path(path: &Path) -> PathBuf {
 
 pub const IMMUTABLE: i32 = 0x10;
 pub const APPEND_ONLY: i32 = 0x20;
+/// The mark of a folder that is encrypted by itself, with fscrypt.
+pub const ENCRYPTED: i32 = 0x800;
 
 /// The attributes that chattr sets and lsattr shows. Nothing on a file system that has none, or for what can't be opened.
 pub fn file_flags(path: &Path) -> i32 {

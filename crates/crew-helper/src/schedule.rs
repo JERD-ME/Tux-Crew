@@ -802,7 +802,8 @@ fn one_step(h: &mut Helper, step: &str, work: &mut dyn FnMut(&mut Helper, &str) 
         if ["upgrade", "firmware"].contains(&step) {
             wait_online(h);
         }
-        let watched = (std::mem::replace(&mut h.out, Out::to(out.try_clone()?)), h.app.take(), h.input.take(), h.unwatched);
+        // without the token, what is typed doesn't go into the result, and the answers of the programs do, as when the timer runs it
+        let watched = (std::mem::replace(&mut h.out, Out::to(out.try_clone()?)), h.app.take(), h.input.take(), h.token.take(), h.unwatched);
         h.unwatched = true;
         end = std::thread::scope(|scope| {
             let (done, wait) = std::sync::mpsc::channel::<()>();
@@ -818,7 +819,7 @@ fn one_step(h: &mut Helper, step: &str, work: &mut dyn FnMut(&mut Helper, &str) 
             drop(done);
             end
         });
-        (h.out, h.app, h.input, h.unwatched) = watched;
+        (h.out, h.app, h.input, h.token, h.unwatched) = watched;
         if packages {
             after = installed(h);
         }
@@ -899,6 +900,11 @@ fn scheduled_with(h: &mut Helper, uid: u32, work: &mut dyn FnMut(&mut Helper, &s
     let place = Place::new(uid);
     h.user = Some(uid);
     h.unwatched = true;
+    if matches!(crew_base::goback::state(&h.pc), crew_base::goback::State::Inside(_)) {
+        // it can have been turned off since in the usual system
+        h.say("Nothing ran: this is the system that was kept, and it was only started for this one time.");
+        return Ok(());
+    }
     let none = |what: &str| format!("Nothing ran: {}{what} can't be used. Only root may be able to change it.", place.folder());
     let room = place.open(h).map_err(|_| none(""))?;
     let plan = room.read("plan").ok().and_then(|text| Plan::read(&text)).ok_or_else(|| none("/plan"))?;

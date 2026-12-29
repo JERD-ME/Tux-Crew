@@ -29,14 +29,20 @@ fn page(there: bool) -> (Rig, Arc<Mutex<Vec<String>>>) {
                     ["lpstat", "-v"] => "device for office: ipp://192.0.2.7/ipp\ndevice for Photo_Jet: usb://Example/Jet?serial=1\n",
                     ["lpstat", "-a"] => "office accepting requests since Fri\nPhoto_Jet accepting requests since Fri\n",
                     ["lpstat", "-e"] => "office\nPhoto_Jet\nHall\n",
-                    ["lpstat", "-o"] => PAPERS,
                     ["lpq", "-a"] => TITLES,
                     ["id", "-un"] => "alex\n",
                     ["systemctl", "show", "-p", "LoadState", "--value", "cups.service"] => "loaded\n",
+                    // it is printed by now
+                    ["cancel", "14"] if log.lock().unwrap().iter().any(|line| line == "late") => {
+                        log.lock().unwrap().push("cancel 14".into());
+                        return Some((1, "cancel: cancel-job failed: Job #14 is already completed - can't cancel.".into()));
+                    }
+                    ["lpstat", "-o"] if log.lock().unwrap().iter().any(|line| line == "silent") => return Some((crew::pc::TOO_SLOW, String::new())),
                     ["cancel" | "lpoptions", ..] => {
                         log.lock().unwrap().push(cmd.join(" "));
                         ""
                     }
+                    ["lpstat", "-o"] => PAPERS,
                     _ => return None,
                 };
                 Some((0, out.into()))
@@ -88,6 +94,35 @@ fn what_is_stuck_and_getting_rid_of_it() {
     rig.answer("y");
     rig.idle();
     assert_eq!(*did.lock().unwrap(), ["cancel 14", "cancel 15"]);
+}
+
+#[test]
+fn one_that_is_printed_already_does_not_keep_the_others() {
+    let (mut rig, did) = page(true);
+    did.lock().unwrap().push("late".into());
+    rig.choose("Photo Jet");
+    rig.press("Clear what waits…");
+    rig.asks("Clear what waits at Photo Jet?");
+    rig.answer("y");
+    rig.idle();
+    assert_eq!(*did.lock().unwrap(), ["late", "cancel 14", "cancel 15"]);
+    assert!(rig.output().contains("1 of 2 couldn't be stopped"), "{}", rig.output());
+}
+
+/// No answer doesn't mean that nothing waits.
+#[test]
+fn a_print_service_that_hangs() {
+    let (mut rig, did) = page(true);
+    rig.choose("Photo Jet");
+    did.lock().unwrap().push("silent".into());
+    rig.press("Clear what waits…");
+    let there = |rig: &Rig| rig.sees("didn't answer in time");
+    rig.until("it says so", |app| app.bridge.free());
+    rig.frames(3);
+    assert!(there(&rig) && !rig.sees("Nothing waits there any more."));
+    rig.press("Rescan");
+    rig.read("the page has looked", |lines| lines.len() > 2);
+    assert!(there(&rig) && !rig.sees("Nothing waits to be printed."));
 }
 
 #[test]

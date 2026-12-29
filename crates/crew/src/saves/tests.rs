@@ -4,7 +4,7 @@ use std::os::unix::fs::symlink;
 use std::time::{Duration, UNIX_EPOCH};
 
 use super::*;
-use crate::pc::Stopper;
+use crate::pc::{Emit, Stopper};
 use crate::steam::appinfo::NEW;
 use crate::steam::samples::{ANN, HOME, app, appinfo as made, furnish, play, process, saved_in};
 use crate::step::ended;
@@ -181,8 +181,8 @@ fn a_copy_and_the_way_back() {
     assert!(said.starts_with("Neon Town: 2 files, 14 B -> ") && said.contains("/mnt/stick/Tux Crew game saves/Neon Town (1091500)/20"), "{said}");
     let game = p.game("1091500");
     let copy = copies(&place, &game).remove(0);
-    assert_eq!((&copy.name[..], &copy.id[..], state(&game, Some(&copy), &[])), ("Neon Town", "1091500", State::Same));
-    assert_eq!(list(&place), std::slice::from_ref(&copy));
+    assert_eq!((&copy.name[..], &copy.id[..], state(&game, std::slice::from_ref(&copy), &[])), ("Neon Town", "1091500", State::Same));
+    assert_eq!(list(&place), [vec![copy.clone()]]);
     let (code, said) = p.save("1091500");
     assert!(code == ended::DONE && said.contains("nothing has changed since the copy of 20"), "{said}");
     // lost and changed
@@ -214,11 +214,11 @@ fn on_another_pc() {
     let other = Player::new();
     let folder = other.pc.path("/mnt/stick");
     fs::create_dir_all(folder.join("Tux Crew game saves/Neon Town (1091500)")).unwrap();
-    let copy = list(&place(&p.pc).unwrap()).remove(0);
+    let copy = list(&place(&p.pc).unwrap()).remove(0).remove(0);
     let file = folder.join("Tux Crew game saves/Neon Town (1091500)").join(copy.file.file_name().unwrap());
     fs::copy(&copy.file, file).unwrap();
     set_place(&other.pc, &folder.join("Tux Crew game saves")).unwrap(); // the folder itself is as good
-    let copy = list(&place(&other.pc).unwrap()).remove(0);
+    let copy = list(&place(&other.pc).unwrap()).remove(0).remove(0);
     // it was never started here
     let (code, said) = other.back(&copy);
     assert_eq!((code, &said[..]), (ended::BLOCKED, "Start Neon Town once and close it, so that Steam makes its folder. Then bring its saves back."));
@@ -315,7 +315,7 @@ fn damaged_archives() {
     p.put(&format!("{BIG}/users/steamuser/Saved Games/Neon/one.sav"), &"level 5 ".repeat(5000));
     let place = p.place();
     p.save("1091500");
-    let copy = list(&place).remove(0);
+    let copy = list(&place).remove(0).remove(0);
     let whole = fs::read(&copy.file).unwrap();
     fs::write(&copy.file, &whole[..whole.len() - 30]).unwrap();
     std::thread::sleep(Duration::from_millis(1100));
@@ -324,7 +324,7 @@ fn damaged_archives() {
     let save = p.pc.path(format!("{BIG}/users/steamuser/Saved Games/Neon/one.sav"));
     assert_eq!(fs::read_to_string(save).unwrap().len(), 40_000); // the one that is there stays whole
     fs::write(&copy.file, "x").unwrap();
-    assert!(list(&place).iter().all(|one| one.file != copy.file));
+    assert!(list(&place).iter().flatten().all(|one| one.file != copy.file));
 }
 
 /// An archive that somebody else has made.
@@ -345,7 +345,7 @@ fn strange(p: &Player, files: &[(&str, &str)]) -> Copy {
     put("tux-crew.json", &serde_json::json!({ "id": "440", "number": 440, "name": "Hats", "digest": "x", "roots": roots }).to_string());
     files.iter().for_each(|(name, text)| put(name, text));
     archive.into_inner().unwrap().finish().unwrap();
-    list(&place).remove(0)
+    list(&place).remove(0).remove(0)
 }
 
 fn listed(p: &Player, copy: &Copy) -> (i32, String) {
@@ -463,7 +463,7 @@ fn two_kinds_of_steam_keep_their_copies_apart() {
     }
     let place = p.place();
     assert_eq!(p.save("1091500-flatpak").0, ended::DONE);
-    let copy = list(&place).remove(0);
+    let copy = list(&place).remove(0).remove(0);
     fs::write(p.pc.path(format!("{flatpak}/steamapps/compatdata/1091500/pfx/drive_c/users/steamuser/Saved Games/a.sav")), "x").unwrap();
     std::thread::sleep(Duration::from_millis(1100));
     assert_eq!(p.back(&copy).0, ended::DONE);
@@ -482,6 +482,91 @@ fn a_second_folder_of_proton() {
     assert_eq!(fs::read_to_string(first.path(&first.files[0])).unwrap(), "now");
     // games that share an id with nobody
     assert!(p.games().iter().all(|game| p.games().iter().filter(|one| one.id == game.id).count() == 1));
+}
+
+#[test]
+fn one_folder_with_two_names() {
+    let p = Player::new();
+    // as Debian's package has it
+    let (own, debian) = (p.pc.path("/home/alex/.local/share/Steam"), p.pc.path("/home/alex/.steam/debian-installation"));
+    fs::create_dir_all(debian.parent().unwrap()).unwrap();
+    fs::rename(&own, &debian).unwrap();
+    symlink(&debian, p.pc.path("/home/alex/.steam/steam")).unwrap();
+    let list = "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"/home/alex/.steam/debian-installation\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"/mnt/big disk\"\n\t}\n}\n";
+    fs::write(debian.join("steamapps/libraryfolders.vdf"), list).unwrap();
+    p.put("/home/alex/.steam/debian-installation/steamapps/compatdata/440/pfx/drive_c/users/steamuser/Saved Games/a.sav", "x");
+    let of = |number: u32| p.games().into_iter().filter(|game| game.number == number).map(|game| game.title()).collect::<Vec<_>>();
+    assert_eq!(of(440), ["Hats"]);
+    // and a drive with NTFS, on which the folder for Proton is a link
+    let big = p.pc.path("/mnt/big disk/steamapps/compatdata");
+    fs::remove_dir_all(&big).unwrap();
+    symlink(debian.join("steamapps/compatdata"), &big).unwrap();
+    assert_eq!(of(440), ["Hats"]);
+}
+
+#[test]
+fn copies_of_another_steam_with_all_their_days() {
+    let p = Player::new();
+    let save = p.put(&format!("{BIG}/users/steamuser/Saved Games/Neon/one.sav"), "level 5");
+    let place = p.place();
+    assert_eq!(p.save("1091500").0, ended::DONE);
+    fs::write(&save, "level 6").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    assert_eq!(p.save("1091500").0, ended::DONE);
+    let all = list(&place);
+    assert_eq!((all.len(), all[0].len()), (1, 2));
+    assert!(all[0][0].day > all[0][1].day);
+    // the state of an older one is no reason for another copy, as with two PCs that share the folder
+    p.put(&format!("{BIG}/users/steamuser/Saved Games/Neon/one.sav"), "level 5");
+    let game = p.game("1091500");
+    assert_eq!(state(&game, &copies(&place, &game), &[]), State::Same);
+    let (code, said) = p.save("1091500");
+    assert!(code == ended::DONE && said.contains(&all[0][1].day), "{said}");
+}
+
+#[test]
+fn a_game_that_is_started_while_its_saves_come_back() {
+    struct Starts<'a>(&'a Pc, Vec<String>);
+    impl Emit for Starts<'_> {
+        fn line(&mut self, text: &str) {
+            if text.starts_with("First a copy") {
+                process(self.0, 70, "reaper", &["reaper", "SteamLaunch", "AppId=1091500", "--"], "");
+            }
+            self.1.push(text.into());
+        }
+    }
+    let p = Player::new();
+    let save = p.put(&format!("{BIG}/users/steamuser/Saved Games/Neon/one.sav"), "level 5");
+    let place = p.place();
+    p.save("1091500");
+    fs::write(&save, "level 6").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    p.save("1091500");
+    let old = copies(&place, &p.game("1091500")).pop().unwrap();
+    let mut said = Starts(&p.pc, vec![]);
+    let end = back(&p.pc, &place, &old, &mut said, &Stopper::default());
+    assert_eq!((end.code, fs::read_to_string(&save).unwrap()), (ended::BLOCKED, "level 6".to_string()), "{:?}", said.1);
+    assert!(said.1.last().unwrap().contains("nothing was changed"), "{:?}", said.1);
+}
+
+#[test]
+fn what_a_run_that_was_cut_off_has_left() {
+    let p = Player::new();
+    p.put(&format!("{BIG}/users/steamuser/Saved Games/Neon/one.sav"), "level 5");
+    p.put(&format!("{BIG}/users/steamuser/Saved Games/Neon/.tux-crew-99.part"), "lev");
+    assert_eq!(p.files("1091500").len(), 1, "{:?}", p.files("1091500"));
+    let folder = p.place().join("Neon Town (1091500)");
+    fs::create_dir_all(&folder).unwrap();
+    for name in [".4711.part", ".mine.part", ".4712.part"] {
+        fs::write(folder.join(name), "x").unwrap();
+    }
+    let old = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for name in [".4711.part", ".mine.part"] {
+        fs::File::options().write(true).open(folder.join(name)).unwrap().set_modified(old).unwrap();
+    }
+    assert_eq!(p.save("1091500").0, ended::DONE);
+    // another PC can be writing the last one at this moment
+    assert_eq!([".4711.part", ".mine.part", ".4712.part"].map(|name| folder.join(name).exists()), [false, true, true]);
 }
 
 #[test]
@@ -524,6 +609,7 @@ fn a_folder_that_a_backup_keeps_its_copy_in() {
         marked: false,
         through: false,
         clean: true,
+        inside: vec![],
     };
     copies::add(&p.pc, backup).unwrap();
     assert!(set_place(&p.pc, &drive.join("Documents")).unwrap_err().contains("Papers"));

@@ -64,12 +64,12 @@ impl Manager {
 
     /// Where it keeps what was copied, below the home folder.
     fn places(self, pc: &Pc) -> Vec<PathBuf> {
-        let (data, config, cache) = (pc.data_home(), pc.config_home(), pc.home.join(".cache"));
+        let (data, config) = (pc.data_home(), pc.config_home());
         match self {
             Manager::Klipper => vec![data.join("klipper")],
             Manager::GPaste => vec![data.join("gpaste")],
             Manager::CopyQ => vec![config.join("copyq"), data.join("copyq")],
-            Manager::Cliphist => vec![cache.join("cliphist")],
+            Manager::Cliphist => vec![db_of_cliphist(pc)],
             Manager::Clipman => vec![data.join("clipman.json")],
             Manager::Xfce | Manager::Indicator => vec![],
         }
@@ -155,6 +155,11 @@ const COPYQ_READ: &str = "var a=[];for(var i=0;i<Math.min(size(),10000);++i)a.pu
 /// What is pinned stays, and says so with an error.
 const COPYQ_CLEAR: &str = "for(var i=size()-1;i>=0;--i){try{remove(i)}catch(e){}}";
 
+fn db_of_cliphist(pc: &Pc) -> PathBuf {
+    let cache = || pc.env_path("XDG_CACHE_HOME").unwrap_or_else(|| pc.home.join(".cache"));
+    pc.env_path("CLIPHIST_DB_PATH").unwrap_or_else(|| cache().join("cliphist/db"))
+}
+
 fn entries(pc: &Pc, manager: Manager) -> Option<Vec<Entry>> {
     match manager {
         Manager::Klipper => klipper(pc, "getClipboardHistoryMenu").map(numbered),
@@ -170,10 +175,7 @@ fn entries(pc: &Pc, manager: Manager) -> Option<Vec<Entry>> {
         Manager::Cliphist => {
             let (code, out) = pc.run_for(LIMIT, ["cliphist", "list"]);
             // without any entry yet, there is no database, and it ends with an error, too
-            let db = pc
-                .env_path("CLIPHIST_DB_PATH")
-                .unwrap_or_else(|| pc.env_path("XDG_CACHE_HOME").unwrap_or_else(|| pc.home.join(".cache")).join("cliphist/db"));
-            if code != 0 && db.symlink_metadata().is_ok() {
+            if code != 0 && db_of_cliphist(pc).symlink_metadata().is_ok() {
                 return None;
             }
             let one = |line: &str| line.split_once('\t').map(|(id, text)| Entry { id: id.into(), text: short(text) });
@@ -278,13 +280,19 @@ pub fn delete(manager: Manager, entry: Entry) -> Job {
             emit.line(&why);
             return ended::KEPT;
         }
+        let is_there = || entries(pc, manager).map(|all| all.iter().any(|one| one.id == entry.id && one.text == entry.text));
+        // some number them by their place, and something can have been copied since
+        if is_there() == Some(false) {
+            emit.line(&tr!("The history has changed since you looked, so nothing was deleted. Show it again, and choose the entry there."));
+            return ended::BLOCKED;
+        }
         let code = match manager {
             Manager::GPaste => pc.run_for(LIMIT, ["gpaste-client", "delete", &entry.id]).0,
             // it only looks at the number in front
             Manager::Cliphist => pc.stream_with(&["cliphist", "delete"], emit, Some(&format!("{}\t", entry.id)), &Stopper::default()),
             _ => ended::FAILED,
         };
-        let gone = code == 0 && entries(pc, manager).is_some_and(|all| all.iter().all(|one| one.id != entry.id));
+        let gone = code == 0 && is_there() == Some(false);
         emit.line(&if gone { tr!("The entry is gone.") } else { tr!("The entry couldn't be deleted.") });
         if gone { ended::DONE } else { ended::FAILED }
     })
@@ -402,10 +410,14 @@ mod tests {
         let app = keep::Kept { kind: keep::Kind::App, id: "cliphist".into(), ..keep::folder(&pc.home.join("x")) };
         keep::save(&pc, &[app]).unwrap();
         assert_eq!(gone(&pc), (false, ended::KEPT, ended::KEPT));
+        // its history can be somewhere else
+        let moved = pc.clone().with_env("CLIPHIST_DB_PATH", pc.home.join("private/clip.db").display().to_string());
+        keep::save(&pc, &[keep::folder(&pc.home.join("private"))]).unwrap();
+        assert_eq!(gone(&moved), (false, ended::KEPT, ended::KEPT));
         std::fs::write(keep::file(&pc), "{").unwrap();
         assert_eq!(gone(&pc), (false, ended::KEPT, ended::KEPT));
         assert!(!asked.lock().unwrap().iter().any(|cmd| cmd.contains("wipe") || cmd.contains("delete")));
-        assert!(out[0].starts_with("cliphist: ") && out[2].contains("can't be read"), "{out:?}");
+        assert!(out[0].starts_with("cliphist: ") && out[3].contains("can't be read"), "{out:?}");
     }
 
     /// One is protected and the other isn't. That isn't the same as if nothing had happened.
@@ -431,6 +443,33 @@ mod tests {
         assert_eq!(std::fs::read_to_string(file).unwrap(), "[]");
         // the next time there is nothing left to clear
         assert_eq!(clear()(&pc, &mut said).code, ended::KEPT, "{said:?}");
+    }
+
+    /// Older versions of GPaste number the entries by their place.
+    #[test]
+    fn only_the_entry_that_was_chosen() {
+        let home = Home::new();
+        let there = Arc::new(Mutex::new(vec!["new", "one", "two"]));
+        let now = there.clone();
+        let pc = home.pc.clone().answers(move |cmd| {
+            let mut now = now.lock().unwrap();
+            match cmd {
+                ["gpaste-client", "delete", at] => drop(now.remove(at.parse().unwrap())),
+                ["gpaste-client", "history", ..] => {
+                    return Some((0, now.iter().enumerate().map(|(n, text)| format!("{n}: {text}\n")).collect()));
+                }
+                ["gpaste-client"] => {}
+                _ => return None,
+            }
+            Some((0, String::new()))
+        });
+        let mut out = vec![];
+        // it was the first one before something else was copied
+        assert_eq!(delete(Manager::GPaste, entry("0", "one"))(&pc, &mut out).code, ended::BLOCKED);
+        assert_eq!(*there.lock().unwrap(), ["new", "one", "two"]);
+        assert_eq!(delete(Manager::GPaste, entry("1", "one"))(&pc, &mut out).code, ended::DONE, "{out:?}");
+        assert_eq!(*there.lock().unwrap(), ["new", "two"]);
+        assert!(out[0].contains("changed") && out[1] == "The entry is gone.", "{out:?}");
     }
 
     #[test]

@@ -5,6 +5,7 @@ use crew::firewall::{
     self, About, Family, Forward, How, Kept, Kind, Look, Other, Protocol, Rule, Target, Usual, Verdict, Way, Wish, Written, Zone, zone_note,
 };
 use crew::logs::moment;
+use crew::pc::Pc;
 use crew::system::Pm;
 use crew::text::capital;
 use crew::{repairs, tr};
@@ -77,8 +78,19 @@ fn everybody() -> String {
     tr!("Everybody who can reach this PC")
 }
 
-fn none_there() -> String {
+fn none_there(pc: &Pc) -> String {
+    if pc.have("nft") {
+        return tr!("No firewall that this page knows is in charge here. nftables is there, but no service loads its rules at the start of the PC.");
+    }
     tr!("No firewall is installed on this PC: ufw, firewalld, nftables and iptables weren't found.")
+}
+
+/// Rules that this page knows nothing about, while its own firewall is off.
+fn strangers(look: &Look) -> String {
+    tr!(
+        "But rules of nftables are at work that nothing on this page has loaded, and they keep things out: {names}. A firewall that you turn on here comes on top of them.",
+        names = look.strangers.join(", ")
+    )
 }
 
 fn in_zone(zone: &str) -> String {
@@ -202,7 +214,12 @@ fn things(look: &Look, all_zones: bool) -> Vec<Thing<Rules>> {
         let (port, program) = line.split_once("  ").unwrap_or((line, ""));
         Thing::new(format!("listens {line}"), [program.to_string(), port.to_string(), String::new()])
             .group(tr!("Programs that wait for others"))
-            .more(tr!("This program waits for a connection. Whether another computer gets through to it is up to the rules above."))
+            .more(match program {
+                "docker-proxy" | "rootlessport" | "conmon" => tr!(
+                    "This is a port of a container. Docker and Podman pass it on before the rules for what comes in are asked, so a rule of this page can't block it. To keep others out, publish it only for this PC (127.0.0.1:8080:80), or write a rule into the chain DOCKER-USER of iptables."
+                ),
+                _ => tr!("This program waits for a connection. Whether another computer gets through to it is up to the rules above."),
+            })
     };
     let other = |other: &Other| {
         Thing::new(format!("other {}", other.name), [other.name.clone(), capital(&tr!("only shown here")), String::new()])
@@ -250,7 +267,11 @@ fn note(look: &Look, hint: &str) -> String {
             "The file {path} only has tables with names that iptables or other programs use. This page only shows them: a change from here could break them.",
             path
         ),
-        () if !look.on && !look.unsure => tr!("The firewall is off, so its rules don't count."),
+        () if !look.on && !look.unsure => {
+            let off = tr!("The firewall is off, so its rules don't count.");
+            if look.strangers.is_empty() { off } else { format!("{off} {}", strangers(look)) }
+        }
+        () if look.once => tr!("firewalld is on, but the next start of the PC doesn't turn it on."),
         () if !look.known => tr!("Its rules can only be read with your password."),
         () if list && path.is_empty() => {
             let gone = tr!("Nothing on this PC loads rules of iptables at its start, so these are gone then.");
@@ -383,12 +404,16 @@ impl Rules {
     fn listed(&self, action: impl Into<String>, title: String, tried: bool, kept: impl Into<Option<bool>>) -> Next {
         let (start, kind, kept) = (self.seen.start.clone(), self.seen.kind, kept.into().map(|kept| kept && self.keeps()));
         let guests = self.near.guests.clone();
+        let more = if self.seen.on || self.seen.strangers.is_empty() { String::new() } else { strangers(&self.seen) };
         let note = move |lines: Vec<String>| {
             let (mut text, careful) = firewall::changes(kind, &lines);
             let mut add = |more: String| {
                 text += "\n\n";
                 text += &more;
             };
+            if !more.is_empty() {
+                add(more.clone());
+            }
             if tried {
                 add(tr!(
                     "This is tried out first: you are asked for 30 seconds whether it stays. Without a yes, the rules from before come back by themselves."
@@ -864,7 +889,7 @@ impl Tool for Rules {
             firewall::understood(&work.pc, secret.unwrap_or_default(), &look);
             if look.kind == Kind::None {
                 let names = [(Pm::Dnf, "firewalld"), (Pm::Zypper, "firewalld"), (Pm::None, "ufw")];
-                let missing = Some(Missing { what: none_there(), how: install_hint(work.system.pm, &names) });
+                let missing = Some(Missing { what: none_there(&work.pc), how: install_hint(work.system.pm, &names) });
                 return Ok(Found { missing, seen: (look, Near::default()), ..Found::default() });
             }
             let near = Near {
@@ -925,7 +950,14 @@ impl Tool for Rules {
                     let writes = self.seen.start.empty || kind == Kind::Iptables && others;
                     self.listed(action, title, !self.seen.on || kind == Kind::Nft && others, writes.then_some(true))
                 }
-                None => Next::Later(Box::new(|pc| repairs::firewall(pc).ok_or_else(none_there))),
+                None => {
+                    let more = if self.seen.strangers.is_empty() { String::new() } else { format!("\n\n{}", strangers(&self.seen)) };
+                    Next::Later(Box::new(move |pc| {
+                        let mut fix = repairs::firewall(pc).ok_or_else(|| none_there(pc))?;
+                        fix.confirm += &more;
+                        Ok(fix)
+                    }))
+                }
             },
             Act::Off => {
                 let mut note = tr!(

@@ -390,10 +390,10 @@ fn write(pc: &Pc, rows: &[Entry]) -> io::Result<()> {
 
 pub fn forget(pc: &Pc) -> io::Result<()> {
     let _alone = alone(pc)?;
-    match fs::remove_file(file(pc)) {
-        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
-        _ => Ok(()),
+    for one in [file(pc).with_extension("json.damaged"), file(pc)] {
+        fs::remove_file(one).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })?;
     }
+    Ok(())
 }
 
 /// Writes the history. A use that stops for a moment goes on, because browsers open the device again for every call.
@@ -743,7 +743,12 @@ Output/Audio:application.name:Player:volume=1.000000
         b.look(&mut Keeper::default(), &[camera("New")], 1000.0);
         b.look(&mut Keeper::default(), &[camera("New")], 2000.0);
         assert!(fs::read_to_string(file(&b.pc)).unwrap().contains("New"));
-        assert_eq!(fs::read_to_string(file(&b.pc).with_extension("json.damaged")).unwrap(), "[{\"app\": \"Old");
+        let damaged = file(&b.pc).with_extension("json.damaged");
+        assert_eq!(fs::read_to_string(&damaged).unwrap(), "[{\"app\": \"Old");
+        // "Delete the whole history" means that one, too
+        forget(&b.pc).unwrap();
+        assert!(!damaged.exists() && !file(&b.pc).exists());
+        forget(&b.pc).unwrap();
     }
 
     // ---- what the system remembers ----

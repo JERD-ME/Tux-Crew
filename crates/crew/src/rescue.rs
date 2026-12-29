@@ -10,7 +10,7 @@ use crate::cleanup::shown;
 use crate::drives::{self, Block};
 use crate::erase::{self, Around, Target};
 use crate::pc::{Pc, Stopper};
-use crate::step::Fix;
+use crate::step::{self, Closing, Fix};
 use crate::text::human;
 use crate::tr;
 
@@ -48,19 +48,37 @@ pub fn targets(pc: &Pc, block: &Block, free: &[Target]) -> Vec<Target> {
     free.iter().filter(|to| to.disk.drive != from.drive && to.disk.size >= from.size).cloned().collect()
 }
 
-fn first_words(size: u64) -> Vec<String> {
+/// goes_on: the helper only keeps the map of what is copied when it can know the drives again.
+fn first_words(size: u64, goes_on: bool) -> Vec<String> {
+    let size = human(size);
     vec![
         tr!("ddrescue first copies all that can be read well, and then tries the bad places several times. The failing drive is only read."),
-        tr!(
-            "For {size}, that can take from some minutes to days. You can stop it at any time: start the same copy again, and it goes on there.",
-            size = human(size)
-        ),
+        if goes_on {
+            tr!(
+                "For {size}, that can take from some minutes to days. You can stop it at any time: start the same copy again, and it goes on there.",
+                size
+            )
+        } else {
+            tr!(
+                "For {size}, that can take from some minutes to days. Don't stop it before it is done: there is no serial number to know the drive by, so a copy that was stopped has to begin again.",
+                size
+            )
+        },
     ]
 }
 
-fn step(from: &Block, action: String, note: Vec<String>) -> Fix {
+fn step(from: &Block, action: String, note: Vec<String>, goes_on: bool) -> Fix {
     let title = tr!("Copy {name} with ddrescue", name = drives::name(from));
-    Fix { record: "tool".into(), group: String::new(), stop: Some(Stopper::default()), ..Fix::admin(action, title, note.join("\n")) }
+    // a copy can take days
+    let closing = if goes_on { Closing::Pauses } else { Closing::Stops };
+    Fix {
+        record: "tool".into(),
+        group: String::new(),
+        partly: step::in_part(),
+        stop: Some(Stopper::default()),
+        closing,
+        ..Fix::admin(action, title, note.join("\n"))
+    }
 }
 
 /// Copies it into this file.
@@ -69,7 +87,7 @@ pub fn to_file(pc: &Pc, block: &Block, path: &Path) -> Result<Fix, String> {
     let folder = path.parent().filter(|folder| folder.is_dir()).ok_or_else(|| tr!("This folder isn't there."))?;
     let real = std::fs::canonicalize(folder).map_err(|e| crate::text::reason(&e))?;
     let place = pc.shown(&real);
-    if disk.places.iter().any(|own| place.starts_with(own)) || of_drive(pc, &disk.drive, &place) {
+    if disk.places.iter().any(|own| place.starts_with(own)) || disk::drives_of(pc, &place).contains(&disk.drive) {
         return Err(tr!("This folder is on the failing drive itself. Take one on another drive."));
     }
     let table = files::mount_table(pc);
@@ -84,17 +102,11 @@ pub fn to_file(pc: &Pc, block: &Block, path: &Path) -> Result<Fix, String> {
     }
     let path = real.join(path.file_name().unwrap_or_default());
     let path = path.to_str().ok_or_else(|| tr!("The name of this file isn't text."))?;
-    let mut note = first_words(disk.size);
+    let goes_on = !disk.id.is_empty();
+    let mut note = first_words(disk.size, goes_on);
     note.push(tr!("The copy goes into {file}. It is an image of the whole drive, with the file system in it.", file = shown(pc, Path::new(path))));
     let action = format!("{RESCUE} {} {} file {}", disk.name, disk.mark, base64::encode(path.as_bytes()));
-    Ok(step(&from, action, note))
-}
-
-/// Is this folder on any part of the drive?
-fn of_drive(pc: &Pc, drive: &str, place: &Path) -> bool {
-    let whole = disk::one(pc, drive).map(|disk| disk.places).unwrap_or_default();
-    let nearest = files::mount_table(pc).into_iter().map(|m| m.place).filter(|own| place.starts_with(own)).max_by_key(|own| own.components().count());
-    nearest.is_some_and(|nearest| whole.contains(&nearest))
+    Ok(step(&from, action, note, goes_on))
 }
 
 /// Copies it to another drive. words: what `Target::words` says of that one.
@@ -107,10 +119,11 @@ pub fn to_drive(pc: &Pc, block: &Block, words: &str) -> Result<Fix, String> {
     if to.disk.size < disk.size {
         return Err(tr!("This drive is too small for it."));
     }
-    let mut note = first_words(disk.size);
+    let goes_on = !disk.id.is_empty() && !to.disk.id.is_empty();
+    let mut note = first_words(disk.size, goes_on);
     note.push(tr!("After that, both drives have the same ids. Take the failing one out before the next start, or the PC can mix them up."));
     let action = format!("{RESCUE} {} {} drive {}", disk.name, disk.mark, to.words());
-    let fix = step(&from, action, note);
+    let fix = step(&from, action, note, goes_on);
     Ok(Fix { lost: erase::lost(&[&to]), twice: true, ..fix })
 }
 
@@ -154,6 +167,24 @@ mod tests {
         assert!(to_file(&pc, &system, &path).unwrap_err().contains("Start the PC from a USB stick"));
         let old = Block { size: 7, ..block };
         assert!(to_file(&pc, &old, &path).unwrap_err().starts_with("Another drive"));
+    }
+
+    /// Its map isn't kept, because nobody could say which drive it belongs to.
+    #[test]
+    fn a_drive_without_a_serial_number() {
+        let (_home, pc, block) = pc(2048);
+        pc.put("/home/alex/x", "");
+        let file = |pc: &Pc| to_file(pc, &block, &pc.path("/home/alex/x.img")).unwrap();
+        let drive = |pc: &Pc| to_drive(pc, &block, &targets(pc, &block, &Around::of(pc).free(pc, false))[0].words()).unwrap();
+        for fix in [file(&pc), drive(&pc)] {
+            assert!(fix.note.contains("has to begin again") && !fix.note.contains("goes on there"), "{}", fix.note);
+            assert_eq!(fix.closing, Closing::Stops);
+        }
+        pc.put("/run/udev/data/b8:16", "E:ID_SERIAL=Example_1\n");
+        assert!(file(&pc).note.contains("goes on there") && file(&pc).closing == Closing::Pauses);
+        assert!(drive(&pc).note.contains("has to begin again"));
+        pc.put("/run/udev/data/b8:32", "E:ID_SERIAL=Example_2\n");
+        assert!(drive(&pc).note.contains("goes on there"));
     }
 
     #[test]

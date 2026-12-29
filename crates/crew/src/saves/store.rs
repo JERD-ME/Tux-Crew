@@ -144,9 +144,10 @@ pub fn copies(place: &Path, game: &Game) -> Vec<Copy> {
     archives(&folder_of(place, game)).iter().filter_map(|path| read(path)).collect()
 }
 
-/// The newest copy of every game that has one.
-pub fn list(place: &Path) -> Vec<Copy> {
-    in_folder(place).iter().filter(|path| path.is_dir()).filter_map(|folder| archives(folder).iter().find_map(|path| read(path))).collect()
+/// The copies of every game that has some, the newest first.
+pub fn list(place: &Path) -> Vec<Vec<Copy>> {
+    let all = in_folder(place).into_iter().filter(|path| path.is_dir());
+    all.map(|folder| archives(&folder).iter().filter_map(|path| read(path)).collect::<Vec<_>>()).filter(|copies| !copies.is_empty()).collect()
 }
 
 // ---------- making one -------------------------------------------------------------------
@@ -156,7 +157,7 @@ pub fn list(place: &Path) -> Vec<Copy> {
 pub enum State {
     /// It has no files that could be saves.
     Nothing,
-    /// The newest copy has all that can be read, as it is now.
+    /// A copy has all that can be read, as it is now. It needn't be the newest one, as when two PCs share the folder.
     Same,
     /// There is no copy, or an older one.
     Due,
@@ -168,12 +169,18 @@ pub enum State {
     Open,
 }
 
-/// newest: its newest copy. open: the numbers of the games that run.
-pub fn state(game: &Game, newest: Option<&Copy>, open: &[u32]) -> State {
+/// The copy that has the files as they are now.
+fn same<'a>(game: &Game, copies: &'a [Copy]) -> Option<&'a Copy> {
+    let digest = copies.first().map(|_| game.digest_of(game.readable().0.into_iter()))?;
+    copies.iter().find(|copy| copy.digest == digest)
+}
+
+/// open: the numbers of the games that run.
+pub fn state(game: &Game, copies: &[Copy], open: &[u32]) -> State {
     match () {
         () if game.cut => State::TooMany,
         () if game.files.is_empty() => State::Nothing,
-        () if newest.is_some_and(|copy| copy.digest == game.digest_of(game.readable().0.into_iter())) => State::Same,
+        () if same(game, copies).is_some() => State::Same,
         () if open.contains(&game.number) => State::Open,
         () if game.size() > LARGE => State::Large,
         () => State::Due,
@@ -266,20 +273,33 @@ fn tell_unread(pc: &Pc, game: &Game, shut: &[&super::File], emit: &mut dyn Emit)
     !shut.is_empty()
 }
 
+/// Removes what a copy left that was cut off, for instance because the PC went off. Another PC can use the folder too, so what is new stays.
+fn tidy(folder: &Path) {
+    for one in in_folder(folder) {
+        let name = one.file_name().and_then(OsStr::to_str).and_then(|name| name.strip_prefix('.')?.strip_suffix(".part"));
+        let ours = name.is_some_and(|name| !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()));
+        let about = one.symlink_metadata().ok().filter(|about| ours && about.is_file());
+        let old = about.and_then(|about| about.modified().ok()?.elapsed().ok()).is_some_and(|age| age.as_secs() > 86_400);
+        if old {
+            let _ = fs::remove_file(one);
+        }
+    }
+}
+
 /// Copies the saves of one game. spare: a copy that has to stay, because it is still needed.
 fn save(pc: &Pc, place: &Path, game: &Game, spare: Option<&Path>, emit: &mut dyn Emit, stopper: &Stopper) -> i32 {
     if let Some(why) = absent(pc, place) {
         emit.line(&why);
         return ended::FAILED;
     }
-    let newest = copies(place, game).into_iter().next();
-    match state(game, newest.as_ref(), &playing(pc)) {
+    let there = copies(place, game);
+    match state(game, &there, &playing(pc)) {
         State::Nothing => {
             emit.line(&tr!("{name}: no saves were found.", name = game.title()));
             return ended::DONE;
         }
         State::Same => {
-            let day = newest.map(|copy| copy.day).unwrap_or_default();
+            let day = same(game, &there).map(|copy| copy.day.clone()).unwrap_or_default();
             emit.line(&tr!("{name}: nothing has changed since the copy of {day}.", name = game.title(), day));
             return if tell_unread(pc, game, &game.readable().1, emit) { ended::PARTLY } else { ended::DONE };
         }
@@ -307,6 +327,7 @@ fn save(pc: &Pc, place: &Path, game: &Game, spare: Option<&Path>, emit: &mut dyn
     let to = folder.join(date(pc.now(), FORM) + END);
     let new = folder.join(format!(".{}.part", std::process::id()));
     let _ = fs::remove_file(&new); // from a run that was cut off
+    tidy(&folder);
     let made = fs::DirBuilder::new().recursive(true).mode(0o700).create(&folder).map_err(|e| (folder.to_string_lossy().into_owned(), e));
     let done = made.and_then(|()| pack(game, &files, &new, pc.now(), stopper));
     let done = done.and_then(|()| fs::rename(&new, &to).map_err(|e| (to.to_string_lossy().into_owned(), e)));
@@ -359,8 +380,7 @@ pub fn run_all(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
         if stopper.stopped() {
             break;
         }
-        let newest = copies(&place, &game).into_iter().next();
-        match state(&game, newest.as_ref(), &playing(pc)) {
+        match state(&game, &copies(&place, &game), &playing(pc)) {
             State::Nothing => {}
             State::Same if game.readable().1.is_empty() => same += 1,
             State::Large => {
@@ -629,6 +649,12 @@ pub fn back(pc: &Pc, place: &Path, copy: &Copy, emit: &mut dyn Emit, stopper: &S
         if ![ended::DONE, ended::PARTLY].contains(&code) {
             emit.line(&tr!("So nothing was changed."));
             return code.into();
+        }
+        // that can have taken minutes
+        if playing(pc).contains(&game.number) {
+            emit.line(&tr!("{name} is running. Close it first, so that its saves are complete.", name = game.name));
+            emit.line(&tr!("So nothing was changed."));
+            return ended::BLOCKED.into();
         }
     }
     way.tell_homeless(emit);

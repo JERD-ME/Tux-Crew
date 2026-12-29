@@ -1,5 +1,5 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! Programs that work for a long time and can be stopped half way: downloads and the disk check.
+//! Programs that work for a long time and can be stopped half way, such as a download, a disk check, a scan of the network or a copy of a failing drive.
 
 use std::os::unix::process::CommandExt;
 use std::process::Child;

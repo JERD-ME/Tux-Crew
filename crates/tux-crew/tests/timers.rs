@@ -98,7 +98,7 @@ fn a_new_job() {
     rig.write("At", "18:30");
     rig.press("Make it…");
     rig.asks("Make the job Tidy?");
-    assert!(rig.output().contains("/home/alex/tidy --all"));
+    assert!(rig.output().contains("/home/alex/tidy --all") && rig.output().contains("only runs while you are signed in"));
     rig.answer("y");
     let folder = rig.app().bridge.pc.config_home().join("systemd/user");
     rig.until("it is turned on", |_| asked.lock().unwrap().iter().any(|c| c == "systemctl --user enable --now -- own-tidy.timer"));

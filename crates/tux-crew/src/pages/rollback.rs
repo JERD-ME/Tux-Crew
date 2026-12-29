@@ -154,7 +154,7 @@ impl Rollback {
             }
             (Press::Switch, _) => {
                 let ask = Ask::new(tr!("Switch to the other system?")).part(tr!(
-                    "The next start takes the other one, as you left it. This one stays until you delete it, and can be chosen in the menu at the start. Your files in /home stay as they are now. Until you restart the PC, you can call it off."
+                    "The next start takes the other one, as you left it, only with today's list of drives (fstab). This one stays until you delete it, and can be chosen in the menu at the start. Your files in /home stay as they are now. Until you restart the PC, you can call it off."
                 ));
                 bridge.ask(ask, |app, yes| {
                     if yes {

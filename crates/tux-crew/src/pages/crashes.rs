@@ -53,10 +53,13 @@ impl Crashes {
     fn delete(&self, bridge: &mut Bridge, programs: Option<BTreeSet<String>>) {
         let crashes = self.found.crashes.clone();
         let fix = crashes::deleting(&bridge.pc, &crashes, programs.as_ref());
+        let there = crashes::files(&bridge.pc, &crashes);
         run::run_one_fix(bridge, &fix, move |app| {
             // what is really gone counts, also when it ended early
-            let known = move |work: &Work| crashes::deleted(&work.pc, &crashes, programs.as_ref()).map_err(|e| crew::text::reason(&e));
-            app.bridge.aside(known, |app, result| {
+            let worked = app.bridge.worked;
+            let known =
+                move |work: &Work| crashes::deleted(&work.pc, &crashes, programs.as_ref(), worked, &there).map_err(|e| crew::text::reason(&e));
+            app.bridge.saves(known, |app, result| {
                 if let Err(e) = result.and_then(|r| r) {
                     app.bridge.tell(tr!("The app couldn't write down what was deleted: {e}", e));
                 }

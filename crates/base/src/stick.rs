@@ -63,7 +63,7 @@ pub fn one(pc: &Pc, name: &str) -> Option<Stick> {
     let way = way(pc, name)?;
     let folder = pc.path(format!("/sys/block/{name}"));
     let Look { size, number, places, shut, no, .. } = disk::look(pc, &folder, name)?;
-    let mark = [way.to_string_lossy().into_owned(), size.to_string(), number.clone(), word(&folder, "diskseq")].join("\n");
+    let mark = [way.to_string_lossy().into_owned(), size.to_string(), number.clone(), disk::turn(pc, &folder)].join("\n");
     Some(Stick { name: name.into(), size, about: disk::about(&folder), mark: base64::encode(mark.as_bytes()), number, places, shut, no })
 }
 

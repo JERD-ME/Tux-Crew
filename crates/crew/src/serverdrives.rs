@@ -6,7 +6,7 @@ use crew_base::iscsi::{self, ACTION, Target};
 use crew_base::secret::Secret;
 
 use crate::pc::Pc;
-use crate::step::Fix;
+use crate::step::{self, Fix};
 use crate::tr;
 
 /// Drives that this PC knows.
@@ -40,7 +40,7 @@ pub fn all(pc: &Pc, said: &[String]) -> (String, Vec<Known>) {
 }
 
 fn step(action: String, title: String, note: impl Into<String>) -> Fix {
-    Fix { record: "tool".into(), group: String::new(), ..Fix::admin(format!("{ACTION} {action}"), title, note.into()) }
+    Fix { record: "tool".into(), group: String::new(), partly: step::in_part(), ..Fix::admin(format!("{ACTION} {action}"), title, note.into()) }
 }
 
 fn of(target: &Target) -> String {

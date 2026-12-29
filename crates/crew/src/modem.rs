@@ -158,18 +158,19 @@ fn messages(pc: &Pc, modem: &str) -> Vec<Message> {
     let mut paths = list(&said, "/modem.messaging.sms");
     paths.sort_by_key(|path| std::cmp::Reverse(number(path)));
     paths.truncate(MOST);
-    let one = |path: &String| {
-        let said = mmcli(pc, &["-s", path])?;
-        let said = said.get("sms")?;
-        // "2026-12-01T10:11:12+01"
-        let time = say(said, "/properties/timestamp").get(..16).unwrap_or_default().replace('T', " ");
-        let text = say(said, "/content/text").lines().map(plain).collect::<Vec<_>>().join("\n");
-        let received = matches!(say(said, "/properties/pdu-type"), "deliver" | "cdma-deliver");
-        Some(Message { path: path.clone(), number: plain(say(said, "/content/number")), text, time: plain(&time), received })
-    };
-    let mut all: Vec<Message> = paths.iter().filter_map(one).collect();
+    let mut all: Vec<Message> = paths.iter().filter_map(|path| message(pc, path)).collect();
     all.sort_by(|a, b| b.time.cmp(&a.time));
     all
+}
+
+fn message(pc: &Pc, path: &str) -> Option<Message> {
+    let said = mmcli(pc, &["-s", path])?;
+    let said = said.get("sms")?;
+    // "2026-12-01T10:11:12+01"
+    let time = say(said, "/properties/timestamp").get(..16).unwrap_or_default().replace('T', " ");
+    let text = say(said, "/content/text").lines().map(plain).collect::<Vec<_>>().join("\n");
+    let received = matches!(say(said, "/properties/pdu-type"), "deliver" | "cdma-deliver");
+    Some(Message { path: path.into(), number: plain(say(said, "/content/number")), text, time: plain(&time), received })
 }
 
 /// "4G" for "lte": the best one of them.
@@ -540,8 +541,15 @@ pub fn send(modem: String, number: String, message: String, stopper: Stopper) ->
     })
 }
 
-pub fn delete(modem: String, message: String) -> Job {
-    job(move |pc, emit| pc.stream(&["mmcli", PATIENCE, "-m", &modem, &format!("--messaging-delete-sms={message}")], emit))
+/// The numbers of the messages begin again when the modem was plugged in anew, so it is looked at once more.
+pub fn delete(modem: String, message: Message) -> Job {
+    job(move |pc, emit| {
+        if self::message(pc, &message.path).is_none_or(|now| now != message) {
+            emit.line(&tr!("This message isn't at its place any more. Read the list again."));
+            return ended::FAILED;
+        }
+        pc.stream(&["mmcli", PATIENCE, "-m", &modem, &format!("--messaging-delete-sms={}", message.path)], emit)
+    })
 }
 
 /// A made-up modem for tests: what mmcli says.

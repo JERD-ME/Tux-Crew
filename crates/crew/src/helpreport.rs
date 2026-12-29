@@ -294,6 +294,10 @@ mod tests {
             ("read /mnt/Family Photos/Kids 1.jpg: no", "read /mnt/(hidden)/(hidden): no"),
             ("run-media-samuel-Kids\\x20Photos.mount: failed", "run-media-(hidden).mount: failed"),
             ("logname=sam.harris user=sam.harris, Samuel Harris", "logname=(hidden) user=(hidden), (hidden)"),
+            (
+                "failed authorization with target iqn.2004-04.com.qnap:ts-431:iscsi.annas-backup.f3a1b2, 5",
+                "failed authorization with target (hidden), 5",
+            ),
             ("samuels-laptop, samuelsson", "(hidden)-laptop, samuelsson"),
             ("added 'ssid' value 'Samuel's Home'", "added 'ssid' value (hidden)"),
             ("associated to FRITZ!Box 7590 AB", "associated to (hidden)"),

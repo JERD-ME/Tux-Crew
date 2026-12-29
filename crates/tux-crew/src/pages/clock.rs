@@ -120,8 +120,9 @@ impl Tool for Hands {
                 let mut names: Vec<(String, String)> = self.zones.iter().map(|(name, _)| (name.clone(), name.clone())).collect();
                 names.push((tr!("None (UTC)"), "UTC".into()));
                 // one that isn't among them is named as it is
-                let known = names.iter().any(|(_, name)| name == region);
-                if !known && !self.zone.is_empty() {
+                let has_place = |(name, places): &(String, Vec<String>)| name == region && places.iter().any(|p| p == place);
+                let known = matches!(&self.zone[..], "" | "UTC") || self.zones.iter().any(has_place);
+                if !known {
                     names.insert(0, (self.zone.clone(), self.zone.clone()));
                 }
                 let mut fields = vec![Field::choice("region", tr!("Region"), names).value(if known { region } else { &self.zone })];

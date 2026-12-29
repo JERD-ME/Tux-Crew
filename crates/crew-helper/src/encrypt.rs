@@ -30,6 +30,7 @@ fn asked(h: &Helper, cmd: &[&str], input: &Secret) -> Said {
 pub fn encrypt(h: &mut Helper, words: &[&str]) -> Step {
     let [name, mark, kind, label, secret] = *words else { return h.unsupported() };
     let label = if label == "-" { Some(String::new()) } else { base64::decode(label).and_then(|bytes| String::from_utf8(bytes).ok()) };
+    let label = label.filter(|label| label.len() <= disk::LONGEST_LOCKED);
     let (Some(label), Some(secret)) = (label, password(secret)) else { return h.end(WRONG, "Refused: that can't be its name or its password.") };
     h.needs(&["cryptsetup", "sfdisk", "mount", "umount"])?;
     can_make(h, kind, &label)?;
@@ -166,6 +167,16 @@ mod tests {
             ]
         );
         assert_eq!(read(&b), format!("READ {PASS}\nREAD {PASS}\n"));
+    }
+
+    #[test]
+    fn a_name_that_is_too_long_for_it() {
+        let b = bench();
+        b.tells(&["mkfs.btrfs"]);
+        let mark = disk::one(&b.pc, "sdb").unwrap().mark;
+        let line = format!("encrypt sdb {mark} btrfs {} {}", word(&"a".repeat(48)), word(PASS));
+        assert_eq!(b.helper().act(&line), Err(WRONG));
+        assert_eq!(b.said(), "Refused: that can't be its name or its password.\n");
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crew::moving::{self, Brought};
 use crew::pc::Pc;
 use crew::profiles::Profile;
 use crew::report::Go;
-use crew::{live, names, notices, schednote, tr, trn, updates};
+use crew::{live, names, notices, schednote, steam, tr, trn, updates};
 use egui::{
     CentralPanel, Context, Event, Frame, Key, Margin, Modifiers, Panel, Rect, Role, Sense, Stroke, Ui, UiBuilder, ViewportCommand, WidgetInfo, pos2,
     vec2,
@@ -138,6 +138,9 @@ impl App {
 
     /// What a start by hand begins with. The first one waits with the check-up until the user has read what the app is.
     pub fn begin(&mut self) {
+        // so that a card with games is known before somebody takes it out
+        let pc = self.bridge.pc.clone();
+        std::thread::spawn(move || steam::left::remember(&pc));
         let asks = self.asks_for_schedule();
         if self.brought.is_none() && !asks {
             return self.first_look();
@@ -661,18 +664,13 @@ impl App {
             self.leave();
             return true;
         };
-        let loading = job.can_be_called_off();
-        let about = if loading {
-            tr!("If you close now, the download is cancelled and nothing gets installed.")
-        } else {
-            tr!("If you close now, the current step finishes in the background and the rest are skipped.")
-        };
+        let about = job.when_closed();
         self.asks_to_leave = true;
         self.bridge.ask(Ask::new(tr!("Close anyway?")).part(format!("{} {about}", tr!("A step is still running."))), move |app, yes| {
             app.asks_to_leave = false;
             app.again &= yes;
-            let still = app.bridge.job.as_ref().is_some_and(|j| j.changing && j.can_be_called_off());
-            if yes && (still == loading || app.bridge.job.is_none()) {
+            let now = app.bridge.job.as_ref().map(|job| job.when_closed());
+            if yes && now.is_none_or(|now| now == about) {
                 app.leave();
                 app.close();
             } else if yes {

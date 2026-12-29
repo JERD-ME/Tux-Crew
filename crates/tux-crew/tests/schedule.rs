@@ -165,6 +165,7 @@ fn papers(pc: &Pc) -> crew::copies::Backup {
         marked: false,
         through: false,
         clean: false,
+        inside: vec![],
     }
 }
 

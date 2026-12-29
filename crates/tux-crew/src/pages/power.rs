@@ -222,20 +222,16 @@ impl Tool for Watts {
         match item {
             Some(Item::Profile(step)) => {
                 let name = form.value("profile");
-                match step.options.iter().enumerate().find(|(_, fix)| crew::step::verbless(&fix.id) == name) {
-                    Some((n, _)) if n == step.now => Next::Say(tr!("This profile is in use already.")),
-                    Some((_, fix)) => {
+                match step.options.iter().find(|fix| crew::step::verbless(&fix.id) == name) {
+                    Some(fix) => {
                         let grave = !fix.confirm.is_empty();
                         Fix { record: "tool".into(), group: String::new(), grave, ..fix.clone() }.into()
                     }
                     None => Next::Nothing,
                 }
             }
-            Some(Item::Battery(name, now)) => {
+            Some(Item::Battery(name, _)) => {
                 let limit = form.value("limit");
-                if limit == now.to_string() {
-                    return Next::Say(tr!("It stops there already."));
-                }
                 let note: output::Part = if limit == "100" {
                     tr!("The battery is charged to the full again, which makes it age faster when it is always plugged in.").into()
                 } else {

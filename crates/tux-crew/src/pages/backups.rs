@@ -10,7 +10,7 @@ use crew::pc::{Pc, Stopper};
 use crew::step::{Fix, Job, ended, job};
 use crew::system::Pm;
 use crew::text::{capital, date};
-use crew::{tr, trn};
+use crew::{schedule, tr, trn};
 
 use super::Pages;
 use crate::bridge::Bridge;
@@ -272,6 +272,7 @@ impl Copies {
             marked: false,
             through: false,
             clean: false,
+            inside: vec![],
         }
     }
 }
@@ -444,18 +445,28 @@ impl Tool for Copies {
             Ok(new) => new,
         };
         let others = self.tools.all.clone();
+        let was = item.filter(|_| act == Act::Change).map(|b| b.gone);
         // it looks at the folders of all of them, and one can be on a drive in the network that doesn't answer
         Next::Later(Box::new(move |pc| {
             if let Some(why) = new.problem(&others, crew::saves::place(pc).as_deref()) {
                 return Err(why);
             }
             let title = if new.id.is_empty() { tr!("Add {name}", name = new.name) } else { tr!("Change {name}", name = new.name) };
-            Ok(keep(title, move |pc| {
+            // nobody is asked before a scheduled run, so this is the moment for it
+            let alone = new.gone == Gone::Follows && was != Some(Gone::Follows) && schedule::my_plan(pc).often.contains_key(copies::STEP);
+            let fix = keep(title, move |pc| {
                 if !new.id.is_empty() {
                     return copies::change(pc, &new);
                 }
                 copies::add(pc, Backup { id: format!("{:x}", (pc.now() * 1000.0) as u64), ..new.clone() })
-            }))
+            });
+            if !alone {
+                return Ok(fix);
+            }
+            let note = tr!(
+                "Your backups are on the schedule. So what you change or delete in this folder is replaced or deleted in the copy too, for good and without another question."
+            );
+            Ok(Fix { free: false, grave: true, note, ..fix })
         }))
     }
 }
