@@ -330,7 +330,10 @@ impl Services {
             }
             Do::Restart => (tr!("Restart {name}?", name), tr!("It stops and starts again. What uses it at this moment can be interrupted.")),
             Do::Disable => {
-                let back = tr!("You can switch this back here at any time.");
+                let back = match services::refuse(&bridge.pc, &s, Do::Enable) {
+                    Some(why) => tr!("This can't be switched back here:") + " " + &why,
+                    None => tr!("You can switch this back here at any time."),
+                };
                 let now = if s.active == "active" { tr!("It keeps running for now.") + " " + &back } else { back };
                 (tr!("Don't start {name} with the PC any more?", name), now)
             }
@@ -421,7 +424,7 @@ impl Services {
                     pressed = Some(Press::Log);
                 }
                 let (words, what) = start_with(enabled);
-                let about = tr!("Chooses whether this service starts by itself with the PC. It can be switched back at any time.");
+                let about = tr!("Chooses whether this service starts by itself with the PC.");
                 if button(&words).show_if(ui, can.contains(&what)).on_hover_text(about).clicked() {
                     pressed = Some(Press::Do(what));
                 }

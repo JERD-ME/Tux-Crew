@@ -317,8 +317,13 @@ pub struct Meter {
     most: HashMap<String, u32>,
     /// Fans that did turn once.
     turned: HashSet<PathBuf>,
+    /// What each fan is called: its own name, and the one that it got because another one has that, too. It keeps it while the app is open, as its
+    /// graph goes by it.
+    fan_names: HashMap<PathBuf, (String, String)>,
     /// The graphics cards that are there, by address. Their names come from a long list, so they are only looked up when a card came or went.
     devices: BTreeMap<String, Pci>,
+    /// The password was given, so the energy meter is only silent for now.
+    pub unlocked: bool,
     /// The name of the processor, which is in a file that takes long to read.
     processor: Option<String>,
     /// The fans and the batteries, and when they were read.
@@ -436,7 +441,7 @@ impl Meter {
             part.add(tr!("Temperature"), joined(heat.iter().map(|v| degrees(*v)), ", "));
         }
         part.note = joined(part.graphs.iter().skip(1).map(|g| g.words.as_str()), ", ");
-        let locked = energy.is_none();
+        let locked = energy.is_none() && !self.unlocked;
         let mut power = None;
         for line in energy.map(|ask| ask()).unwrap_or_default() {
             let Some((name, joules)) = line.rsplit_once(' ').filter(|(name, _)| name.starts_with("package")) else { continue };
@@ -449,7 +454,7 @@ impl Meter {
             part.graphs.push(Load { full: 0.0, ..Load::new(tr!("Power"), watts, format!("{watts:.0} W")) });
             part.add(tr!("Power"), format!("{watts:.1} W"));
         } else if locked && !pc.list("/sys/class/powercap").is_empty() {
-            part.add(tr!("Power"), tr!("needs the password, see System Info"));
+            part.add(tr!("Power"), tr!("needs the password, see System info"));
         }
         part.add(tr!("Processes"), Some(running).filter(|n| *n > 0).map(|n| n.to_string()));
         let load = pc.word("/proc/loadavg");
@@ -709,30 +714,38 @@ impl Meter {
                 let Some(n) = file.strip_prefix("fan").and_then(|rest| rest.strip_suffix("_input")) else { continue };
                 let Some(turns) = number(&f).and_then(|n| u32::try_from(n).ok()) else { continue };
                 if turns > 0 {
-                    self.turned.insert(f);
+                    self.turned.insert(f.clone());
                 } else if !graphics && !self.turned.contains(&f) {
                     continue; // nothing is connected there
                 }
                 let label = Some(text(&h.join(format!("fan{n}_label")))).filter(|t| !t.is_empty());
                 let name = label.unwrap_or_else(|| if graphics { tr!("Graphics card") } else { tr!("Fan {n}", n = n) });
                 let step = number(&h.join(format!("pwm{n}"))).map(|step| step as f64 / 2.55);
-                self.fan(&mut part, name, Some(turns), step);
+                self.fan(&mut part, f, name, Some(turns), step);
             }
         }
         for card in std::mem::take(&mut self.cards.last) {
             for (n, (share, turns)) in card.fans.iter().enumerate() {
                 let which = if card.fans.len() > 1 { format!(" {}", n + 1) } else { String::new() };
-                self.fan(&mut part, format!("{}{which}", tr!("Graphics card")), *turns, Some(f64::from(*share)));
+                let place = Path::new(&card.address).join(n.to_string());
+                self.fan(&mut part, place, format!("{}{which}", tr!("Graphics card")), *turns, Some(f64::from(*share)));
             }
             self.cards.last.push(card);
         }
         (!part.graphs.is_empty()).then_some(part)
     }
 
-    fn fan(&mut self, part: &mut Part, name: String, turns: Option<u32>, share: Option<f64>) {
-        let taken = |name: &String| part.graphs.iter().any(|g| g.name == *name);
-        let others = (2..).map(|n| format!("{name} ({n})"));
-        let name = [name.clone()].into_iter().chain(others).find(|name| !taken(name)).unwrap_or_default();
+    fn fan(&mut self, part: &mut Part, place: PathBuf, name: String, turns: Option<u32>, share: Option<f64>) {
+        let name = match self.fan_names.get(&place) {
+            Some((own, given)) if *own == name => given.clone(),
+            _ => {
+                let taken = |name: &String| self.fan_names.iter().any(|(other, (_, given))| *other != place && given == name);
+                let others = (2..).map(|n| format!("{name} ({n})"));
+                let given = [name.clone()].into_iter().chain(others).find(|name| !taken(name)).unwrap_or_default();
+                self.fan_names.insert(place, (name, given.clone()));
+                given
+            }
+        };
         let Some(turns) = turns else {
             let share = share.unwrap_or(0.0);
             part.graphs.push(Load::share(name.clone(), share));
@@ -1865,6 +1878,13 @@ mod tests {
         let found = bench.read();
         let fans = part(&found, "fans");
         assert_eq!((word(fans, "Fan 3"), figure(fans, "CPU Fan")), (Some("0 RPM"), Some("1,200 RPM, 50%")));
+        // one of another chip has the same number, and begins to turn while the list is open
+        bench.fill("/sys/class/hwmon/hwmon6", &[("name", "asus"), ("fan3_input", "0")]);
+        assert_eq!(part(&bench.read(), "fans").graphs.len(), 3);
+        bench.put("/sys/class/hwmon/hwmon6/fan3_input", "900");
+        let found = bench.read();
+        let fans = part(&found, "fans");
+        assert_eq!((word(fans, "Fan 3"), word(fans, "Fan 3 (2)")), (Some("0 RPM"), Some("900 RPM")));
     }
 
     #[test]

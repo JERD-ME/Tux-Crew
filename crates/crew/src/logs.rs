@@ -75,6 +75,11 @@ pub fn deleting(part: &str, files: bool, space: &str) -> Fix {
     if !space.is_empty() {
         note.push(tr!("The system log takes {space} now.", space));
     }
+    if has_days(part) && part != "all" {
+        note.push(tr!(
+            "The log goes in whole files: newer messages that are in one file with old ones go, too. The file that is written to now stays."
+        ));
+    }
     if files && has_days(part) {
         note.push(tr!("Old text logs in /var/log that the system has put away go, too. The ones that are still written to stay, and so do wtmp and btmp, the lists of who signed in."));
     } else if files {
@@ -526,10 +531,13 @@ mod tests {
     fn deleting_old_ones() {
         let fix = deleting("1-week", true, "3.9G");
         assert!(fix.root && fix.id == "older-logs 1-week and-files" && fix.title == "Delete old logs", "{}", fix.id);
-        assert!(fix.note.starts_with("  What is older than a week\nThe system log takes 3.9G now.\nOld text logs"), "{}", fix.note);
+        let whole = "The log goes in whole files: newer messages that are in one file with old ones go, too.";
+        assert!(fix.note.starts_with("  What is older than a week\nThe system log takes 3.9G now.\nThe log goes in"), "{}", fix.note);
+        assert!(fix.note.contains(&format!("{whole} The file that is written to now stays.\nOld text logs")), "{}", fix.note);
         let fix = deleting("100-mb", true, "");
-        assert!(fix.id == "older-logs 100-mb" && fix.note.contains("/var/log stay this time"), "{}", fix.note);
-        assert_eq!(deleting("all", false, "").title, "Delete all logs");
+        assert!(fix.id == "older-logs 100-mb" && fix.note.contains("/var/log stay this time") && !fix.note.contains(whole), "{}", fix.note);
+        let all = deleting("all", false, "");
+        assert!(all.title == "Delete all logs" && !all.note.contains(whole), "{}", all.note);
         let folder = tempfile::tempdir().unwrap();
         let said = "Archived and active journals take up 3.9G in the file system.\n";
         assert_eq!(space(&Pc::pretend(folder.path()).programs(&[("journalctl --disk-usage", 0, said), ("journalctl", 0, "")])), "3.9G");

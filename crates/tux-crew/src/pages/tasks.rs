@@ -83,6 +83,8 @@ struct Wish {
     open: Mutex<String>,
     /// The admin helper is there and has nothing else to do, so it can read the processor's energy meter.
     energy: AtomicBool,
+    /// It is there, and may be busy.
+    unlocked: AtomicBool,
     /// The page was drawn since the last reading.
     seen: AtomicBool,
 }
@@ -112,6 +114,7 @@ fn look(work: &Work, eyes: &Mutex<Eyes>, wish: &Wish) -> Option<Seen> {
     };
     let metered = open == "cpu" && wish.energy.load(Sync::Relaxed);
     let Eyes { reader, names, meter, accounts } = &mut *eyes;
+    meter.unlocked = wish.unlocked.load(Sync::Relaxed);
     if meter.stale(pc) {
         meter.read(pc, &mut reader.read(pc), &open, metered.then_some(&mut ask as &mut dyn FnMut() -> Vec<String>));
         pc.sleep(FIRST);
@@ -599,25 +602,25 @@ impl Tasks {
             return;
         }
         if what != What::Restart || group.unit.is_some() {
-            return self.question(bridge, what, group, only);
+            return self.question(bridge, what, group, only, false);
         }
         // reading the command line of a program that hangs can take as long as it hangs
         let one = group.clone();
         bridge.aside(
-            move |work| tasks::how_to_start(&work.pc, &one).map(drop),
+            move |work| tasks::how_to_start(&work.pc, &one).map(|how| how.bare),
             move |app, how| {
                 let page = &mut app.pages.tasks;
                 match how.and_then(|how| how) {
                     Err(e) => page.note = tr!("{title} can't be restarted from here. {e}", title, e),
-                    Ok(()) if page.begun.is_busy() => {}
-                    Ok(()) => page.question(&mut app.bridge, what, group, only),
+                    Ok(_) if page.begun.is_busy() => {}
+                    Ok(bare) => page.question(&mut app.bridge, what, group, only, bare),
                 }
             },
         );
     }
 
-    /// Asks in the live output, and then does it.
-    fn question(&mut self, bridge: &mut Bridge, what: What, group: Group, only: Option<Task>) {
+    /// Asks in the live output, and then does it. bare: started again, it only gets its file.
+    fn question(&mut self, bridge: &mut Bridge, what: What, group: Group, only: Option<Task>, bare: bool) {
         let affected = only.as_ref().map_or(group.tasks.as_slice(), std::slice::from_ref);
         // twenty processes of an app can have the same name
         let title = match &only {
@@ -642,10 +645,10 @@ impl Tasks {
             What::Restart if service => {
                 (tr!("Restart {title}?", title), tr!("The service stops and starts again. What uses it at this moment can be interrupted."))
             }
-            What::Restart if tasks::loses_options(&bridge.pc, &group) => (
+            What::Restart if bare => (
                 tr!("Restart {title}?", title),
                 tr!(
-                    "It is closed and started again from its AppImage, without the options it was started with. Open windows, tabs and unsaved work may not come back."
+                    "It is closed and started again from its AppImage. If it was started with options, it doesn't get them again. Open windows, tabs and unsaved work may not come back."
                 ),
             ),
             What::Restart => (
@@ -697,11 +700,12 @@ impl Tasks {
     fn programs(&mut self, ui: &mut Ui, bridge: &mut Bridge) {
         // what to do first doesn't have to be said any more
         let note = if self.chosen.is_some() && self.note == steady() { String::new() } else { self.note.clone() };
-        let detail = self.detail.clone();
-        let can = self.chosen.is_some() && !self.begun.is_busy();
+        let detail = if self.detail.is_empty() { " ".to_string() } else { self.detail.clone() };
+        let (any, can) = (self.chosen.is_some(), self.chosen.is_some() && !self.begun.is_busy());
         let mut pressed = None;
         let low = |ui: &mut Ui| {
-            if !detail.is_empty() {
+            // always there with a chosen line, so that the buttons keep their place when the answer comes
+            if any {
                 let shade = worn(ui).shades.dim;
                 ui.add(Label::new(RichText::new(&detail).color(shade)).truncate());
             }
@@ -777,6 +781,7 @@ impl Page for Tasks {
             self.wish.seen.store(true, Sync::Relaxed);
             let free = bridge.job.is_none() && bridge.admin.running() && !self.begun.is_busy() && !self.services.is_busy();
             self.wish.energy.store(free, Sync::Relaxed);
+            self.wish.unlocked.store(bridge.admin.running(), Sync::Relaxed);
             // each view is only read while it can be seen
             match self.view {
                 1 => self.services.opened(bridge),

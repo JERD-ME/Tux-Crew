@@ -59,6 +59,8 @@ pub mod startup;
 pub mod sticks;
 pub mod tasks;
 pub mod timers;
+pub mod tinker;
+pub mod tricks;
 pub mod tuning;
 pub mod undoing;
 pub mod uninstall;
@@ -106,7 +108,7 @@ const JOINED: &[(&str, &[&str])] = &[
     ("CONNECTIONS", &["NETWORK", "NETWORK CHECK", "DEVICES & PORTS", "MOBILE MODEM", "BLUETOOTH", "PRINTERS"]),
     ("SCHEDULE", &["SCHEDULE", "PROFILES"]),
     ("DRIVES", &["DRIVES", "AT EACH START", "RAID", "SERVER DRIVES", "WRITE A USB STICK"]),
-    ("GAMING", &["GAMES", "GAME SAVES", "LEFTOVER GAME DATA", "MEMORY & LIMITS"]),
+    ("GAMING", &["GAMES", "WINETRICKS", "STEAMTINKERLAUNCH", "GAME SAVES", "LEFTOVER GAME DATA", "MEMORY & LIMITS"]),
     ("SYSTEM INFO", &["SYSTEM INFO", "KERNEL SETTINGS"]),
 ];
 
@@ -155,6 +157,8 @@ pub struct Pages {
     pub gaming: gaming::Gaming,
     pub saves: saves::Saves,
     pub oldgames: oldgames::OldGames,
+    pub tricks: tricks::Tricks,
+    pub tinker: tinker::Tinker,
     pub tuning: tuning::Tuning,
     pub power: power::Power,
     pub drives: drives::Drives,
@@ -245,6 +249,8 @@ impl Pages {
             backups: backups::Backups::new(bridge),
             saves: saves::Saves::new(bridge),
             oldgames: oldgames::OldGames::default(),
+            tricks: tricks::Tricks::default(),
+            tinker: tinker::Tinker::default(),
             tuning: tuning::Tuning::new(bridge),
             history: history::History::new(bridge),
             settings: settings::SettingsPage::new(bridge),
@@ -324,6 +330,8 @@ impl Pages {
             "GAMES" => &mut self.gaming,
             "GAME SAVES" => &mut self.saves,
             "LEFTOVER GAME DATA" => &mut self.oldgames,
+            "WINETRICKS" => &mut self.tricks,
+            "STEAMTINKERLAUNCH" => &mut self.tinker,
             "MEMORY & LIMITS" => &mut self.tuning,
             "POWER" => &mut self.power,
             "DRIVES" => &mut self.drives,
@@ -430,6 +438,8 @@ fn left_out(pc: &Pc, pm: Pm, pages: &Pages) -> Vec<&'static str> {
         ("BLUETOOTH", !pc.list("/sys/class/bluetooth").is_empty()),
         ("PRINTERS", crew::printers::any(pc)),
         ("GAMES", games),
+        ("WINETRICKS", crew::tricks::any(pc)),
+        ("STEAMTINKERLAUNCH", crew::steam::library::any(pc)),
         ("MEMORY & LIMITS", games),
         ("GAME SAVES", crew::steam::library::any(pc)),
         ("LEFTOVER GAME DATA", crew::steam::left::any(pc)),

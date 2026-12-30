@@ -220,7 +220,7 @@ pub fn available_fixes(pc: &Pc, system: &System, results: &[Report]) -> (Vec<Fix
         fixes.push(Fix::admin("clean", tr!("Clear the package download cache"), note));
     }
     if pc.have("journalctl") {
-        let note = tr!("{size}This can't be undone", size = takes(facts.logs));
+        let note = tr!("{size}They go in whole files, so some newer messages can go with them. This can't be undone", size = takes(facts.logs));
         fixes.push(Fix::admin("logs", tr!("Delete system logs older than 4 weeks"), note));
     }
     if suggested.contains("trim") {

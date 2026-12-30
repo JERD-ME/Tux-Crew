@@ -148,7 +148,7 @@ fn an_administrator_only_after_a_yes() {
     rig.choose("Ann Example");
     rig.press("Make administrator…");
     rig.asks("Make ann an administrator?");
-    assert!(rig.warned("everything on this PC") && !rig.can_use("Delete account…"));
+    assert!(rig.warned("everything on this PC") && !rig.warned("aren't read yet") && !rig.can_use("Delete account…"));
     rig.answer("n");
     rig.idle();
     assert_eq!(rig.helper.asked(), [LOOK]);
@@ -174,12 +174,62 @@ fn an_administrator_only_after_a_yes() {
     assert!(asked.contains(&"account unlock bob".into()) && asked.contains(&"account delete bob".into()), "{asked:?}");
 }
 
+/// As long as nobody has read the rules, the page can't say what else gives an account these rights.
+#[test]
+fn admin_rights_while_the_rules_are_not_known() {
+    let mut rig = page();
+    rig.choose("bob, Administrator");
+    rig.press("Take admin rights away…");
+    rig.asks("Take the admin rights of bob away?");
+    assert!(rig.warned("The rules for administrators aren't read yet, and one of them can still give this account all rights."), "{}", rig.output());
+    rig.answer("n");
+    rig.idle();
+    rig.choose("Ann Example");
+    rig.press("Make administrator…");
+    rig.asks("Make ann an administrator?");
+    assert!(rig.warned("so it isn't sure that the group wheel gives these rights."), "{}", rig.output());
+    rig.answer("n");
+}
+
 /// Everybody's main group is the same on some systems, and nobody can be taken out of it.
 #[test]
 fn not_out_of_the_main_group() {
     let mut rig = page_with("root:x:0:0:root:/root:/bin/bash\nann:x:1500:100:Ann Example:/home/ann:/bin/bash\n", "root:x:0:\nusers:x:100:\n");
     rig.choose("Ann Example");
     assert!(rig.sees("Groups: users") && rig.can_use("Change password…") && !rig.can_use("Take out of a group…"));
+    let (passwd, group) = ("root:x:0:0:root:/root:/bin/bash\nbob:x:1501:10:Bob:/home/bob:/bin/bash\n", "root:x:0:\nwheel:x:10:\n");
+    let mut rig = page_with(passwd, group);
+    rig.choose("bob, Administrator");
+    assert!(rig.can_use("Lock account…") && !rig.can_use("Take admin rights away…"));
+}
+
+/// Some accounts may read the log of the system, and a PC that others try to get into has long lists.
+#[test]
+fn sign_ins_without_the_password() {
+    let from = |n: i64, place: i64| said(n, "sshd", &format!("Failed password for root from 198.51.{}.{} port 1 ssh2", place / 200, place % 200));
+    // one place tried it often, and long ago
+    let log: Vec<String> = (0..30).map(|n| from(n, 1)).chain((0..220).map(|n| from(100 + n, 2 + n))).chain([session()]).collect();
+    let log = log.join("\n");
+    let mut rig = rig_with(
+        |pc| {
+            pc.put("/usr/bin/journalctl", "");
+            pc.put("/var/log/journal/x/system.journal", "x");
+            pc.answers(move |cmd| match cmd {
+                ["getent", "passwd"] => Some((0, PASSWD.into())),
+                ["getent", "group"] => Some((0, GROUP.into())),
+                ["journalctl", ..] => Some((0, log.clone())),
+                _ => None,
+            })
+        },
+        1120.0,
+        1300.0,
+    );
+    rig.app().go_to("ACCOUNTS");
+    rig.read("the accounts", |lines| lines.iter().any(|l| l.starts_with("root, ")));
+    assert!(rig.sees("The rules for administrators and the keys of other accounts need your password."), "{:?}", rig.lines());
+    assert!(rig.sees("21 more places with failed sign-ins aren't shown."));
+    assert!(has(&rig, "Failed sign-ins of the last 30 days (200)"));
+    rig.choose("198.51.0.1, 30 tries");
 }
 
 #[test]

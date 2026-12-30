@@ -1,6 +1,7 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! What pictures tell about the person who took them, and copies without it. The picture itself is never packed again, so it loses nothing.
 
+use std::cell::Cell;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
@@ -75,17 +76,22 @@ fn little(data: &[u8], at: usize) -> Option<usize> {
 
 // ---------- EXIF ------------------------------------------------------------------
 
+/// The kind of a text in newer files.
+const UTF_8: usize = 129;
+
 /// The table of a TIFF file, which is what EXIF is inside.
 struct Tiff<'a> {
     data: &'a [u8],
     little: bool,
+    /// It has entries of a kind that isn't known here.
+    odd: Cell<bool>,
 }
 
 impl<'a> Tiff<'a> {
     fn new(data: &'a [u8]) -> Option<Tiff<'a>> {
         match data.get(..4)? {
-            [b'I', b'I', 42, 0] => Some(Tiff { data, little: true }),
-            [b'M', b'M', 0, 42] => Some(Tiff { data, little: false }),
+            [b'I', b'I', 42, 0] => Some(Tiff { data, little: true, odd: Cell::new(false) }),
+            [b'M', b'M', 0, 42] => Some(Tiff { data, little: false, odd: Cell::new(false) }),
             _ => None,
         }
     }
@@ -100,11 +106,14 @@ impl<'a> Tiff<'a> {
             let row = at.checked_add(2 + n * 12)?;
             let (tag, kind, count) = (self.number(row, 2)?, self.number(row + 2, 2)?, self.number(row + 4, 4)?);
             let each = match kind {
-                1 | 2 | 6 | 7 => 1,
+                1 | 2 | 6 | 7 | UTF_8 => 1,
                 3 | 8 => 2,
-                4 | 9 | 11 => 4,
+                4 | 9 | 11 | 13 => 4,
                 5 | 10 | 12 => 8,
-                _ => return None,
+                _ => {
+                    self.odd.set(true);
+                    return None;
+                }
             };
             let start = if count.checked_mul(each)? <= 4 { row + 8 } else { self.number(row + 8, 4)? };
             Some((tag, kind, count, start))
@@ -112,7 +121,7 @@ impl<'a> Tiff<'a> {
         (0..self.number(at, 2).unwrap_or(0).min(1000)).filter_map(one).collect()
     }
     fn words(&self, (_, kind, count, at): (usize, usize, usize, usize)) -> String {
-        let bytes = if kind == 2 { at.checked_add(count).and_then(|end| self.data.get(at..end)) } else { None };
+        let bytes = if [2, UTF_8].contains(&kind) { at.checked_add(count).and_then(|end| self.data.get(at..end)) } else { None };
         let bytes = bytes.unwrap_or_default().split(|b| *b == 0).next().unwrap_or_default();
         text::printable(String::from_utf8_lossy(bytes).trim(), 80)
     }
@@ -129,7 +138,10 @@ impl<'a> Tiff<'a> {
 /// Adds what an EXIF block tells. Says how the picture has to be turned.
 fn exif(data: &[u8], told: &mut Told) -> usize {
     let data = data.strip_prefix(b"Exif\0\0").unwrap_or(data);
-    let Some(tiff) = Tiff::new(data) else { return 1 };
+    let Some(tiff) = Tiff::new(data) else {
+        told.other |= !data.is_empty(); // it is damaged, but others can still find something in it
+        return 1;
+    };
     let main = tiff.table(tiff.number(4, 4).unwrap_or(usize::MAX));
     let (mut turn, mut make, mut model) = (1, String::new(), String::new());
     for row in &main {
@@ -173,6 +185,7 @@ fn exif(data: &[u8], told: &mut Told) -> usize {
         told.camera = camera;
     }
     let second = tiff.number(4, 4).and_then(|at| tiff.number(at.checked_add(2 + tiff.number(at, 2)? * 12)?, 4));
+    told.other |= tiff.odd.get();
     told.other |= second.is_some_and(|at| at > 0); // a small version of the picture, maybe from before it was cut
     turn
 }
@@ -612,10 +625,20 @@ pub fn look(path: &Path) -> Picture {
     Picture { path: path.into(), size, told: told.filter(|_| size <= LARGEST) }
 }
 
-/// The pictures in a folder and the folders in it, and whether there were more than fit into a list.
-pub fn in_folder(folder: &Path, most: usize) -> (Vec<PathBuf>, bool) {
-    let (mut all, mut todo) = (vec![], vec![folder.to_path_buf()]);
+/// The pictures in a folder and the folders in it.
+#[derive(Debug, Default)]
+pub struct InFolder {
+    pub all: Vec<PathBuf>,
+    /// There were more than fit into a list.
+    pub more: bool,
+    /// So many folders couldn't be read.
+    pub closed: usize,
+}
+
+pub fn in_folder(folder: &Path, most: usize) -> InFolder {
+    let (mut all, mut closed, mut todo) = (vec![], 0, vec![folder.to_path_buf()]);
     while let Some(folder) = todo.pop() {
+        closed += usize::from(fs::read_dir(&folder).is_err());
         let mut folders = vec![];
         for path in crate::pc::in_folder(&folder) {
             let Ok(about) = path.symlink_metadata() else { continue };
@@ -624,14 +647,14 @@ pub fn in_folder(folder: &Path, most: usize) -> (Vec<PathBuf>, bool) {
                 folders.push(path);
             } else if about.is_file() && !hidden && is_picture(&path) {
                 if all.len() == most {
-                    return (all, true);
+                    return InFolder { all, more: true, closed };
                 }
                 all.push(path);
             }
         }
         todo.extend(folders.into_iter().rev());
     }
-    (all, false)
+    InFolder { all, more: false, closed }
 }
 
 /// Puts a picture without its hidden data in the place of the old one, which goes into the Trash.
@@ -754,6 +777,14 @@ mod tests {
         assert!(with(&one_word(0x013C, b"Bob\0")).other); // the name of the PC
         assert!(with(&one_word(0x010D, b"Doc\0")).other);
         assert!(!with(&one_word(0x0213, b"\0\x01\0\0")).other);
+        // a name as newer files write it, a kind of entry that doesn't exist, and a damaged start
+        let kind = |tag: u16, kind: u8| {
+            let mut exif = one_word(tag, b"Bob\0");
+            exif[13] = kind;
+            with(&exif)
+        };
+        assert!(kind(0x013B, 129).owner && kind(0x013B, 77).other && !kind(0x013B, 77).owner);
+        assert!(with(b"xx\0*Bob").other);
         // GPS without a place still says when
         let mut day = b"MM\0*\0\0\0\x08\0\x01\x88\x25\0\x04\0\0\0\x01\0\0\0\x1A\0\0\0\0".to_vec();
         day.extend(b"\0\x01\0\x1D\0\x02\0\0\0\x04day\0\0\0\0\0");
@@ -927,8 +958,9 @@ mod tests {
         fs::write(folder.join("b.jpg"), &clean_one).unwrap();
         fs::write(folder.join("notes.txt"), "x").unwrap();
         fs::write(folder.join("c.png"), "no picture").unwrap();
-        let (all, more) = in_folder(&folder, 10);
-        assert_eq!((all.len(), more, in_folder(&folder, 2).1), (3, false, true));
+        let InFolder { all, more, closed } = in_folder(&folder, 10);
+        assert_eq!((all.len(), more, closed, in_folder(&folder, 2).more), (3, false, 0, true));
+        assert_eq!(in_folder(&folder.join("gone"), 2).closed, 1);
         assert_eq!(all.iter().map(|p| look(p).told.map(|t| t.other)).collect::<Vec<_>>(), [Some(false), None, Some(true)]);
         assert_eq!((clean(pc, &path), clean(pc, &path), clean(pc, &folder.join("b.jpg"))), (Ok(true), Ok(false), Ok(false)));
         assert!(clean(pc, &folder.join("c.png")).is_err());

@@ -10,7 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::apps::{entries_in, words_of};
-use crate::cleanup::user_folder;
+use crate::cleanup::user_place;
 use crate::keep::{self, stays};
 use crate::leftovers;
 use crate::pc::{Pc, in_folder};
@@ -24,7 +24,8 @@ const MOST: usize = 300_000;
 /// Folders full of links that only their programs understand.
 pub(crate) const THEIRS: [&str; 6] = ["node_modules", "venv", ".git", "dosdevices", "site-packages", "target"];
 /// Where drives appear that can be taken away.
-const DRIVES: [&str; 3] = ["/run/media/", "/media/", "/mnt/"];
+/// The last one is where the file manager connects to a share in the network.
+const DRIVES: [&str; 4] = ["/run/media/", "/media/", "/mnt/", "/run/user/"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum What {
@@ -70,7 +71,7 @@ pub fn kind_of(name: &str) -> Option<String> {
 }
 
 fn downloads(pc: &Pc) -> PathBuf {
-    pc.home.join(user_folder(pc, "DOWNLOAD", "Downloads"))
+    user_place(pc, "DOWNLOAD", "Downloads")
 }
 
 /// Every file that a menu entry or the start of the session names, with the name of that entry.
@@ -91,18 +92,22 @@ fn used(pc: &Pc) -> Vec<(PathBuf, String)> {
 
 /// Installers in the folder for downloads, and in the folders in it.
 pub fn installers(pc: &Pc) -> Vec<Loose> {
-    let used = used(pc);
-    let ours = pc.env_path("APPIMAGE").map(|file| crate::files::real_path(&file));
+    // each can write the path of the same file in another way, such as with a link
+    let real = |path: &Path| crate::files::real_path(path);
+    let used: Vec<(PathBuf, String)> =
+        used(pc).into_iter().flat_map(|(file, name)| [&file, &pc.path(&file)].map(|file| (real(file), name.clone()))).collect();
+    let ours = pc.env_path("APPIMAGE").map(|file| real(&file));
     let top = downloads(pc);
     let mut all = vec![];
     let inside = in_folder(&top).into_iter().filter(|p| is_folder(p) && !hidden(p)).flat_map(|folder| in_folder(&folder));
     for path in in_folder(&top).into_iter().chain(inside) {
         let Ok(about) = path.symlink_metadata() else { continue };
         let Some(says) = path.file_name().and_then(|name| kind_of(&name.to_string_lossy())).filter(|_| about.is_file()) else { continue };
-        if ours.as_ref() == Some(&crate::files::real_path(&path)) {
+        let at = real(&path);
+        if ours.as_ref() == Some(&at) {
             continue; // the app that is running right now
         }
-        let used = used.iter().find(|(file, _)| *file == path || pc.path(file) == path).map(|(_, name)| name.clone()).unwrap_or_default();
+        let used = used.iter().find(|(file, _)| *file == at).map(|(_, name)| name.clone()).unwrap_or_default();
         all.push(Loose { path, what: What::Installer, size: about.len(), at: about.mtime(), name: String::new(), says, away: false, used });
     }
     all.sort_by_key(|one| std::cmp::Reverse(one.size));
@@ -178,7 +183,7 @@ fn links_of(pc: &Pc, most: usize, stop: &dyn Fn() -> bool) -> (Vec<Loose>, bool)
 
 /// The entries that the user can change: the menu, the desktop, and what starts with the session.
 fn own_entries(pc: &Pc) -> Vec<PathBuf> {
-    let desktop = pc.home.join(user_folder(pc, "DESKTOP", "Desktop"));
+    let desktop = user_place(pc, "DESKTOP", "Desktop");
     let mut all = entries_in(&pc.data_home().join("applications"));
     let is_entry = |path: &PathBuf| path.extension().is_some_and(|end| end == "desktop");
     all.extend([desktop, pc.config_home().join("autostart")].iter().flat_map(|folder| in_folder(folder)).filter(is_entry));
@@ -261,19 +266,21 @@ fn coded(path: &Path) -> String {
 
 /// The Trash for a file, and how its note names it. Only a Trash on the same disk takes a file without copying it.
 fn trash_for(pc: &Pc, path: &Path) -> io::Result<(PathBuf, PathBuf)> {
-    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let (folder, name) = path.parent().zip(path.file_name()).ok_or(io::ErrorKind::InvalidInput)?;
     let disk = fs::metadata(folder)?.dev();
     let own = pc.data_home();
     let near = own.ancestors().find_map(|folder| fs::metadata(folder).ok()).ok_or(io::ErrorKind::NotFound)?;
     if near.dev() == disk {
         return Ok((own.join("Trash"), path.into()));
     }
+    // on the way to it can be a link that leads to the other disk
+    let folder = &crate::files::real_path(folder);
     let top = folder.ancestors().take_while(|above| fs::metadata(above).is_ok_and(|about| about.dev() == disk)).last().unwrap_or(folder);
     // a subvolume of btrfs has a number of its own, too, and nobody looks for a Trash in it
-    if !crate::files::mount_points(pc).contains(&crate::files::real_path(top)) {
+    if !crate::files::mount_points(pc).iter().any(|place| place == top) {
         return Err(io::Error::other(tr!("it is in a part of the disk without a Trash of its own. Your file manager can delete it")));
     }
-    Ok((top.join(format!(".Trash-{}", pc.uid)), path.strip_prefix(top).unwrap_or(path).into()))
+    Ok((top.join(format!(".Trash-{}", pc.uid)), folder.strip_prefix(top).unwrap_or(folder).join(name)))
 }
 
 /// Moves a file or a link into the Trash, where the file manager can put it back.
@@ -370,8 +377,26 @@ mod tests {
         fs::create_dir_all(entry.parent().unwrap()).unwrap();
         fs::write(&entry, format!("[Desktop Entry]\nName=Big\nExec=\"{}\" %U\n", down.join("Big.AppImage").display())).unwrap();
         assert_eq!(installers(&pc)[0].used, "Big");
+        // the folder is a link, and the entry has the real path
+        fs::rename(&down, pc.home.join("real")).unwrap();
+        symlink("real", &down).unwrap();
+        fs::write(&entry, format!("[Desktop Entry]\nName=Real\nExec=\"{}\" %U\n", pc.home.join("real/Big.AppImage").display())).unwrap();
+        assert_eq!(installers(&pc)[0].used, "Real");
         let ours = pc.with_env("APPIMAGE", down.join("Big.AppImage"));
         assert_eq!(names(&installers(&ours)), ["system.iso", "tool.x86_64.rpm"]);
+    }
+
+    /// The settings of the desktop can name one on another disk.
+    #[test]
+    fn a_folder_for_downloads_outside_the_home_folder() {
+        let home = Home::new();
+        home.pc.put("/mnt/data/Downloads/tool.rpm", "x");
+        home.put("Downloads/other.rpm", "x");
+        let at = |place: &str| installers(&home.pc.clone().programs(&[("xdg-user-dir DOWNLOAD", 0, place)]));
+        assert_eq!(names(&at("/mnt/data/Downloads\n")), ["tool.rpm"]);
+        // it isn't mounted, or turned off
+        assert_eq!(names(&at("/mnt/gone\n")), ["other.rpm"]);
+        assert_eq!(names(&at(&format!("{}\n", home.pc.home.display()))), ["other.rpm"]);
     }
 
     #[test]
@@ -389,6 +414,7 @@ mod tests {
             ("gone", ".config/x/lock"),
             ("gone", "Documents/a/node_modules/x"),
             ("/run/media/alex/stick/photos", "Pictures/stick"),
+            ("/run/user/1000/gvfs/smb-share:server=nas,share=all", "Documents/nas"),
             ("gone", "Documents/.lock"),
             ("../../../../../../../../../../mnt/disk/Music", "Documents/music"),
         ] {
@@ -396,8 +422,11 @@ mod tests {
         }
         let (found, all) = links(pc, &|| false);
         assert!(all && !links_of(pc, 5, &|| false).1);
-        assert_eq!(names(&found), ["tool", "broken", "music", "stick"]);
-        assert_eq!((found[0].says.as_str(), found.iter().map(|one| one.away).collect::<Vec<_>>()), ("/nowhere/tool", vec![false, false, true, true]));
+        assert_eq!(names(&found), ["tool", "broken", "music", "nas", "stick"]);
+        assert_eq!(
+            (found[0].says.as_str(), found.iter().map(|one| one.away).collect::<Vec<_>>()),
+            ("/nowhere/tool", vec![false, false, true, true, true])
+        );
         assert_eq!(links(pc, &|| true).0, []);
     }
 
@@ -480,6 +509,11 @@ mod tests {
         home.pc.put("/proc/self/mountinfo", "30 25 0:26 / /dev/shm rw,nosuid shared:5 - tmpfs tmpfs rw\n");
         let (trash, _) = trash_for(&home.pc, &file).unwrap();
         assert!(trash == Path::new(&format!("/dev/shm/.Trash-{}", home.pc.uid)));
+        // a folder of the home folder that is a link to that disk
+        symlink(other.path(), home.path("Downloads")).unwrap();
+        let (trash, named) = trash_for(&home.pc, &home.path("Downloads/a/x.iso")).unwrap();
+        assert_eq!(trash, Path::new(&format!("/dev/shm/.Trash-{}", home.pc.uid)));
+        assert_eq!(Path::new("/dev/shm").join(named), crate::files::real_path(&file));
     }
 
     #[test]

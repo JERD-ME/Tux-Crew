@@ -9,16 +9,17 @@ const INFO: &str = "Transaction ID : 9\nBegin time     : 2026-12-24 18:30:00\nPa
     player-0:2.1-1.fc45.x86_64 User updates\n  Upgrade codecs-0:7.2-1.fc45.x86_64 User updates\n  Upgrade editor-0:4.0-2.fc45.x86_64 User updates\n  \
     Install kernel-core-0:6.17.9-300.fc45.x86_64 User updates\n  Replaced player-0:2.0-3.fc45.x86_64 User @System\n  Replaced codecs-0:7.1-1.fc45.x86_64 \
     User @System\n  Replaced editor-0:4.0-1.fc45.x86_64 User @System\nTransaction ID : 7\nBegin time     : 2026-12-10 09:05:00\nPackages altered:\n  \
-    Upgrade editor-0:4.0-1.fc45.x86_64 User updates\n  Replaced editor-0:3.9-1.fc45.x86_64 User @System\n";
+    Upgrade editor-0:4.0-1.fc45.x86_64 User updates\n  Replaced editor-0:3.9-1.fc45.x86_64 User @System\nTransaction ID : 5\nBegin time     : \
+    2026-12-05 09:05:00\nPackages altered:\n  Downgrade viewer-0:1.0-1.fc45.x86_64 User updates\n  Replaced viewer-0:1.1-1.fc45.x86_64 User @System\n";
 
 fn answer(cmd: &[&str]) -> Option<(i32, String)> {
     Some((
         0,
         match cmd {
             ["dnf"] => String::new(),
-            ["dnf", "history", "list"] => "ID Command line\n 9 dnf upgrade\n 7 dnf upgrade".into(),
+            ["dnf", "history", "list"] => "ID Command line\n 9 dnf upgrade\n 7 dnf upgrade\n 5 dnf downgrade viewer".into(),
             ["dnf", "history", "info", ..] => INFO.into(),
-            ["rpm", "-qa", ..] => "player x86_64 2.1-1.fc45\ncodecs x86_64 7.2-1.fc45\neditor x86_64 4.0-2.fc45\n".into(),
+            ["rpm", "-qa", ..] => "player x86_64 2.1-1.fc45\ncodecs x86_64 7.2-1.fc45\neditor x86_64 4.0-2.fc45\nviewer x86_64 1.0-1.fc45\n".into(),
             _ => return None,
         },
     ))
@@ -40,6 +41,8 @@ fn what_would_change_is_shown_before_anything_starts() {
     assert!(rig.can_use("Add Fedora's archive…"));
     rig.choose("2026-12-10");
     assert!(rig.sees("All of it was changed again since then") && !rig.can_use("Undo this update…"));
+    rig.choose("2026-12-05");
+    assert!(rig.sees("The usual update brings the newer ones again.") && !rig.can_use("Undo this update…"));
     rig.choose("2026-12-24");
     assert!(rig.sees("player  2.0-3.fc45  ->  2.1-1.fc45") && rig.sees("Added, and they stay: kernel-core"));
     rig.picture("undoing");

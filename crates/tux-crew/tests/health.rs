@@ -87,3 +87,29 @@ fn writing_down_while_the_app_is_closed_is_a_choice() {
     assert!(!alerts::load(&rig.pc).health && !rig.can_use("Also write them down while the app is closed"));
     assert!(rig.sees("This needs the app to run as the AppImage itself."));
 }
+
+/// A PC can run for months without a start.
+#[test]
+fn no_start_in_this_time() {
+    let prepare = |pc: Pc| {
+        let pc = pc.at(NOW);
+        written(&pc);
+        let text = std::fs::read_to_string(file(&pc)).unwrap();
+        let at = text.find(r#"{"what": "start""#).unwrap();
+        crew::files::keep_whole(
+            &file(&pc),
+            text[..at].to_string() + r#"{"what": "start", "id": "", "name": "", "full": null, "days": {"2026-10-20": 21}}]}"#,
+        )
+        .unwrap();
+        pc
+    };
+    let mut rig = rig_with(prepare, 1200.0, 900.0);
+    rig.app().go_to("SYSTEM INFO");
+    rig.frames(3);
+    rig.choose("Health over time");
+    seen(&mut rig, "Space in use on /");
+    assert!(rig.sees("The PC wasn't started in this time.") && !rig.sees("aren't in the system log"), "{:?}", rig.lines());
+    rig.press("How far back: One year");
+    rig.frames(2);
+    assert!(rig.sees("Time to start up") && !rig.sees("wasn't started in this time"));
+}

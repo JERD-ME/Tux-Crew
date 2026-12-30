@@ -4,7 +4,7 @@
 use crew::cleanup::shown;
 use crew::loose::{self, Loose, What};
 use crew::pc::Pc;
-use crew::step::{Fix, ended, job};
+use crew::step::{self, Fix, job};
 use crew::text::human;
 use crew::{tr, trn};
 
@@ -83,9 +83,9 @@ fn into_trash(pc: &Pc, title: String, all: Vec<Loose>) -> Next {
             failed += usize::from(said.is_err());
             emit.line(&format!("{}: {}", shown(pc, &one.path), said.map_or_else(|why| why, |()| tr!("in the Trash now"))));
         }
-        if failed == 0 { ended::DONE } else { ended::FAILED }
+        step::of_many(failed, all.len())
     });
-    Fix { record: "tool".into(), group: String::new(), ..Fix::own("loose-ends", title, note, work) }.into()
+    Fix { record: "tool".into(), group: String::new(), partly: step::in_part(), ..Fix::own("loose-ends", title, note, work) }.into()
 }
 
 impl Tool for Ends {

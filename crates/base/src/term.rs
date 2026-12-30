@@ -18,6 +18,8 @@ const FURTHEST: usize = 1000;
 const LONGEST: usize = 100_000;
 /// The window doesn't show more lines than this. Older ones are forgotten once they are in the log.
 const MOST: usize = 20_000;
+/// And not more letters. Whoever is on the other end of a connection can send lines of any length.
+const LETTERS: usize = 20_000_000;
 /// So many parts of a line that isn't finished yet are held back from the log. A line without an end doesn't wait forever.
 const PARTS: usize = 20;
 
@@ -49,11 +51,12 @@ struct Inside {
     col: usize,
     /// Only for output that knows how wide the terminal is.
     wraps: bool,
-    /// The first line of the progress display, once there is one.
-    top: Option<usize>,
-    /// The highest line that a progress display went back to.
+    /// The highest line that a progress display went back to, once there is one.
     safe: Option<usize>,
     logged: usize,
+    /// Letters that came since they were counted, and how many may be there.
+    came: usize,
+    room: usize,
     /// For the window: the first line that changed, and how many lines it has.
     dirty: usize,
     shown: usize,
@@ -73,9 +76,10 @@ impl Default for Inside {
             row: 0,
             col: 0,
             wraps: false,
-            top: None,
             safe: None,
             logged: 0,
+            came: 0,
+            room: LETTERS,
             dirty: 0,
             shown: 0,
             rest: vec![],
@@ -155,6 +159,7 @@ fn unfinished(s: &[char]) -> usize {
 impl Inside {
     fn feed(&mut self, text: &str) {
         let mut all = std::mem::take(&mut self.rest);
+        self.came += text.len();
         all.extend(text.chars());
         self.rest = all.split_off(unfinished(&all));
         let mut at = 0;
@@ -198,7 +203,6 @@ impl Inside {
             'A' | 'F' => {
                 self.wraps = true;
                 self.row = self.row.saturating_sub(steps).max(self.logged).max(self.floor);
-                self.top = Some(self.safe.map_or(self.row, |safe| self.row.max(safe)));
                 self.safe = Some(self.safe.map_or(self.row, |safe| self.row.min(safe)));
                 if kind == 'F' {
                     self.col = 0;
@@ -230,12 +234,11 @@ impl Inside {
                 self.unlogged.split_off(&(self.row + 1));
                 self.styles.split_off(&(self.row + 1));
                 // these lines are gone, so nothing can begin there
-                (self.top, self.safe) = (self.top.map(|top| top.min(self.row)), self.safe.map(|safe| safe.min(self.row)));
+                self.safe = self.safe.map(|safe| safe.min(self.row));
             }
             'h' | 'l' if numbers == ['?', '2', '5'] => {
                 self.wraps = true; // hides the cursor while it draws a progress display
-                self.top = (kind == 'l').then_some(self.row);
-                self.safe = self.top;
+                self.safe = (kind == 'l').then_some(self.row);
             }
             _ => {}
         }
@@ -289,8 +292,8 @@ impl Inside {
 
     /// Puts a line above the progress display, and says where that is.
     fn insert(&mut self, text: &str) -> usize {
-        // not into the middle of a line that was too long
-        let at = self.first_of(self.top.unwrap_or(self.row)).max(self.logged);
+        // a display can write any of its rows again, also a single one. And not into the middle of a line that was too long
+        let at = self.first_of(self.safe.map_or(self.row, |safe| safe.min(self.row))).max(self.logged);
         self.lines.insert(at, text.chars().map(|c| if c == '\t' { ' ' } else { c }).collect());
         let next = |row: usize| row + usize::from(row >= at);
         for rows in [&mut self.joined, &mut self.unlogged] {
@@ -299,10 +302,7 @@ impl Inside {
         self.styles = self.styles.iter().map(|(row, style)| (next(*row), *style)).collect();
         self.row += usize::from(self.row >= at);
         self.floor += usize::from(self.floor >= at);
-        if let Some(top) = self.top {
-            self.top = Some(top + 1);
-            self.safe = self.safe.map(|safe| safe + usize::from(safe >= at));
-        }
+        self.safe = self.safe.map(|safe| safe + usize::from(safe >= at));
         self.dirty = self.dirty.min(at);
         at
     }
@@ -313,18 +313,29 @@ impl Inside {
             self.lines.push(vec![]);
             self.dirty = self.dirty.min(self.lines.len() - 1);
         }
-        (self.row, self.col, self.top, self.safe, self.wraps) = (self.lines.len() - 1, 0, None, None, false);
+        (self.row, self.col, self.safe, self.wraps) = (self.lines.len() - 1, 0, None, false);
         self.floor = self.row;
         self.rest.clear();
     }
 
     /// Forgets lines that are in the log and in the window, when there are many.
     fn forget(&mut self) {
-        if self.lines.len() < 2 * MOST {
+        let mut many = if self.lines.len() < 2 * MOST { 0 } else { self.lines.len() - MOST };
+        if self.came > self.room / 4 {
+            self.came = 0;
+            let mut letters: usize = self.lines.iter().map(Vec::len).sum();
+            if letters > self.room {
+                let fits = |line: &Vec<char>| {
+                    letters -= line.len();
+                    letters <= self.room / 2
+                };
+                many = many.max(self.lines.iter().position(fits).map_or(0, |row| row + 1));
+            }
+        }
+        let many = [many, self.logged, self.shown, self.dirty, self.row].into_iter().chain(self.safe).min().unwrap_or(0);
+        if many == 0 {
             return;
         }
-        let ends = [self.lines.len() - MOST, self.logged, self.shown, self.dirty, self.row];
-        let many = ends.into_iter().chain(self.top).chain(self.safe).min().unwrap_or(0);
         self.lines.drain(..many);
         self.joined = self.joined.iter().filter_map(|row| row.checked_sub(many)).filter(|row| *row > 0).collect();
         self.unlogged = self.unlogged.iter().filter_map(|row| row.checked_sub(many)).collect();
@@ -332,7 +343,7 @@ impl Inside {
         self.floor = self.floor.saturating_sub(many);
         let less = |row: &mut usize| *row -= many;
         [&mut self.logged, &mut self.shown, &mut self.dirty, &mut self.row].into_iter().for_each(less);
-        self.top.iter_mut().chain(&mut self.safe).for_each(less);
+        self.safe.iter_mut().for_each(less);
     }
 }
 
@@ -614,7 +625,44 @@ mod tests {
         w.feed("start\na 0%\nb 0%\n\x1b[?25l\x1b[2A");
         w.screen.note("note", Style::Plain);
         w.feed("a 9%\nb 9%\n");
-        assert_eq!(w.lines.iter().filter(|l| !l.is_empty()).collect::<Vec<_>>(), ["start", "a 9%", "b 9%", "note"]);
+        let lines = |w: &Window| w.lines.iter().filter(|l| !l.is_empty()).cloned().collect::<Vec<_>>();
+        assert_eq!(lines(&w), ["start", "note", "a 9%", "b 9%"]);
+        // what comes next is no redraw
+        w.feed("done\n");
+        assert_eq!(lines(&w), ["start", "note", "a 9%", "b 9%", "done"]);
+    }
+
+    /// It goes up to the one row that has changed, and down again.
+    #[test]
+    fn a_note_in_a_progress_of_single_rows() {
+        let (mut w, names) = (Window::default(), ["aaa", "bbb", "ccc"]);
+        let row = |n: usize, what: &str| format!("\x1b[{0}A\x1b[2K\r{1}: {what}\r\x1b[{0}B", 3 - n, names[n]);
+        w.feed("Pulling\n");
+        names.iter().for_each(|name| _ = w.feed(&format!("\n\x1b[1A\x1b[2K\r{name}: waits\r\x1b[1B")));
+        (0..3).for_each(|n| _ = w.feed(&row(n, "10%")));
+        w.screen.aside("$ bluetoothctl show", Style::Command);
+        w.screen.note("note", Style::Plain);
+        (0..3).for_each(|n| _ = w.feed(&row(n, "complete")));
+        w.feed("Done\n");
+        w.screen.step_ended();
+        w.feed("");
+        let rows = ["aaa: complete", "bbb: complete", "ccc: complete", "Done"];
+        assert_eq!(w.lines[..7], [&["Pulling", "$ bluetoothctl show", "note"][..], &rows[..]].concat());
+        assert_eq!(w.log, [&["Pulling", "note"][..], &rows[..]].concat());
+    }
+
+    #[test]
+    fn long_lines_are_forgotten_sooner() {
+        let mut w = Window::default();
+        w.screen.lock().room = 100_000;
+        for n in 0..500 {
+            w.feed(&format!("{n} {}\n", "x".repeat(2000)));
+            assert!(w.screen.lock().lines.iter().map(Vec::len).sum::<usize>() < 140_000);
+        }
+        assert!(w.log.len() == 500 && w.lines.len() == 501 && w.lines[499].starts_with("499 x"));
+        // and a line that never ends
+        (0..60).for_each(|_| _ = w.feed(&"y".repeat(LONGEST / 2)));
+        assert!(w.screen.lock().lines.iter().map(Vec::len).sum::<usize>() < 25 * LONGEST);
     }
 
     #[test]

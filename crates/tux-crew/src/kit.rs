@@ -8,7 +8,7 @@ use crew::tr;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{
     Align, Align2, Color32, Galley, Id, Layout, Pos2, Rect, Response, RichText, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui,
-    Vec2, WidgetInfo, pos2, vec2,
+    UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 
 use crate::look::{Look, Shape as Corners, mark_word, worn};
@@ -238,15 +238,32 @@ pub fn mark(ui: &mut Ui, mark: Option<Mark>) -> Response {
 
 /// A boxed word that says what something is, such as FOLDER. among: all that can stand there, so that they are equally wide.
 pub fn tag(ui: &mut Ui, word: &str, among: &[String]) -> Response {
+    boxed_word(ui, word, among, None)
+}
+
+/// The same with a dot in a color before the word, for what people know by its color. Without one, it is still as wide as those that have it.
+pub fn tag_with(ui: &mut Ui, word: &str, among: &[String], dot: Option<Color32>) -> Response {
+    boxed_word(ui, word, among, Some(dot))
+}
+
+/// dot: Some if there can be one.
+fn boxed_word(ui: &mut Ui, word: &str, among: &[String], dot: Option<Option<Color32>>) -> Response {
     let look = worn(ui);
     let s = &look.shades;
     let font = egui::FontId::new((look.letters * 0.85).round(), look.strong().family);
     let wide = |words: &str| ui.painter().layout_no_wrap(words.into(), font.clone(), s.dim).size().x;
     let widest = among.iter().map(|w| wide(w)).fold(wide(word), f32::max);
-    let (rect, response) = ui.allocate_exact_size(vec2(widest + look.px(14.0), look.line + 4.0).ceil(), Sense::hover());
+    let (side, gap) = if dot.is_some() { (look.px(9.0), look.px(6.0)) } else { (0.0, 0.0) };
+    let (rect, response) = ui.allocate_exact_size(vec2(widest + side + gap + look.px(14.0), look.line + 4.0).ceil(), Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, word));
     ui.painter().rect_stroke(rect, look.round().min(4.0), Stroke::new(1.0, s.line), StrokeKind::Inside);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, word, font, s.dim);
+    let dot = dot.flatten();
+    let middle = rect.center() + vec2(if dot.is_some() { (side + gap) / 2.0 } else { 0.0 }, 0.0);
+    let drawn = ui.painter().text(middle, Align2::CENTER_CENTER, word, font, s.dim);
+    if let Some(dot) = dot {
+        let at = pos2(drawn.left() - gap - side / 2.0, rect.center().y);
+        ui.painter().circle(at, side / 2.0, dot, Stroke::new(1.0, s.edge)); // some of them are hard to see on their own ground
+    }
     response
 }
 
@@ -395,6 +412,17 @@ pub fn entry(ui: &mut Ui, id: Id, text: &mut String, hint: &str, wide: f32) -> R
     response
 }
 
+/// The same with a name of its own beside the hint, for those who can't see what stands before it.
+pub fn named_entry(ui: &mut Ui, id: Id, text: &mut String, name: &str, hint: &str, wide: f32) -> Response {
+    let response = entry(ui, id, text, hint, wide);
+    response.widget_info(|| {
+        let mut info = WidgetInfo::labeled(Role::TextInput, ui.is_enabled(), name);
+        info.current_text_value = Some(text.clone());
+        info
+    });
+    response
+}
+
 /// Several lines to write in, as high as the room is for them. It scrolls when there is more.
 pub fn pad(ui: &mut Ui, name: &str, text: &mut String, hint: &str, rows: usize) -> Response {
     let look = worn(ui);
@@ -431,6 +459,21 @@ pub fn forget(ctx: &egui::Context, id: Id) {
     egui::text_edit::TextEditState::default().store(ctx, id);
 }
 
+/// The same as `choice`, shown in any case, but it can only be opened if `can`.
+pub fn choice_if(ui: &mut Ui, can: bool, name: &str, chosen: &mut usize, names: &[String]) -> bool {
+    // the part that is turned off doesn't see that it could go into the next line
+    let begun = ui.layout().main_wrap() && ui.cursor().left() > ui.max_rect().left() + 1.0;
+    if begun && widest(ui, names) + worn(ui).px(34.0) > ui.available_size_before_wrap().x {
+        ui.end_row();
+    }
+    ui.add_enabled_ui(can, |ui| choice(ui, name, chosen, names)).inner
+}
+
+/// How wide the longest of these is.
+fn widest(ui: &Ui, names: &[String]) -> f32 {
+    names.iter().map(|name| wide(ui, name)).fold(0.0, f32::max)
+}
+
 /// A list that opens. The wheel of the mouse can't change it by accident, and closed, no key does. True when another one was chosen.
 pub fn choice(ui: &mut Ui, name: &str, chosen: &mut usize, names: &[String]) -> bool {
     let look = worn(ui);
@@ -438,8 +481,7 @@ pub fn choice(ui: &mut Ui, name: &str, chosen: &mut usize, names: &[String]) -> 
     let shown = names.get(before).map_or("…", String::as_str); // none of them, such as when a group has several
     let (small, padding) = (look.px(10.0), vec2(look.px(8.0), look.px(3.0)));
     let whole = laid(ui, &look, shown, Color32::PLACEHOLDER, f32::INFINITY);
-    let widest = names.iter().map(|n| laid(ui, &look, n, Color32::PLACEHOLDER, f32::INFINITY).size().x).fold(0.0, f32::max);
-    let room = widest.min((ui.available_width() - small - 3.0 * padding.x).max(0.0)).ceil();
+    let room = widest(ui, names).min((ui.available_width() - small - 3.0 * padding.x).max(0.0)).ceil();
     let size = vec2(room + small + 3.0 * padding.x, whole.size().y + 2.0 * padding.y).ceil();
     let cut = whole.size().x > room + 1.0;
     let text = if cut { cut_off(ui, &look, shown, room) } else { whole }; // not over the arrow
@@ -660,10 +702,21 @@ pub fn framed<R>(ui: &mut Ui, margin: f32, inside: impl FnOnce(&mut Ui) -> R) ->
         .inner
 }
 
+/// What is in it keeps its names when something appears above it: a button that isn't the same any more forgets that it was pressed.
+/// name: nothing else in the same `scope_id` may have it. Two with the same name would be one and the same for a click.
+pub fn steady<R>(ui: &mut Ui, name: impl std::hash::Hash + std::fmt::Debug, inside: impl FnOnce(&mut Ui) -> R) -> R {
+    let id = ui.scope_id().with(name).with("steady");
+    ui.scope_builder(UiBuilder::new().scope_id(id), inside).inner
+}
+
 /// Something at the right end of a line, and the rest of the line before it. Where less than `least` would be left for the rest, the right part goes
-/// below it. So nothing overlaps in a narrow window, with big letters or with long words.
+/// below it. So nothing overlaps in a narrow window, with big letters or with long words. name: as in `steady`.
 pub fn two_ends(ui: &mut Ui, name: impl std::hash::Hash + std::fmt::Debug, least: f32, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     let id = ui.scope_id().with(name);
+    steady(ui, id, |ui| both_ends(ui, id, least, left, right));
+}
+
+fn both_ends(ui: &mut Ui, id: egui::Id, least: f32, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     let needed = ui.data(|d| d.get_temp::<f32>(id)); // how wide the right part was in the last frame
     let room = ui.available_width();
     let seen = if needed.is_none_or(|n| n == 0.0 || room - n - ui.spacing().item_spacing.x >= least) {
@@ -676,7 +729,7 @@ pub fn two_ends(ui: &mut Ui, name: impl std::hash::Hash + std::fmt::Debug, least
         })
         .inner
     } else {
-        left(ui);
+        ui.scope(left);
         let size = vec2(room, ui.spacing().interact_size.y);
         let order = Layout::right_to_left(Align::TOP).with_main_wrap(true); // the same one as beside it
         let shown = ui.allocate_ui_with_layout(size, order, |ui| {
@@ -710,7 +763,8 @@ pub fn wide(ui: &Ui, words: &str) -> f32 {
     laid(ui, &worn(ui), words, Color32::PLACEHOLDER, f32::INFINITY).size().x
 }
 
-/// Parts that stay next to each other in a `flow`, such as a word and the list that it is about.
+/// Parts that stay next to each other in a `flow`, such as a word and the list that it is about. Only where a whole line is too short for them,
+/// the list comes below the word.
 pub fn together<R>(ui: &mut Ui, name: impl std::hash::Hash + std::fmt::Debug, inside: impl FnOnce(&mut Ui) -> R) -> R {
     let id = ui.scope_id().with(name);
     let needed = ui.data(|d| d.get_temp::<f32>(id)); // how wide they were in the last frame
@@ -719,8 +773,9 @@ pub fn together<R>(ui: &mut Ui, name: impl std::hash::Hash + std::fmt::Debug, in
     if begun && needed.is_none_or(|n| n > ui.available_size_before_wrap().x) {
         ui.end_row();
     }
-    let shown = ui.horizontal(inside);
-    let wide = shown.response.rect.width();
+    let shown = ui.horizontal_wrapped(inside);
+    let took = shown.response.rect.size();
+    let wide = if took.y > worn(ui).px(36.0) { f32::INFINITY } else { took.x }; // in several lines: they need one of their own
     if needed != Some(wide) {
         ui.data_mut(|d| d.insert_temp(id, wide));
         ui.ctx().request_discard("the width of parts that belong together has changed");
@@ -834,4 +889,81 @@ fn paper(ui: &mut Ui, name: &str, words: &str, rows: f32, area: ScrollArea, acro
                 });
             });
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::look::fonts;
+    use crate::picture::Stage;
+    use crew::desk::Desk;
+    use crew::pc::Pc;
+    use crew::settings::Settings;
+
+    /// egui numbers what has no name of its own by what was drawn before it, and a click only counts if the button has the same one at its end.
+    #[test]
+    fn a_button_stays_the_same_when_a_line_appears_above_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let look = Look::of(&Settings::of(&Pc::pretend(folder.path())), &Desk::default(), "KDE");
+        ctx.set_fonts(fonts(&Desk::default()));
+        look.wear(&ctx);
+        for wide in [600.0, 150.0] {
+            let mut stage = Stage::new(ctx.clone(), wide, 300.0, 1.0);
+            let mut ids = |line: bool| {
+                let mut found = None;
+                stage.frame(vec![], |ui| {
+                    if line {
+                        text(ui, "What was looked up meanwhile");
+                    }
+                    let note = |ui: &mut Ui| drop(line.then(|| text(ui, "A note")));
+                    let mut both = [None, None];
+                    two_ends(ui, "low", 120.0, note, |ui| both[0] = Some(button("Close…").show(ui).id));
+                    steady(ui, "buttons", |ui| flow(ui, |ui| both[1] = Some(button("Restart…").show(ui).id)));
+                    found = Some(both);
+                });
+                found.unwrap()
+            };
+            ids(false);
+            assert_eq!(ids(false), ids(true), "{wide}");
+        }
+    }
+
+    #[test]
+    fn a_list_keeps_its_room_next_to_a_long_word() {
+        let folder = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let look = Look::of(&Settings::of(&Pc::pretend(folder.path())), &Desk::default(), "KDE");
+        ctx.set_fonts(fonts(&Desk::default()));
+        look.wear(&ctx);
+        let words = "Get one of the many tools that help games:";
+        // how wide the list is, whether it is below the words, and whether both are below what stands before them
+        let drawn = |wide: f32, can: bool| {
+            let mut stage = Stage::new(ctx.clone(), wide, 300.0, 1.0);
+            let mut found = (0.0, false, false);
+            (0..4).for_each(|_| {
+                stage.frame(vec![], |ui| {
+                    flow(ui, |ui| {
+                        let before = button("Rescan").show(ui).rect;
+                        together(ui, "tool", |ui| {
+                            let left = text(ui, words).rect;
+                            choice_if(ui, can, "Tool", &mut 0, &["The first one of them".into()]);
+                            let list = ui.min_rect();
+                            found = (list.right(), list.bottom() > left.bottom() + 9.0, left.top() > before.bottom());
+                        });
+                    });
+                });
+            });
+            found
+        };
+        for can in [true, false] {
+            let (whole, below, new_line) = drawn(900.0, can);
+            assert!(!below && !new_line);
+            assert!(whole > 400.0, "{whole}");
+            let (right, below, new_line) = drawn(whole - 20.0, can);
+            assert!(!below && new_line && right < whole - 20.0, "{right} {below} {new_line}");
+            let (right, below, new_line) = drawn(330.0, can);
+            assert!(below && new_line && right <= 330.0, "{right} {below} {new_line}");
+        }
+    }
 }

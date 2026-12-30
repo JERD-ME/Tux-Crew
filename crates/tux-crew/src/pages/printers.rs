@@ -3,7 +3,7 @@
 
 use crew::pc::Pc;
 use crew::printers::{self, ACTION, Paper, Printer, SERVICE, State};
-use crew::step::{self, Fix, ended, job};
+use crew::step::{self, Fix, job};
 use crew::text::{capital, human};
 use crew::{tr, trn};
 
@@ -95,11 +95,7 @@ fn cancel(papers: &[Paper], title: String, note: String) -> Fix {
         if failed > 0 && all > 1 {
             emit.line(&tr!("{failed} of {all} couldn't be stopped. They may be printed already.", failed, all));
         }
-        match failed {
-            0 => ended::DONE,
-            n if n < all => ended::PARTLY,
-            _ => ended::FAILED,
-        }
+        step::of_many(failed, all)
     });
     Fix { record: "tool".into(), partly: step::in_part(), ..Fix::own("cancel-print", title, note, work) }
 }

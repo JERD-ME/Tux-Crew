@@ -182,7 +182,7 @@ pub(crate) fn devices(pc: &Pc) -> Option<Vec<Device>> {
     Some(out.lines().filter_map(one).collect())
 }
 
-/// None: there is no answer.
+/// None: there is no answer. Without settings: nobody knows those of this one.
 pub(crate) fn connections(pc: &Pc) -> Option<Vec<Connection>> {
     let out = nmcli(pc, &["-f", "UUID,TYPE,ACTIVE,NAME", "connection", "show"])?;
     let one = |line: &str| {
@@ -191,10 +191,14 @@ pub(crate) fn connections(pc: &Pc) -> Option<Vec<Connection>> {
     };
     let mut all: Vec<Connection> = out.lines().filter_map(one).collect();
     const FIELDS: &str = "connection.uuid,connection.dns-over-tls,connection.interface-name,connection.master,connection.slave-type,connection.autoconnect,connection.autoconnect-slaves,ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,ipv4.ignore-auto-dns,ipv6.method,ipv6.dns,ipv6.ignore-auto-dns,802-11-wireless.ssid,802-11-wireless.cloned-mac-address,vlan.parent,vlan.id,bond.options,gsm.apn,gsm.auto-config,gsm.username,gsm.password-flags,gsm.home-only";
-    let mut words = vec!["-f", FIELDS, "connection", "show"];
-    all.iter().for_each(|c| words.extend(["uuid", &c.uuid]));
     if !all.is_empty() {
-        for block in blocks(&nmcli(pc, &words).unwrap_or_default()) {
+        let ask = |fields: &str| {
+            let words = ["-f", fields, "connection", "show"].into_iter().chain(all.iter().flat_map(|c| ["uuid", &c.uuid]));
+            nmcli(pc, &words.collect::<Vec<_>>())
+        };
+        // before 1.34 it doesn't know this field, and then it says nothing at all
+        let said = ask(FIELDS).or_else(|| ask(&FIELDS.replace("connection.dns-over-tls,", "")));
+        for block in blocks(&said.unwrap_or_default()) {
             let settings: BTreeMap<String, String> =
                 block.into_iter().map(|(key, value)| (key, if value == "--" { String::new() } else { value })).collect();
             if let Some(c) = all.iter_mut().find(|c| Some(&c.uuid) == settings.get("connection.uuid")) {
@@ -297,9 +301,13 @@ pub fn join(name: String, password: Secret, hidden: bool, stopper: Stopper) -> J
         if code == 0 {
             return ended::DONE;
         }
-        // it saves the connection before it knows whether the password is right
+        // it saves the connection before it knows whether the password is right, and goes on with it when nobody waits any more
         if let Some((before, now)) = before.zip(connections(pc)) {
-            for new in now.iter().filter(|c| c.network() == name && !c.on && !before.contains(&c.uuid)) {
+            for new in now.iter().filter(|c| c.network() == name && !before.contains(&c.uuid)) {
+                let state = nmcli(pc, &["-f", "GENERAL.STATE", "connection", "show", "uuid", &new.uuid]).unwrap_or_default();
+                if new.on && state.trim().ends_with(":activated") {
+                    return ended::DONE;
+                }
                 pc.run_for(20.0, ["nmcli", "connection", "delete", "uuid", &new.uuid]);
             }
         }
@@ -438,7 +446,8 @@ pub const PROVIDERS: [(&str, &[&str]); 3] = [
 
 /// The provider that these servers belong to.
 pub fn provider(dns: &Dns) -> Option<&'static str> {
-    let same = |all: &[&str]| dns.servers.iter().any(|s| all.iter().any(|one| one.split('#').next() == s.split('#').next()));
+    let same =
+        |all: &[&str]| !dns.servers.is_empty() && dns.servers.iter().all(|s| all.iter().any(|one| one.split('#').next() == s.split('#').next()));
     PROVIDERS.iter().find(|(_, all)| same(all)).map(|(name, _)| *name)
 }
 
@@ -679,6 +688,48 @@ mod tests {
             (&*did[0], &**did.last().unwrap()),
             ("nmcli --ask --wait 60 device wifi connect Other hidden yes", "nmcli connection delete uuid u9")
         );
+    }
+
+    /// NetworkManager goes on with it when the time is over, and says that the connection is active while it still tries.
+    #[test]
+    fn a_network_that_takes_too_long() {
+        for (state, code) in [("activating", ended::FAILED), ("activated", ended::DONE)] {
+            let home = Home::new();
+            let tried = Arc::new(Mutex::new(false));
+            let (pc, did) = made_up(&home, move |cmd| match cmd {
+                _ if cmd.contains("wifi connect") => {
+                    *tried.lock().unwrap() = true;
+                    Some((3, "Error: Timeout 60 sec expired.".into()))
+                }
+                _ if cmd.ends_with("connection show") && *tried.lock().unwrap() => Some((0, "u9:802-11-wireless:yes:Other\n".into())),
+                _ if cmd.contains("GENERAL.STATE") => Some((0, format!("GENERAL.STATE:{state}\n"))),
+                _ if cmd.ends_with("uuid u9") && cmd.contains("show") => Some((0, "connection.uuid:u9\n802-11-wireless.ssid:Other\n".into())),
+                _ if cmd.contains("delete") => Some((0, String::new())),
+                _ => None,
+            });
+            let done = join("Other".into(), Secret::default(), false, Stopper::default())(&pc, &mut vec![]);
+            assert_eq!(done.code, code);
+            assert_eq!(did.lock().unwrap().iter().any(|cmd| cmd == "nmcli connection delete uuid u9"), code == ended::FAILED, "{state}");
+        }
+    }
+
+    #[test]
+    fn an_older_networkmanager() {
+        let home = Home::new();
+        let (pc, _) = made_up(&home, |cmd| match cmd {
+            _ if cmd.ends_with("connection show") => Some((0, "u9:802-11-wireless:yes:Other\n".into())),
+            _ if cmd.contains("dns-over-tls") => Some((2, "Error: invalid field 'connection.dns-over-tls'".into())),
+            _ if cmd.ends_with("uuid u9") => Some((0, "connection.uuid:u9\n802-11-wireless.ssid:Other\n".into())),
+            _ => None,
+        });
+        assert_eq!(connections(&pc).unwrap()[0].network(), "Other");
+    }
+
+    #[test]
+    fn who_looks_names_up() {
+        let of = |servers: &[&str]| provider(&Dns { servers: servers.iter().map(|s| s.to_string()).collect(), ask: Tls::No });
+        assert_eq!(of(&["1.1.1.1", "1.0.0.1#cloudflare-dns.com"]), Some("Cloudflare"));
+        assert_eq!((of(&["192.168.1.2", "1.1.1.1"]), of(&[])), (None, None));
     }
 
     #[test]

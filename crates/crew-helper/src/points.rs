@@ -8,6 +8,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use crew_base::goback::{State, state};
 use crew_base::pc::Pc;
 use crew_base::{base64, ended, files, text};
 use nix::fcntl::{AtFlags, OFlag};
@@ -296,7 +297,9 @@ fn make_room(h: &Helper, clear: bool) -> Step {
     let need = (size / 10).clamp(3 * GIB, 20 * GIB);
     let mut old = points(&h.pc, "auto");
     old.pop(); // the newest one stays
-    if clear && free < need && !old.is_empty() {
+    // another system has a snapshot of its own of each, so nothing would become free
+    let alone = state(&h.pc) == State::Plain;
+    if clear && alone && free < need && !old.is_empty() {
         h.say("The disk is filling up, so older automatic restore points are deleted first.");
         for point in &old {
             let _ = delete(h, point);
@@ -307,7 +310,11 @@ fn make_room(h: &Helper, clear: bool) -> Step {
         free = h.free_space().unwrap_or(0);
     }
     if free < need {
-        let text = format!("Needs you: no restore point was made, because the system disk has only {} free and it needs {}", iec(free), iec(need));
+        let mut text =
+            format!("Needs you: no restore point was made, because the system disk has only {} free and it needs {}", iec(free), iec(need));
+        if !alone {
+            text += ". The other system that is kept takes space, too. It can be deleted under Restore points.";
+        }
         return h.end(ended::FAILED, text);
     }
     Ok(())
@@ -587,6 +594,17 @@ mod tests {
         assert!(
             b.said().starts_with("The disk is filling up, so older automatic restore points are deleted first.\nRestore point deleted: 2020-01-01")
         );
+    }
+
+    /// The other system has a snapshot of its own of each, so nothing would become free.
+    #[test]
+    fn a_full_disk_with_two_systems() {
+        let b = bench(2, 30);
+        put(&b, 0, &["20200104-000000-auto", "20200105-000000-auto"]);
+        b.pc.put(crew_base::goback::MARK, "kept=root.before-20261226-013000\nboot=b0\n");
+        assert_eq!(b.helper().act("restore-point auto"), Err(ended::FAILED));
+        assert_eq!(left(&b, 0).len(), 2);
+        assert!(b.said().ends_with("The other system that is kept takes space, too. It can be deleted under Restore points.\n"));
     }
 
     #[test]

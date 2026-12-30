@@ -14,13 +14,13 @@ use std::sync::Arc;
 use sha2::{Digest, Sha256};
 
 use crate::cleanup::{self, Programs, Stat, blind, shown};
-use crate::copies::{self, Place};
+use crate::copies::{self, Backup, Place};
 use crate::files;
 use crate::keep::{self, stays};
 use crate::loose::{self, THEIRS};
 use crate::pc::{Emit, Pc, in_folder};
 use crate::saves;
-use crate::step::{Fix, ended, job};
+use crate::step::{self, Fix, ended, job};
 use crate::text::{human, reason};
 use crate::{tr, trn};
 
@@ -95,19 +95,36 @@ fn is_theirs(name: &OsStr) -> bool {
     name.as_bytes().starts_with(b".") || THEIRS.iter().chain(&GAMES).any(|one| name == *one)
 }
 
-/// Why it makes no sense to look in this folder. None: it does.
+/// Why nothing is looked for in this folder. None: it is.
 pub fn why_not(pc: &Pc, start: &Path) -> Option<String> {
     let inside = start.strip_prefix(&pc.home).or_else(|_| start.strip_prefix(pc.path("/"))).unwrap_or(start);
-    inside
+    if inside.iter().any(is_theirs) {
+        return Some(tr!("This folder belongs to a program, which needs each of its files where it is. Nothing to look for here."));
+    }
+    let wanted = match copies::load(pc) {
+        Ok(all) => wanted(pc, &all),
+        Err(why) => return Some(tr!("It isn't known which files are copies of your backups, so nothing is looked for: {why}", why)),
+    };
+    let start = files::real_path(start);
+    wanted
         .iter()
-        .any(is_theirs)
-        .then(|| tr!("This folder belongs to a program, which needs each of its files where it is. Nothing to look for here."))
+        .any(|copy| start.starts_with(copy))
+        .then(|| tr!("This is the copy of a backup. Each file in it is wanted, so nothing is looked for."))
 }
 
-/// The folders that the user's own backups and the copies of game saves go into. The copies in there are wanted.
-fn backups(pc: &Pc) -> HashSet<PathBuf> {
-    let folder = |b: copies::Backup| if let Place::Folder(folder) = b.to { Some(folder) } else { None };
-    copies::load(pc).unwrap_or_default().into_iter().filter_map(folder).chain(saves::place(pc)).collect()
+/// The copies that the user's own backups make on this PC, and those of game saves, as real paths.
+fn wanted(pc: &Pc, all: &[Backup]) -> Vec<PathBuf> {
+    all.iter().flat_map(Backup::copies).chain(saves::place(pc)).map(|path| files::real_path(&path)).collect()
+}
+
+/// The folders below this one that aren't looked into because of the user's own backups. The place of a backup counts as a whole, unless the user has
+/// chosen it, or a folder in it. Then the copies in it still do.
+fn backups(pc: &Pc, start: &Path) -> HashSet<PathBuf> {
+    let all = copies::load(pc).unwrap_or_default(); // when it can't be read, `why_not` has said so
+    let places = all.iter().filter_map(|b| if let Place::Folder(to) = &b.to { Some(files::real_path(to)) } else { None });
+    let whole = files::real_path(start);
+    let here = |path: PathBuf| path.strip_prefix(&whole).ok().map(|rest| start.join(rest));
+    places.chain(wanted(pc, &all)).filter_map(here).collect()
 }
 
 fn shares(pc: &Pc, start: &Path) -> bool {
@@ -121,7 +138,7 @@ fn by_size(pc: &Pc, start: &Path, tell: &mut dyn FnMut(Now), stop: &dyn Fn() -> 
     let (mut all, mut count): (HashMap<u64, Vec<Copy>>, u64) = (HashMap::new(), 0);
     let Ok(disk) = start.metadata().map(|m| m.dev()) else { return Some((all, 0)) };
     let me = nix::unistd::geteuid().as_raw();
-    let (backups, mut mounted) = (backups(pc), cleanup::mounts(pc));
+    let (backups, mut mounted) = (backups(pc, start), cleanup::mounts(pc));
     mounted.extend(files::mount_points(pc)); // those elsewhere, too
     // nothing may be moved if the list can't be read, and then the step says so
     let never = keep::guard(pc).unwrap_or_default();
@@ -292,11 +309,7 @@ fn move_all(pc: &Pc, all: &[Chosen], emit: &mut dyn Emit) -> i32 {
             emit.line(&format!("{}: {}", shown(pc, &copy.path), said.map_or_else(|why| why, |()| tr!("in the Trash now"))));
         }
     }
-    match (done, failed) {
-        (_, 0) => ended::DONE,
-        (0, _) => ended::FAILED,
-        _ => ended::PARTLY,
-    }
+    step::of_many(failed, done + failed)
 }
 
 /// The step that moves them into the Trash. None: there is nothing to move, or no copy of one of them would be left.
@@ -451,6 +464,39 @@ mod tests {
         assert_eq!(code, ended::FAILED);
         assert_eq!(said[0], "~/a: it stays, because no other copy of it is left as it was");
         assert!(home.path("a").exists() && home.path("b").exists());
+    }
+
+    /// Also when the search starts right at them.
+    #[test]
+    fn copies_of_a_backup_are_wanted() {
+        let home = Home::new();
+        for name in ["USB/Documents/a", "USB/Documents, older versions/a", "USB/own/a", "USB/own/b"] {
+            home.put(name, big(1));
+        }
+        let file = home.put(".config/tux-crew/backups.json", "[]");
+        let backup = copies::Backup {
+            id: "a".into(),
+            name: "A".into(),
+            from: home.path("Documents"),
+            to: Place::Folder(home.path("USB")),
+            gone: copies::Gone::Kept,
+            skip: vec![],
+            no_caches: true,
+            last: None,
+            good: None,
+            marked: false,
+            through: false,
+            clean: false,
+            inside: vec![],
+        };
+        copies::put(&home.pc, backup).unwrap();
+        let found = |start: &str| look(&home.pc, &home.path(start), &mut |_| {}, &|| false).unwrap();
+        assert_eq!(names(&home, &found("USB")), [vec!["USB/own/a", "USB/own/b"]]);
+        for (start, why) in [("USB", false), ("USB/Documents", true), ("USB/Documents, older versions", true), ("USB/own", false)] {
+            assert_eq!(why_not(&home.pc, &home.path(start)).is_some(), why, "{start}");
+        }
+        fs::write(&file, "x").unwrap();
+        assert!(why_not(&home.pc, &home.path("USB")).unwrap().contains("the list of backups is damaged"));
     }
 
     #[test]

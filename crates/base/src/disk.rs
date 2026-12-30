@@ -111,7 +111,7 @@ fn as_link(label: &str) -> String {
     label.chars().map(|c| if usual(c) { c.to_string() } else { format!("\\x{:02x}", c as u32) }).collect()
 }
 
-/// What a line of fstab or crypttab means: the path below /dev. None: it is no drive.
+/// What a line of fstab or crypttab means: the path below /dev, which can have ".." in it. None: it is no drive.
 pub fn meant(pc: &Pc, what: &str) -> Option<PathBuf> {
     let what = String::from_utf8_lossy(&bytes_without_escapes(what.as_bytes())).into_owned();
     let path = match what.split_once('=').filter(|_| !what.starts_with('/')) {
@@ -120,7 +120,8 @@ pub fn meant(pc: &Pc, what: &str) -> Option<PathBuf> {
     };
     let path = Path::new(&path);
     path.starts_with("/dev").then_some(())?;
-    Some(fs::read_link(pc.path(path)).unwrap_or_else(|_| path.into()))
+    // a link counts from its own folder
+    Some(fs::read_link(pc.path(path)).map_or_else(|_| path.into(), |to| path.with_file_name("").join(to)))
 }
 
 /// What udev has found out about one of them, by its number.
@@ -192,7 +193,7 @@ pub(crate) struct Look {
     pub starts: bool,
     pub no: Option<No>,
     /// The program that alone knows more.
-    known_to: Option<&'static str>,
+    pub known_to: Option<&'static str>,
 }
 
 /// All that lies on it, one thing on the other: such as an encrypted drive, and LVM in there.
@@ -275,6 +276,11 @@ fn number_of(pc: &Pc, name: &str) -> Option<String> {
     let top = pc.path("/sys/block");
     let number = |folder: PathBuf| Some(word(&folder, "dev")).filter(|number| !number.is_empty());
     number(top.join(name)).or_else(|| names_in(&top).iter().find_map(|drive| number(top.join(drive).join(name))))
+}
+
+/// The id of the file system on it, as udev has read it. "" when nobody knows.
+pub fn id_of(pc: &Pc, name: &str) -> String {
+    number_of(pc, name).map(|number| Known::of(pc, &number).get("FS_UUID").to_string()).unwrap_or_default()
 }
 
 /// What tells this drive from another one that was in the same place before. The kernel counts all drives since 5.15. An older one gives the next

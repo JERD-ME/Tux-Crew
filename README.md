@@ -6,7 +6,7 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops. One window
 
 It looks at your PC, tells you what it found, and offers steps with a tick box each. Before it deletes, removes or installs anything, it shows what will happen and asks `y` or `n`. Simple switches, such as the ones for apps that start by themselves, work at once and can be switched back. The live output shows every command it runs and what came back, like a terminal, and you can copy all of it.
 
-**This is version 1.3.1.** [Release notes](RELEASE-NOTES.md)
+**This is version 1.4.0.** [Release notes](RELEASE-NOTES.md)
 
 **Contents:** [Read this first](#read-this-first) · [Start it](#start-it) · [The crew](#the-crew) · [Programs it can use](#programs-it-can-use) · [Your data](#your-data) · [Where it runs](#where-it-runs) · [More](#more) · [License](#license)
 
@@ -17,7 +17,7 @@ It looks at your PC, tells you what it found, and offers steps with a tick box e
 - **It is new.** It was tested mostly by automatic tests, in copies of the distros listed below and with throwaway data. Only few people have used it on their own PC. The whole source was reviewed, but not by anybody from outside the project. [What was tested and what wasn't](docs/manual.md#what-was-tested)
 - **What is deleted is gone.** There is no undo, except for old installers, broken links, duplicates and photos, which go into the Trash. Restore points are for system files. Your own are only in them where `/home` isn't kept apart, and the page says so.
 - **Read the list** that you see before each deletion. The app can't know which of your files matter to you.
-- **Some steps on the page Drives erase whole drives:** encryption, a new RAID, writing a USB stick, and a copy of a failing drive onto another one. The question says what is on the drive, and a second one follows. The drive that the system runs from is never offered.
+- **Some steps on the page Drives erase whole drives:** encryption, a new RAID or a drive that is added to one, writing a USB stick, and a copy of a failing drive onto another one. The question says what is on the drive, and a second one follows. The drive that the system runs from is never offered.
 - "Permanent loss" on the Privacy page holds things like passwords, bookmarks and settings. Those boxes are never ticked for you, except by a profile that you saved with them, and you are always asked again.
 - **The Schedule doesn't ask each time.** What you put on it, deletions included, runs later without showing a list and without a question. You confirm it once, when you save it. Nothing is scheduled until you do that.
 - Updates, driver rebuilds and firmware updates can go wrong with any program. This app starts your system's own tools for them and can't repair what those break.
@@ -68,7 +68,7 @@ Each section of the menu has its own penguin.
 | System | sets up the machine |
 |---|---|
 | **Startup** | How long the last start took, a switch for each app that starts by itself, what runs at set times, with systemd or cron, and which app opens links, pictures, videos and documents |
-| **Gaming** | The installed games of Steam. Changes the launch options and the compatibility tool, such as the version of Proton, for one, several or all of them at once. A menu gets the latest GE-Proton and [13 other tools](docs/manual.md#compatibility-tools) for Steam, Lutris, Heroic and Bottles. **Game saves** copies them to another drive and brings them back. **Leftover game data** shows what removed games have left. **Memory & limits** sets how early memory moves to swap (swappiness), and how many files games and their launchers can watch (inotify) |
+| **Gaming** | The installed games of Steam. Changes the launch options and the compatibility tool, such as the version of Proton, for one, several or all of them at once, and sets up [gamescope](docs/manual.md#gamescope) for them: size, limit for the frames, scaling with FSR or NIS, HDR and more. Next to each game is its page on ProtonDB, and its rating from there if you turn that on. A menu gets the latest GE-Proton and [13 other tools](docs/manual.md#compatibility-tools) for Steam, Lutris, Heroic and Bottles. **Winetricks & Protontricks** installs the parts of Windows that a game or program needs. **SteamTinkerLaunch** shows and changes all of its settings for each game. **Game saves** copies them to another drive and brings them back. **Leftover game data** shows what removed games have left. **Memory & limits** sets how early memory moves to swap (swappiness), and how many files games and their launchers can watch (inotify) |
 | **Power** | Power profile, batteries and where charging stops, TLP, and what keeps the PC awake |
 | **Drives** | Connects, unlocks and takes away drives, and starts the self-test that they have built in. Encrypts drives, built in or plugged in, and changes their passwords. Rescues what can still be read from a failing one, with ddrescue. **At each start** adds drives to fstab, tried out first. **RAID** makes and looks after arrays with mdadm. **Server drives** connects those of a server or NAS with iSCSI. **Write a USB stick** puts the image of a Linux system on a stick and compares it afterwards |
 
@@ -97,8 +97,9 @@ Every page lists only what this PC has, and fits screens that stand upright. The
 | ![The page Connections](docs/pictures/network.png)<br>Connections | ![Software sources, a part of the page Apps & Sources](docs/pictures/software-sources.png)<br>Software sources, in Apps & Sources |
 | ![Devices & ports, a part of the page Connections](docs/pictures/devices-ports.png)<br>Devices & ports, in Connections | ![RAID, a part of the page Drives](docs/pictures/raid.png)<br>RAID, in Drives |
 | ![The page Firewall](docs/pictures/firewall.png)<br>Firewall | ![Undo an update, a part of the page Fix something](docs/pictures/undo-update.png)<br>Undo an update, in Fix something |
-| ![The page Gaming](docs/pictures/gaming.png)<br>Gaming | ![The page Startup](docs/pictures/startup.png)<br>Startup |
+| ![The page Gaming](docs/pictures/gaming.png)<br>Gaming, with the settings of gamescope | ![The page Startup](docs/pictures/startup.png)<br>Startup |
 | ![Get new apps, a part of the page Apps & Sources](docs/pictures/new-apps.png)<br>Get new apps, in Apps & Sources | ![A graphics card on the page System info](docs/pictures/graphics-card.png)<br>A graphics card, in System info |
+| ![Winetricks & Protontricks, a part of the page Gaming](docs/pictures/winetricks.png)<br>Winetricks & Protontricks, in Gaming | ![SteamTinkerLaunch, a part of the page Gaming](docs/pictures/steamtinkerlaunch.png)<br>SteamTinkerLaunch, in Gaming |
 | ![Game saves, a part of the page Gaming](docs/pictures/game-saves.png)<br>Game saves, in Gaming | ![Write a USB stick, a part of the page Drives](docs/pictures/usb-stick.png)<br>Write a USB stick, in Drives |
 | ![The page Drives, with the start of a copy of a failing drive](docs/pictures/drives.png)<br>Drives | ![Kernel settings, a part of the page System info](docs/pictures/kernel-settings.png)<br>Kernel settings, in System info |
 | ![Move to a new PC, a part of the page Apps & Sources](docs/pictures/new-pc.png)<br>Move to a new PC, in Apps & Sources | ![The page Schedule](docs/pictures/schedule.png)<br>Schedule |
@@ -115,6 +116,7 @@ Many pages are a window for a program that your system already has, such as `jou
 - **Drives** needs `cryptsetup` for encryption, `mdadm` for a RAID, `ddrescue` for a failing drive, `iscsiadm` (open-iscsi) for the drives of a server, and smartmontools (`smartctl`) for the self-test.
 - **Devices & ports** needs `nmap`, and `ncat` for single ports. On some systems, both are in one package.
 - **Mobile modem** needs ModemManager.
+- **Gaming** needs `gamescope`, Winetricks (with Wine), Protontricks (for the games of Steam) or SteamTinkerLaunch only for the views with their names. The app can download the last one.
 - **"Update everything else with Topgrade"** on the Check-up page is there once you have [Topgrade](https://github.com/topgrade-rs/topgrade), a separate free program (GPL-3.0) that updates developer tools, extensions of editors and more. It isn't part of this app and isn't installed with it: [its page](https://github.com/topgrade-rs/topgrade#installation) has the package for each distro. You see its commands before anything runs. [More about it](docs/manual.md#everything-else-with-topgrade)
 
 If an answer of one of these programs makes no sense to the app, a message above the page says so, instead of showing something wrong.
@@ -126,10 +128,12 @@ No telemetry, no uploads, no account.
 - The app asks GitHub for the newest release when you press "Check for updates" and, only if you turn that on, once a day. It downloads one only after you said yes. At the same time, it asks your package manager and Snap whether the tools it works with have updates.
 - "Get new apps" sends the words that you look for to Snap's store if you have Snap, only when you press the button. Flatpak looks for them in a list on this PC, which it downloads from its stores. What you install comes from there.
 - The page Gaming asks the project of a compatibility tool, on GitHub, Codeberg or GitLab, for its newest version, only when you press the button, and downloads it after you said yes.
+- The ratings of games come from ProtonDB (www.protondb.com), only if you turn them on. It gets the number that Steam has for each installed game. When it knows none of the games that it was just asked about, it is asked about Portal 2 too, to find out whether it still answers.
+- Winetricks and SteamTinkerLaunch download what you choose in their views, such as Visual C++ or ReShade, from the makers of it or from archives, after you said yes. With its usual settings, SteamTinkerLaunch also asks www.protondb.com and Steam's store about each game that starts with it, by its number.
 - Missing video codecs can come from RPM Fusion on Fedora and from Packman on openSUSE. The app asks before it sets up such a source.
 - The network check asks two public DNS servers and a test page of GNOME whether they answer, and looks up the name github.com, only when you start it or choose "No internet, or a bad one" or "Updates don't work" under "What's wrong?".
 - "Leaked passwords" asks "Have I Been Pwned" (api.pwnedpasswords.com), only when you press the button. It gets the first 5 of the 40 characters of a checksum of the password, never the password or the whole checksum.
-- None of that says anything about your PC.
+- Apart from the numbers of games, none of that says anything about your PC.
 - It starts tools of your system that go online, such as your package manager for updates, ClamAV for its list of viruses, and rclone for a backup that you set up. [The whole list](docs/manual.md#network-use)
 - [What it writes to your disk](docs/manual.md#files-it-writes), and [how to remove all of it](docs/manual.md#remove-it).
 

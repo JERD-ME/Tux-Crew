@@ -253,13 +253,15 @@ impl<'a> Wish<'a> {
         }
         // most package managers name all those at once that they don't know. The search below is for the others
         let text = String::from_utf8_lossy(&no.text);
-        let unknown: BTreeSet<&str> = text.lines().filter(|line| says_unknown(line)).flat_map(words_in).collect();
+        let unknown: BTreeSet<&str> = text.lines().filter_map(unknown_in).flatten().collect();
+        // the package can be in a source that couldn't be read just now
+        let nowhere = if is_offline(&text) { "No source that could be read has it." } else { "No source has it." };
         // apt takes a plus at the end for the wish to install it, when there is no such package
         let short = |name: &'a str| name.strip_suffix('+').filter(|_| h.pm == Pm::Apt);
         let reason = |name: &'a str| {
             let told = no.of.iter().find(|(one, _)| one == name).map(|(_, why)| why.as_bytes().to_vec());
             let gone = unknown.contains(name) || short(name).is_some_and(|short| unknown.contains(short));
-            told.or_else(|| gone.then(|| b"No source has it.".to_vec()))
+            told.or_else(|| gone.then(|| nowhere.into()))
         };
         let found: Vec<(&str, Vec<u8>)> = self.names.iter().filter_map(|name| Some((*name, reason(name)?))).collect();
         if let ([name], []) = (&self.names[..], &found[..]) {
@@ -314,18 +316,9 @@ struct No {
 
 impl No {
     fn of(said: &Said) -> No {
-        const OFFLINE: [&str; 7] = [
-            "curl error",
-            "could not resolve host",
-            "couldn't resolve host",
-            "failed to download metadata",
-            "cannot download repomd",
-            "download (curl) error",
-            "network is unreachable",
-        ];
         let text = trouble(said);
         let words = String::from_utf8_lossy(&text);
-        let offline = OFFLINE.iter().any(|word| words.to_lowercase().contains(word)) && !words.lines().any(says_unknown);
+        let offline = is_offline(&words) && !words.lines().any(|line| unknown_in(line).is_some());
         No { all: said.silent() || offline, of: vec![], text }
     }
 }
@@ -397,18 +390,28 @@ fn lists(h: &Helper) -> Step {
     Ok(())
 }
 
-/// Does this line name packages that aren't in any source? dnf 5, dnf 4, apt, pacman, zypper.
-fn says_unknown(line: &str) -> bool {
+/// The packages of a line that says that no source has them. dnf 5, dnf 4, apt, pacman, zypper.
+fn unknown_in(line: &str) -> Option<Vec<&str>> {
+    const BEHIND: [&str; 5] =
+        ["No match for argument:", "Unable to find a match:", "Unable to locate package ", "target not found:", "No provider of "];
+    const BEFORE: [&str; 2] = ["has no installation candidate", "not found in package names"];
+    let behind = BEHIND.iter().find_map(|words| line.split_once(words)).map(|(_, names)| words_in(names).collect());
+    behind.or_else(|| BEFORE.iter().find_map(|words| line.split_once(words)).map(|(names, _)| words_in(names).last().into_iter().collect()))
+}
+
+/// Was there no way to one of the sources?
+fn is_offline(text: &str) -> bool {
     const WORDS: [&str; 7] = [
-        "No match for argument:",
-        "Unable to find a match:",
-        "Unable to locate package ",
-        "has no installation candidate",
-        "target not found:",
-        "No provider of ",
-        "not found in package names",
+        "curl error",
+        "could not resolve host",
+        "couldn't resolve host",
+        "failed to download metadata",
+        "cannot download repomd",
+        "download (curl) error",
+        "network is unreachable",
     ];
-    WORDS.iter().any(|words| line.contains(words))
+    let text = text.to_lowercase();
+    WORDS.iter().any(|words| text.contains(words))
 }
 
 fn words_in(line: &str) -> impl Iterator<Item = &str> {
@@ -833,9 +836,12 @@ mod tests {
             "No provider of 'gone' found.",
             "'gone' not found in package names. Trying capabilities.",
         ] {
-            assert!(says_unknown(line) && words_in(line).any(|word| word == "gone"), "{line}");
+            assert!(unknown_in(line).is_some_and(|names| names.contains(&"gone")), "{line}");
         }
-        assert!(!says_unknown("  - nothing provides libgone.so.1 needed by gone-1.0"));
+        assert_eq!(unknown_in("  - nothing provides libgone.so.1 needed by gone-1.0"), None);
+        // there is a package of the name "locate"
+        assert_eq!(unknown_in("E: Unable to locate package gone"), Some(vec!["gone"]));
+        assert_eq!(unknown_in("E: Package 'gone' has no installation candidate"), Some(vec!["gone"]));
         let b = Bench::new();
         b.program("dnf", "case \"$*\" in *gone*) echo 'No match for argument: gone1'; echo 'No match for argument: gone2'; exit 1;; esac; echo 'Installing:'; echo ' htop x86_64 3.4 fedora 1 MiB'; echo 'Transaction Summary:'");
         let mut h = b.helper();
@@ -844,5 +850,13 @@ mod tests {
         assert_eq!(b.said(), "htop  3.4\n# gone1 can't be installed: No source has it.\n# gone2 can't be installed: No source has it.\n");
         assert_eq!(h.act("preview-install gone1 gone2"), Err(ended::FAILED));
         assert_eq!(b.said(), "These packages can't be installed:\ngone1: No source has it.\ngone2: No source has it.\n");
+        // dnf passes over a source that it can't reach, and the package can be there
+        b.program(
+            "dnf",
+            "echo '>>> Curl error (6): Could not resolve hostname'; echo 'No match for argument: gone1'; echo 'No match for argument: gone2'; exit 1",
+        );
+        assert_eq!(h.act("preview-install gone1 gone2"), Err(ended::FAILED));
+        let why = "No source that could be read has it.";
+        assert_eq!(b.said(), format!("These packages can't be installed:\ngone1: {why}\ngone2: {why}\n"));
     }
 }

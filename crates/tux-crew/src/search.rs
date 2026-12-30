@@ -495,7 +495,21 @@ const PLACES: &[Place] = &[
     (
         "GAMES",
         word!("Proton version of Steam games"),
-        word!("ge-proton glorious eggroll protonup compatibility tool wine download update latest force"),
+        word!("ge-proton glorious eggroll compatibility tool wine download update latest force"),
+        "",
+        0,
+    ),
+    (
+        "GAMES",
+        word!("gamescope for Steam games"),
+        word!("upscaling scaling fsr nis sgsr resolution limit frames per second fps hdr vrr adaptive sync borderless fullscreen sharpness"),
+        "",
+        0,
+    ),
+    (
+        "GAMES",
+        word!("ProtonDB ratings of Steam games"),
+        word!("platinum gold silver bronze borked compatibility rating reports does it run on linux"),
         "",
         0,
     ),
@@ -505,6 +519,27 @@ const PLACES: &[Place] = &[
         word!(
             "steamtinkerlaunch proton-tkg luxtorpeda boxtron roberta northstar steam-play-none wine-ge lutris kron4ek dxvk vkd3d d8vk heroic bottles"
         ),
+        "",
+        0,
+    ),
+    (
+        "WINETRICKS",
+        word!("Windows components for games"),
+        word!("winetricks protontricks dll vcrun visual c++ runtime dotnet .net directx d3dx9 d3dcompiler corefonts physx xact prefix"),
+        "",
+        0,
+    ),
+    (
+        "WINETRICKS",
+        word!("Wine's settings and registry"),
+        word!("winecfg regedit wineprefix compatdata dll override native builtin windows version run exe msi setup uninstall"),
+        "",
+        0,
+    ),
+    (
+        "STEAMTINKERLAUNCH",
+        word!("Settings of SteamTinkerLaunch"),
+        word!("stl reshade special k specialk vkbasalt vortex mod organizer mo2 mods dlss ray tracing primerun mangohud gamemode custom command"),
         "",
         0,
     ),

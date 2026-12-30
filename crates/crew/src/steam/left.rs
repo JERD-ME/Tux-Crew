@@ -228,9 +228,11 @@ fn sure(pc: &Pc) -> Result<Sure, Unsure> {
         if all.libraries.contains(&library) {
             continue;
         }
-        match fs::read_dir(library.join("steamapps")) {
+        // also when the reading ends in the middle: every game that is missing in this list would count as gone
+        match fs::read_dir(library.join("steamapps")).and_then(|files| files.map(|one| one.map(|one| one.file_name())).collect::<Result<Vec<_>, _>>())
+        {
             // Steam doesn't list it any more, but the games are there
-            Ok(files) => all.numbers.extend(files.flatten().filter_map(|file| number(&file.file_name()))),
+            Ok(files) => all.numbers.extend(files.iter().filter_map(|name| number(name))),
             Err(_) => {
                 let why =
                     tr!("the library {path} was there before, and Steam doesn't list it now. Connect its drive or card", path = shown(pc, &library));
@@ -301,12 +303,13 @@ fn about_saves(pc: &Pc, path: &Path, games: &[Game]) -> (Vec<String>, bool) {
         return (lines, false);
     }
     let copies = saves::place(pc).zip(known).map(|(place, game)| saves::copies(&place, game)).unwrap_or_default();
-    let same = copies.first().zip(known).is_some_and(|(copy, game)| copy.without == 0 && copy.digest == game.digest());
-    lines.push(match copies.first() {
+    let whole = known.map(Game::digest).and_then(|digest| copies.iter().find(|copy| copy.without == 0 && copy.digest == digest));
+    let same = whole.is_some();
+    lines.push(match whole.or(copies.first()) {
+        Some(copy) if same => tr!("They have a copy on the page Game saves, of {day}.", day = copy.day),
         Some(copy) if copy.without > 0 => {
             tr!("Their copy of {day} isn't complete, because some files couldn't be read.", day = copy.day)
         }
-        Some(copy) if same => tr!("They have a copy on the page Game saves, of {day}.", day = copy.day),
         Some(copy) => tr!("They have changed since their copy of {day}.", day = copy.day),
         None => tr!("They have NO copy on the page Game saves."),
     });

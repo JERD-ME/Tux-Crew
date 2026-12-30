@@ -98,11 +98,13 @@ pub struct Source {
 impl Source {
     fn new(tool: Tool, id: &str, name: &str, address: &str) -> Source {
         let address = bare(address);
+        // Fedora's volunteers make EPEL for other systems, and many programs hand out their packages for all of them on openSUSE's build service
+        let of_others = address.contains("opensuse.org/repositories/") || tool == Tool::Dnf && ["epel", "epel-next", "epel-testing"].contains(&id);
         let private = PRIVATE.iter().any(|part| address.contains(part)) || id.starts_with("copr:");
         Source {
             tool,
             name: printable(if name.is_empty() { id } else { name }, LONGEST),
-            ours: !private && host(&address).is_some_and(|host| of_distribution(&host)),
+            ours: !private && !of_others && host(&address).is_some_and(|host| of_distribution(&host)),
             private,
             address: printable(&address, LONGEST),
             id: id.into(),
@@ -170,7 +172,7 @@ pub fn bare(address: &str) -> String {
 }
 
 /// The name of the server.
-fn host(address: &str) -> Option<String> {
+pub fn host(address: &str) -> Option<String> {
     let (begin, end) = authority(address)?;
     let host = address[begin..end].rsplit_once(':').map_or(&address[begin..end], |(host, _)| host);
     Some(host.trim_end_matches('.').to_ascii_lowercase()).filter(|host| !host.is_empty() && host.parse::<IpAddr>().is_err())
@@ -181,7 +183,7 @@ fn of_distribution(host: &str) -> bool {
 }
 
 /// The words that these programs know for no. All else means yes, or what is usual.
-fn says_no(value: &str) -> bool {
+pub fn says_no(value: &str) -> bool {
     ["0", "no", "false", "off", "without", "disable"].iter().any(|word| value.trim().eq_ignore_ascii_case(word))
 }
 
@@ -701,6 +703,19 @@ name = Two
         assert_eq!(bare("https://example.org/a?x=1&token=word"), "https://example.org/a?x=1&token=…");
         let odd = Source::new(Tool::Dnf, "x", "a\u{202e}b\n\x1b[1m", "http://a/\x07");
         assert_eq!((&odd.name[..], &odd.address[..]), ("a b [1m", "http://a/"));
+    }
+
+    /// Their servers belong to a distribution, but what is in there is made for others, by others.
+    #[test]
+    fn the_build_service_and_epel_are_not_the_distributions() {
+        let fish = "https://download.opensuse.org/repositories/shells:/fish:/release:/4/Debian_13/";
+        let found = of_apt(&[("sources.list.d/fish.list", &format!("deb {fish} /\n"))]);
+        assert!(!found[0].ours && !found[0].private && found[0].switch.is_some());
+        let of = |id: &str, address: &str| Source::new(Tool::Dnf, id, "", address);
+        assert!(!of("epel", "https://mirrors.fedoraproject.org/metalink?repo=epel-10").ours);
+        assert!(!of("epel-next", "https://mirrors.fedoraproject.org/metalink?repo=epel-next").ours);
+        assert!(of("fedora", "https://mirrors.fedoraproject.org/metalink?repo=fedora").ours);
+        assert!(Source::new(Tool::Zypper, "oss", "", "http://download.opensuse.org/tumbleweed/repo/oss/").ours);
     }
 
     #[test]

@@ -144,6 +144,20 @@ fn a_new_file_and_one_that_is_there() {
     assert_eq!(std::fs::read_to_string(home.join("notes.txt")).unwrap(), "x", "nothing was written here");
 }
 
+/// The button must not use another folder than the one that stands there.
+#[test]
+fn a_folder_that_was_only_typed() {
+    let mut rig = rig();
+    let home = rig.pc.home.clone();
+    pick(&mut rig, Wanted::Save, &home.join("new.txt"));
+    rig.write("Folder", "~/Photos");
+    rig.press("Save");
+    until_seen(&mut rig, "2025/");
+    assert!(!rig.app().sheets.is_empty() && !rig.output().contains("chose"));
+    rig.press("Save");
+    chose(&mut rig, home.join("Photos/new.txt"));
+}
+
 #[test]
 fn a_name_that_is_a_folder_opens_it() {
     let mut rig = rig();

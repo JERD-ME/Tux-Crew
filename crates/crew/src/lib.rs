@@ -115,6 +115,7 @@ pub mod timers;
 pub mod tools;
 pub mod topgrade;
 pub mod trash;
+pub mod tricks;
 pub mod trim;
 pub mod undoing;
 pub mod uninstall;

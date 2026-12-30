@@ -289,7 +289,7 @@ fn a_rule_goes_after_a_yes_with_the_right_warning() {
         ("ssh, ", "Remove the rule ssh?", "you may lock yourself out", true),
         ("5900/tcp", "Remove the rule 5900/tcp?", "This rule blocks something.", true),
         ("22000/tcp", "Remove the rule 22000/tcp?", "What used it can't reach this PC any more.", false),
-        ("Network 10.", "Take 10.0.0.0/8 out of the zone?", "up to the zone of the network card", false),
+        ("Network 10.", "Take 10.0.0.0/8 out of the zone?", "up to the zone of the network card", true),
     ] {
         b.rig.choose(line);
         b.rig.press("Remove this…");
@@ -454,6 +454,93 @@ fn zones_and_other_changes_of_firewalld() {
         "firewall keep",
     ];
     assert_eq!(did, wanted);
+}
+
+/// firewalld has no trial, so the question has to say it.
+#[test]
+fn what_could_shut_out_somebody_who_is_signed_in() {
+    let with = |old: &str, new: &str| unlocked(&FIREWALLD.replacen(old, new, 1));
+    let warned = |b: &mut Bench, question: &str| {
+        b.rig.asks(question);
+        let warned = b.rig.output().contains("you may lock yourself out");
+        b.rig.answer("n");
+        warned
+    };
+    // a zone that lets all in, without a rule for signing in
+    let mut b = with("libvirt (active)\n  target: ACCEPT", "libvirt (active)\n  target: ACCEPT\n  interfaces: wlp4s0");
+    b.rig.choose("All else, May come in");
+    b.rig.press("Change this…");
+    b.rig.take("All else", "Is refused");
+    b.rig.press("Change");
+    assert!(warned(&mut b, "Change what happens to all else?"));
+    b.rig.press("Change this…");
+    b.rig.take("All else", "Is refused, except for pings");
+    b.rig.press("Change");
+    assert!(warned(&mut b, "Change what happens to all else?"));
+    // a network goes out of it
+    b.rig.choose("Network 10.0.0.0/8");
+    b.rig.press("Remove this…");
+    assert!(warned(&mut b, "Take 10.0.0.0/8 out of the zone?"));
+    // nothing in it lets anybody sign in
+    let mut b = with("target: ACCEPT", "target: DROP");
+    b.rig.choose("Network 10.0.0.0/8");
+    b.rig.press("Remove this…");
+    assert!(!warned(&mut b, "Take 10.0.0.0/8 out of the zone?"));
+    b.rig.press("Take back what isn't kept…");
+    assert!(!warned(&mut b, "Take back what isn't kept?"));
+    // what the other zone lets in is only for one address, only about one port over there, or counts later
+    for (now, kept) in [
+        ("rich rules: \n\trule family=\"ipv4\" source address=\"192.0.2.9\" accept", ""),
+        ("rich rules: \n\trule family=\"ipv4\" source address=\"192.0.2.9\" service name=\"ssh\" accept", ""),
+        ("source-ports: 5353/udp", ""),
+        ("", "\n  services: ssh"),
+    ] {
+        let look =
+            FIREWALLD.replace("DROP\n@@ kept", &format!("DROP\n  {now}\n@@ kept")).replace("DROP\n@@ services", &format!("DROP{kept}\n@@ services"));
+        let mut b = unlocked(&look);
+        b.rig.choose("Network card enp3s0");
+        b.rig.press("Change this…");
+        b.rig.take("Zone", "mine");
+        b.rig.press("Change");
+        assert!(warned(&mut b, "Put enp3s0 into the zone mine?"), "{now}{kept}");
+    }
+    // a rule that lets everything in, and one for signing in that is only for now
+    let mut b = with("source address=\"192.0.2.0/24\" port port=\"5900\" protocol=\"tcp\" drop", "source address=\"192.0.2.0/24\" accept");
+    b.rig.choose("Everything, May come in");
+    b.rig.press("Remove this…");
+    assert!(warned(&mut b, "Remove the rule Everything?"));
+    b.rig.press("Take back what isn't kept…");
+    assert!(warned(&mut b, "Take back what isn't kept?"));
+}
+
+/// Somebody has loaded rules by hand.
+#[test]
+fn rules_that_nobody_knows_of() {
+    let listens = "@@ listens\ntcp LISTEN 0 1 0.0.0.0:80 x users:((\"docker-proxy\",pid=1,fd=3))\ntcp LISTEN 0 1 0.0.0.0:81 x users:((\"rootlessport\",pid=1,fd=3))\ntcp LISTEN 0 1 0.0.0.0:82 x users:((\"conmon\",pid=1,fd=3))\n";
+    let mut b = unlocked(&format!("@@ kind firewalld off\n@@ strangers\ninet mine\n{listens}"));
+    assert!(b.has("firewalld, Off, but other rules keep things out"));
+    assert!(b.rig.sees("so its rules don't count. Rules of nftables are at work that nothing on this page has loaded"));
+    b.rig.press("Turn on the firewall…");
+    b.rig.asks("Turn on the firewall?");
+    assert!(b.rig.output().contains("comes on top of them"), "{}", b.rig.output());
+    b.yes("Turn on the firewall?");
+    assert!(b.told("firewall-on anyway"));
+    // the user's own ones, when the file with them has a mistake by now
+    for (state, note) in [("wrong enabled\nError: no", "can't read the file"), ("others enabled", "only has tables with names")] {
+        let b = unlocked(&format!(
+            "@@ kind nftables off\n@@ start /etc/nftables.conf {state}\n@@ ours\n@@ copies\n@@ nft\n@@ strangers\ninet mine\n{listens}"
+        ));
+        assert!(b.has("nftables, Off, but other rules keep things out") && b.rig.sees(note), "{state} {:#?}", b.rig.lines());
+        assert!(b.rig.sees("Rules of nftables are at work and keep things out: inet mine."), "{state}");
+    }
+    // ports of containers: only some of them pass by the rules
+    b.rig.helper.say(LOOK, 0, &format!("@@ kind firewalld off\n{listens}").lines().collect::<Vec<_>>());
+    for (program, words) in
+        [("docker-proxy", "the chain DOCKER-USER"), ("rootlessport", "is up to the rules above"), ("conmon", "Podman passes it on before the rules")]
+    {
+        b.rig.choose(program);
+        assert!(b.rig.sees(words), "{program}");
+    }
 }
 
 #[test]

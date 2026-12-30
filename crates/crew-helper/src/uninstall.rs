@@ -8,7 +8,7 @@ use crew_base::sandboxes::is_snap;
 use crew_base::system::Pm;
 
 use crate::helper::{Helper, List, Step, WRONG};
-use crate::removals::{Package, apt_table, nothing_new, sound, table, trouble};
+use crate::removals::{Package, apt_table, is_whole, nothing_new, on_the_disk, sound, table, trouble};
 use crate::run::How;
 use crate::updates::zypper_did;
 
@@ -43,10 +43,7 @@ fn has_package(h: &Helper, name: &str) -> Option<bool> {
     };
     let words = format!("{}{}", said.text(), String::from_utf8_lossy(&said.errors));
     match () {
-        () if said.worked() && h.pm == Pm::Apt => {
-            // "n": not installed, "c": only its settings are left
-            Some(said.lines().iter().any(|l| l.chars().nth(1).is_some_and(|state| state != 'n' && state != 'c')))
-        }
+        () if said.worked() && h.pm == Pm::Apt => Some(said.lines().iter().any(|line| on_the_disk(line).is_some())),
         () if said.worked() => Some(true),
         () => ["is not installed", "no packages found matching", "was not found"].iter().any(|known| words.contains(known)).then_some(false),
     }
@@ -148,6 +145,9 @@ fn list_for(h: &Helper, name: &str, take: Take) -> Result<Vec<Package>, Vec<u8>>
             let said = h.ask(&["pacman", if with { "-Rs" } else { "-R" }, "--print", "--print-format", "%n  %v", "--", name]);
             if !said.worked() {
                 return Err(pacman_trouble(&String::from_utf8_lossy(&trouble(&said))));
+            }
+            if !is_whole(&said) {
+                return Err(said.errors);
             }
             table(&said.text()).ok_or_else(|| trouble(&said))
         }
@@ -428,6 +428,10 @@ mod tests {
         let warns = "echo \"warning: config file /etc/pacman.conf, line 34: directive 'TotalDownload' not recognized.\" >&2";
         b.program("pacman", &format!("{warns}; case \"$*\" in *--print*) echo 'gimp  3-1' ;; esac"));
         assert_eq!((h.act("preview-uninstall gimp"), b.said()), (Ok(()), "gimp  3-1\n".into()));
+        // it goes on without what the damaged entry of another program needs
+        let wrong = "error: could not open file /var/lib/pacman/local/krita-5-1/desc: No such file or directory";
+        b.program("pacman", &format!("echo '{wrong}' >&2; case \"$*\" in *--print*) printf 'gimp  3-1\\ngegl  1-1\\n' ;; esac"));
+        assert_eq!((h.act("preview-uninstall gimp"), b.said()), (Err(ended::FAILED), format!("gimp can't be uninstalled:\n{wrong}\n")));
         assert!(!Package::new("warning:", "config").is_sound() && Package::new("libc6:i386", "2").is_sound());
     }
 

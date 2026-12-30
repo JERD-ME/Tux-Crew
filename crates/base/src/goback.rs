@@ -72,9 +72,13 @@ pub fn in_fstab(text: &str, part: &str) -> bool {
     roots.next().is_some_and(|row| row.get(2) == Some(&"btrfs") && row.get(3).is_some_and(|o| names(o, part))) && roots.next().is_none()
 }
 
-/// Was the running system started by the name that its part has now? Not after the two have changed their names.
-pub fn is_started_by_its_name(pc: &Pc) -> bool {
-    running(&mount_table(pc)).is_some_and(|(name, _)| started_as(&pc.read("/proc/cmdline").unwrap_or_default(), &name))
+/// Was the running system started by the name of one that is kept, which isn't its name any more?
+pub fn has_a_new_name(pc: &Pc) -> bool {
+    let name = running(&mount_table(pc)).map(|(name, _)| name).unwrap_or_default();
+    let words = pc.read("/proc/cmdline").unwrap_or_default();
+    let flags = words.split_whitespace().filter_map(|word| word.strip_prefix("rootflags=")).flat_map(|options| options.split(','));
+    let mut parts = flags.filter_map(|option| option.strip_prefix("subvol=")).map(|part| part.strip_prefix('/').unwrap_or(part));
+    parts.any(|part| usual_name(part).is_some() && part != name)
 }
 
 /// Would this stay as it is, although it has to fit the rest of the system?
@@ -116,6 +120,8 @@ pub struct Mark {
     pub point: String,
     /// When the names changed, in seconds since 1970.
     pub at: i64,
+    /// The same for the change before that one, which counts again when this one is called off.
+    pub was: i64,
     /// Which start of the PC that was in.
     pub boot: String,
     /// The one that came from the restore point was never started.
@@ -128,8 +134,8 @@ pub struct Mark {
 
 impl Mark {
     pub fn text(&self) -> String {
-        let Mark { kept, point, at, boot, fresh, back, entry } = self;
-        format!("kept={kept}\npoint={point}\nat={at}\nboot={boot}\nfresh={}\nback={}\nentry={entry}\n", u8::from(*fresh), u8::from(*back))
+        let Mark { kept, point, at, was, boot, fresh, back, entry } = self;
+        format!("kept={kept}\npoint={point}\nat={at}\nwas={was}\nboot={boot}\nfresh={}\nback={}\nentry={entry}\n", u8::from(*fresh), u8::from(*back))
     }
 
     /// None: that isn't one, so there is no other system.
@@ -138,8 +144,8 @@ impl Mark {
         let kept = value("kept").filter(|name| usual_name(name).is_some())?;
         let text = |name| value(name).unwrap_or_default();
         let is = |name| value(name).is_some_and(|v| v == "1");
-        let at = text("at").parse().unwrap_or(0);
-        Some(Mark { kept, point: text("point"), at, boot: text("boot"), fresh: is("fresh"), back: is("back"), entry: text("entry") })
+        let [at, was] = ["at", "was"].map(|name| text(name).parse().unwrap_or(0));
+        Some(Mark { kept, point: text("point"), at, was, boot: text("boot"), fresh: is("fresh"), back: is("back"), entry: text("entry") })
     }
 }
 
@@ -276,6 +282,7 @@ mod tests {
             kept: "root.before-20261226-013000".into(),
             point: "20261225-120000-auto".into(),
             at: 1_798_248_600,
+            was: 1_798_000_000,
             boot: "b1".into(),
             fresh: true,
             back: true,

@@ -325,7 +325,8 @@ static STARTERS: LazyLock<HashSet<&str>> = LazyLock::new(|| nutshell::window_man
     "cosmic-panel", "cosmic-launcher", "cosmic-app-library", "wingpanel", "hyprland", "waybar", "dbus-daemon", "dbus-broker", "sddm-helper",
     "gdm-session-worker", "gdm-wayland-session", "gdm-x-session", "lightdm", "greetd", "xdg-desktop-portal", "runit", "runsvdir", "runsv", "s6-svscan",
     "s6-supervise", "openrc-run", "openrc-init", "supervise-daemon", "dinit", "x-session-manager", "plasmalogin", "plasmalogin-helper",
-    "lxdm-binary", "lxdm-session", "ly", "slim", "xdm", "xinit", "startx",
+    "lxdm-binary", "lxdm-session", "ly", "slim", "xdm", "xinit", "startx", "startdde", "dde-session", "dde-dock", "dde-shell", "dde-launcher",
+    "ukui-session", "ukui-panel", "ukui-menu",
 ]).collect());
 
 /// No unit that means one program.
@@ -432,8 +433,20 @@ fn flatpak_of(unit: &str) -> Option<String> {
 
 /// They draw the desktop, like the window managers that System Info knows.
 const DESKTOP: [&str; 3] = ["kwin_wayland_wrapper", "hyprland", "Xwayland"];
-const PANELS: [&str; 9] =
-    ["plasmashell", "xfce4-panel", "mate-panel", "lxqt-panel", "budgie-panel", "cosmic-panel", "lxpanel", "wingpanel", "waybar"];
+const PANELS: [&str; 12] = [
+    "plasmashell",
+    "xfce4-panel",
+    "mate-panel",
+    "lxqt-panel",
+    "budgie-panel",
+    "cosmic-panel",
+    "lxpanel",
+    "wingpanel",
+    "waybar",
+    "dde-dock",
+    "dde-shell",
+    "ukui-panel",
+];
 const NETWORK: [&str; 6] = ["NetworkManager", "wpa_supplicant", "iwd", "systemd-resolved", "systemd-networkd", "connman"];
 
 /// A window manager, or the part of a desktop that is one.
@@ -442,7 +455,7 @@ fn draws_windows(name: &str) -> bool {
 }
 
 /// Is it one of these? Linux only keeps 15 letters of a name, and not every program says the rest.
-fn one_of(names: &[&str], name: &str) -> bool {
+pub(crate) fn one_of(names: &[&str], name: &str) -> bool {
     names.iter().any(|n| *n == name || n.get(..15) == Some(name))
 }
 
@@ -548,20 +561,22 @@ fn handle_of(pid: i32) -> io::Result<Option<OwnedFd>> {
     }
 }
 
-/// A process can turn into another program at any time, as a shell does that starts the desktop.
-fn turned_vital(asked: &Task, now: &Task) -> bool {
-    is_vital_program(&now.name) && !is_vital_program(&asked.name)
+/// A process can turn into another program at any time, as a shell does that starts the desktop. Then this says why it stays.
+fn turned_vital(asked: &Task, now: &Task) -> Option<String> {
+    (is_vital_program(&now.name) && !is_vital_program(&asked.name))
+        .then(|| tr!("it has become {name} meanwhile, which holds the system or your session together", name = now.name))
 }
 
-/// Signals exactly this process. Says what went wrong. One that has ended is no mistake.
+/// Signals exactly this process, as it was when somebody was asked about it. Says what went wrong. One that has ended is no mistake.
 pub fn send(pc: &Pc, task: &Task, signal: Signal) -> Result<(), String> {
     if pc.root != Path::new("/") {
-        return Err("a made-up PC has no processes to end".into()); // the numbers would mean real ones
+        let turned = same(pc, task).and_then(|now| turned_vital(task, &now));
+        return Err(turned.unwrap_or_else(|| "a made-up PC has no processes to end".into())); // the numbers would mean real ones
     }
     let sent = handle_of(task.pid).and_then(|handle| {
         let Some(now) = same(pc, task) else { return Ok(()) };
-        if turned_vital(task, &now) {
-            return Err(io::Error::other(tr!("it has become {name} meanwhile, which holds the system or your session together", name = now.name)));
+        if let Some(why) = turned_vital(task, &now) {
+            return Err(io::Error::other(why));
         }
         // SAFETY: only sends a signal: to the handle, which means the process that was just looked at, or right after looking at it
         let code = unsafe {
@@ -650,6 +665,8 @@ pub struct Start {
     pub folder: PathBuf,
     /// The one it had.
     pub unit: String,
+    /// Only its file, without the words behind it: an AppImage doesn't show whether those were options or its own.
+    pub bare: bool,
 }
 
 fn may_run(file: &Path) -> bool {
@@ -665,14 +682,6 @@ fn find_program(name: &OsStr, env: &BTreeMap<OsString, OsString>, folder: &Path)
     std::env::split_paths(&path).map(|f| f.join(name)).find(runs)
 }
 
-/// An AppImage starts from its file again. What was behind its name can be from the AppImage itself, so that is left out.
-pub fn loses_options(pc: &Pc, group: &Group) -> bool {
-    let Some(first) = group.tasks.first().filter(|_| group.flatpak.is_none() && group.snap.is_none()) else { return false };
-    let line = std::fs::read(of_process(pc, first.pid, "cmdline")).unwrap_or_default();
-    let words = line.split(|&b| b == 0).filter(|word| !word.is_empty()).count();
-    how_to_start(pc, group).is_ok_and(|start| start.command.len() < words)
-}
-
 /// Err: why it can't be started again from here.
 pub fn how_to_start(pc: &Pc, group: &Group) -> Result<Start, String> {
     for (by, app) in [("flatpak", &group.flatpak), ("snap", &group.snap)] {
@@ -682,6 +691,7 @@ pub fn how_to_start(pc: &Pc, group: &Group) -> Result<Start, String> {
                 env: pc.env_of_user(),
                 folder: "/".into(),
                 unit: String::new(),
+                bare: false,
             });
         }
     }
@@ -709,9 +719,11 @@ pub fn how_to_start(pc: &Pc, group: &Group) -> Result<Start, String> {
         return Err(unknown());
     }
     let filled = |name: &str| env.get(OsStr::new(name)).filter(|v| !v.is_empty());
+    let mut bare = false;
     if let (Some(file), Some(inside)) = (filled("APPIMAGE"), filled("APPDIR"))
         && exe.starts_with(inside)
     {
+        bare = words.len() > 1;
         words = vec![file.clone()]; // its own files are gone when it has closed
     }
     env.retain(|name, _| !passing(name));
@@ -720,7 +732,7 @@ pub fn how_to_start(pc: &Pc, group: &Group) -> Result<Start, String> {
     let is_script = |word: &OsString| {
         let name = base_name(word.as_bytes());
         let named = |n: &[u8]| String::from_utf8_lossy(n) == first.name;
-        (named(name) || named(&name[..name.len().min(15)])) && may_run(&folder.join(word))
+        (named(name) || named(&name[..name.len().min(15)])) && folder.join(word).is_file() && may_run(&folder.join(word))
     };
     if let Some(at) = (1..words.len().min(3)).find(|&n| is_script(&words[n])) {
         words.drain(..at);
@@ -730,7 +742,7 @@ pub fn how_to_start(pc: &Pc, group: &Group) -> Result<Start, String> {
         return Err(tr!("Its program file isn't there any more, probably after an update. Close it here and start it from the menu."));
     }
     words[0] = program.into();
-    Ok(Start { command: words, env, folder, unit: first.unit.clone() })
+    Ok(Start { command: words, env, folder, unit: first.unit.clone(), bare })
 }
 
 /// Variables that are only true for the program that has them now.
@@ -743,7 +755,7 @@ fn passing(name: &OsStr) -> bool {
 /// This app again, from this file.
 pub fn ourselves(file: &Path, options: &[&str]) -> Start {
     let command = std::iter::once(file.into()).chain(options.iter().map(OsString::from)).collect();
-    Start { command, env: std::env::vars_os().filter(|(name, _)| !passing(name)).collect(), folder: "/".into(), unit: String::new() }
+    Start { command, env: std::env::vars_os().filter(|(name, _)| !passing(name)).collect(), folder: "/".into(), unit: String::new(), bare: false }
 }
 
 /// A name for the new unit that means the same app.
@@ -890,7 +902,7 @@ fn act_within(pc: &Pc, what: What, group: &Group, only: Option<&Task>, admin: &m
     let mut known: HashSet<Id> = chosen.iter().map(Task::id).collect();
     let mut signal = |t: &Task, signal: Signal| {
         if t.uid == Some(pc.uid) || pc.uid == 0 {
-            return send(pc, t, signal);
+            return send(pc, chosen.iter().find(|asked| asked.id() == t.id()).unwrap_or(t), signal);
         }
         let (code, said) = admin(&format!("process {} {} {}", signal.as_str().trim_start_matches("SIG"), t.pid, t.started));
         if code == 0 { Ok(()) } else { Err(said) }
@@ -936,12 +948,10 @@ fn act_on_own_unit(pc: &Pc, what: What, unit: &str, title: &str, done: String) -
     }
     let verb = if what == What::Restart { "restart" } else { "stop" };
     let (code, _) = pc.run_for(100.0, ["systemctl", "--user", verb, "--", unit]);
-    if code == 0 && what == What::Close {
-        services::came_back(pc, unit, true, title).unwrap_or(done)
-    } else if code == 0 {
-        done
-    } else {
-        tr!("{title} didn't react as it should. Look in the list whether it runs.", title)
+    match code {
+        0 if what == What::Restart => services::settle(pc, unit, true, title, services::Do::Restart),
+        0 => services::came_back(pc, unit, true, title).unwrap_or(done),
+        _ => tr!("{title} didn't react as it should. Look in the list whether it runs.", title),
     }
 }
 
@@ -1255,7 +1265,16 @@ mod tests {
         assert_eq!((&before.name[..], &name("bash").name[..]), ("bash", "bash"));
         let after = name("sway");
         assert_eq!((&after.name[..], after.id()), ("sway", before.id()));
-        assert!(turned_vital(&before, &Task { name: "systemd".into(), ..after.clone() }) && !turned_vital(&before, &before));
+        assert!(turned_vital(&before, &Task { name: "systemd".into(), ..after.clone() }).is_some() && turned_vital(&before, &before).is_none());
+        // the name counts that it had when the question was asked
+        let group = Group::new(Key::Process(before.id()), Kind::Apps, "bash", vec![before.clone()]);
+        name("systemd");
+        for only in [None, Some(&before)] {
+            for what in [What::Close, What::Force] {
+                let said = acted(&pc, what, &group, only, (0, "")).0;
+                assert!(said.contains("has become systemd meanwhile"), "{said}");
+            }
+        }
     }
 
     #[test]
@@ -1367,6 +1386,7 @@ mod tests {
             env: std::env::vars_os().collect(),
             folder: "/".into(),
             unit: String::new(),
+            bare: false,
         };
         assert!(!start_and_look(&pc, how(&["/bin/false"])).unwrap());
         assert!(start_and_look(&pc, how(&["/bin/sleep", "8"])).unwrap());
@@ -1521,7 +1541,8 @@ mod tests {
         for name in ["a tool", "a tool with a long name"] {
             let script = folder.path().join(name);
             executable(&script, "#!/bin/bash -e\nsleep 5; :\n");
-            assert_eq!(how(Command::new(&script).arg("word")).command, [script.as_os_str(), OsStr::new("word")], "{name}");
+            let again = how(Command::new(&script).arg("word"));
+            assert_eq!((again.command, again.bare), (vec![script.clone().into(), "word".into()], false), "{name}");
             assert_eq!(how(Command::new("bash").arg(&script).arg("word")).command[1..], [script.as_os_str(), OsStr::new("word")]);
         }
     }
@@ -1534,22 +1555,7 @@ mod tests {
         std::fs::copy("/bin/sleep", &program).unwrap();
         executable(&file, "#!/bin/sh\n");
         let how = how(Command::new(&program).arg("60").env_clear().env("PATH", "/usr/bin").env("APPIMAGE", &file).env("APPDIR", folder.path()));
-        assert_eq!((how.command, how.env.contains_key(OsStr::new("APPDIR"))), (vec![file.into()], false));
-    }
-
-    #[test]
-    fn an_appimage_that_loses_its_options_says_so() {
-        let folder = TempDir::new().unwrap();
-        let (program, file) = (folder.path().join("tool"), folder.path().join("Tool.AppImage"));
-        std::fs::copy("/bin/sleep", &program).unwrap();
-        executable(&file, "#!/bin/sh\n");
-        let loses = |command: &mut Command| {
-            let p = Running::of(command);
-            let t = not_in_a_terminal(p.task());
-            loses_options(&Pc::real(), &Group::new(Key::Process(t.id()), Kind::Apps, "tool", vec![t]))
-        };
-        assert!(loses(Command::new(&program).arg("60").env("APPIMAGE", &file).env("APPDIR", folder.path())));
-        assert!(!loses(Command::new(&program).arg("60").env_remove("APPIMAGE")));
+        assert_eq!((how.command, how.bare, how.env.contains_key(OsStr::new("APPDIR"))), (vec![file.into()], true, false));
     }
 
     #[test]
@@ -1559,7 +1565,13 @@ mod tests {
         let words = ["sh".to_string(), "-c".into(), format!("echo $$ $PPID >{}; sleep 1", file.display())];
         start(
             &pc,
-            &Start { command: words.map(OsString::from).to_vec(), env: std::env::vars_os().collect(), folder: "/".into(), unit: String::new() },
+            &Start {
+                command: words.map(OsString::from).to_vec(),
+                env: std::env::vars_os().collect(),
+                folder: "/".into(),
+                unit: String::new(),
+                bare: false,
+            },
         )
         .unwrap();
         wait(700);
@@ -1692,6 +1704,12 @@ mod tests {
         assert_eq!(acted(&pc, What::Restart, &group, None, (0, "")), ("x was restarted.".into(), vec![]));
         assert!(acted(&pc, What::Close, &group, None, (0, "")).0.contains("didn't react"));
         assert!(!needs_admin(&pc, &group, None));
+        // systemd says yes to one that fails right after that
+        let broken = pc.clone().programs(&[
+            ("systemctl --user show", 0, "Id=x.service\nActiveState=failed\nSubState=failed\nResult=exit-code\nExecMainStatus=1"),
+            ("systemctl --user restart -- x.service", 0, ""),
+        ]);
+        assert!(acted(&broken, What::Restart, &group, None, (0, "")).0.starts_with("x was restarted, but it failed at once."));
     }
 
     #[test]

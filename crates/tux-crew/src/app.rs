@@ -2,7 +2,7 @@
 //! The window as a whole: the header, the menu on the left, the page, and the live output below it.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crew::admin::Admin;
 use crew::desk::{self, Desk};
@@ -61,8 +61,32 @@ pub struct App {
     pub left: bool,
     /// The version that was put in the place of this one opens when this window is closed.
     pub again: bool,
-    /// When the desktop was asked for its look the last time.
-    followed: Option<Instant>,
+    /// When the desktop was asked for its look the last time, and whether it can have another one since then.
+    followed: f64,
+    follows: bool,
+    /// What had the keyboard when Enter or the space bar was pressed.
+    pressed_on: Option<egui::Id>,
+    /// The time of the last frame, and when it was noticed.
+    drawn: (f64, f64),
+}
+
+const QUESTION: &str = "height of the question";
+/// So long nothing is looked at again.
+const PAUSE: Duration = Duration::from_secs(3);
+
+/// Is it too early to look again? before: the time of the last look, from now. Another frame takes the place of one that was asked for, so
+/// each asks again.
+fn wait(ctx: &Context, before: f64) -> bool {
+    let left = PAUSE.as_secs_f64() + before;
+    if left > 0.0 {
+        ctx.request_repaint_after(Duration::from_secs_f64(left));
+    }
+    left > 0.0
+}
+
+/// How high the question below the live output was in the last frame.
+fn question_room(ui: &Ui) -> f32 {
+    ui.data(|d| d.get_temp::<f32>(egui::Id::unique(QUESTION))).unwrap_or(worn(ui).line * 2.0)
 }
 
 /// Copies what is chosen in the live output, or all of it, and says for a moment that it did.
@@ -111,7 +135,10 @@ impl App {
             brought: None,
             under_sheets: vec![],
             permission: None,
-            followed: None,
+            followed: -1000.0,
+            follows: false,
+            drawn: (0.0, 0.0),
+            pressed_on: None,
         };
         app.dress(ctx);
         app
@@ -211,12 +238,28 @@ impl App {
 
     /// The desktop may have other colours or fonts now, such as the dark ones in the evening.
     pub fn follow(&mut self) {
-        let b = &mut self.bridge;
-        if self.followed.is_some_and(|at| at.elapsed() < Duration::from_secs(3)) {
+        self.follows = true;
+        self.bridge.hand.ctx().request_repaint();
+    }
+
+    /// The time of egui. It stands still while nobody sees the window, so what went by since the last frame is added.
+    fn now(&mut self, ctx: &Context) -> f64 {
+        let (time, steady) = (ctx.input(|i| i.time), self.bridge.pc.steady());
+        if time != self.drawn.0 {
+            self.drawn = (time, steady);
+        }
+        time + steady - self.drawn.1
+    }
+
+    /// Asks the desktop for its look. It often says several times that something was changed, so it isn't asked each time, but always once more
+    /// after the last one.
+    fn look_at_the_desktop(&mut self, ctx: &Context) {
+        let now = self.now(ctx);
+        if !self.follows || wait(ctx, self.followed - now) {
             return;
         }
-        self.followed = Some(Instant::now());
-        b.quietly(
+        (self.follows, self.followed) = (false, now);
+        self.bridge.quietly(
             |work| desk::ask(&work.pc, true),
             |app, found| {
                 if let Ok(found) = found
@@ -265,15 +308,16 @@ impl App {
                 self.follow(); // it wasn't needed until now
             }
         }
+        self.look_at_the_desktop(ctx);
         self.look_for_left_over(ctx);
     }
 
     /// A step that an earlier window started can still be running, because installations always finish.
     fn look_for_left_over(&mut self, ctx: &Context) {
-        let now = ctx.input(|i| i.time);
+        let now = self.now(ctx);
         let changing = self.bridge.job.as_ref().is_some_and(|j| j.changing);
         // at the start, and again and again while there is one
-        if changing || (self.notice.is_empty() && self.noticed >= 0.0) || now - self.noticed < 3.0 {
+        if changing || (self.notice.is_empty() && self.noticed >= 0.0) || wait(ctx, self.noticed - now) {
             return;
         }
         self.noticed = now;
@@ -286,7 +330,7 @@ impl App {
             )
         });
         if !self.notice.is_empty() {
-            ctx.request_repaint_after(Duration::from_secs(3));
+            ctx.request_repaint_after(PAUSE);
         }
     }
 
@@ -295,6 +339,7 @@ impl App {
         let before = self.menu.page();
         let page = self.pages.turn_to(name);
         self.peeks = false;
+        self.search.clear(); // the list of what was found would be in front of the page
         self.menu.go_to(&self.bridge.settings, page);
         self.turned(before);
     }
@@ -351,6 +396,20 @@ impl App {
         }
     }
 
+    /// A key that is held doesn't press what has the keyboard only since then, such as what the search has found.
+    fn ignore_held(&mut self, ui: &Ui) {
+        let focused = ui.memory(|m| m.focused());
+        ui.input_mut(|i| {
+            i.events.retain(|event| {
+                let Event::Key { key: Key::Enter | Key::Space, pressed: true, repeat, .. } = event else { return true };
+                if !repeat {
+                    self.pressed_on = focused;
+                }
+                self.pressed_on == focused
+            });
+        });
+    }
+
     /// The search from anywhere, and from page to page.
     fn keys(&mut self, ui: &Ui) {
         if self.bridge.prompt.is_open() || !self.sheets.is_empty() {
@@ -374,6 +433,7 @@ impl App {
             return;
         };
         let before = self.menu.page();
+        self.search.clear();
         self.menu.step(&self.bridge.settings, by);
         self.turned(before);
     }
@@ -396,6 +456,7 @@ impl App {
     pub fn draw(&mut self, ui: &mut Ui) {
         let look = worn(ui);
         ui.ctx().accesskit_node_builder(egui::accesskit_root_id(), |node| node.set_label(names::NAME));
+        self.ignore_held(ui);
         self.keys(ui);
         let own_frame = frame::wanted(&self.bridge.system.desktop, self.bridge.frames);
         if own_frame {
@@ -447,6 +508,9 @@ impl App {
             },
         );
         self.turned(before);
+        if self.menu.page() != before {
+            self.search.clear(); // also with the arrow keys
+        }
         let inner = Margin { left: 4, right: 12 + edge, top: 8, bottom: 8 + edge };
         CentralPanel::default().frame(bare.inner_margin(inner)).show(ui, |ui| self.draw_middle(ui));
         if own_frame {
@@ -511,6 +575,9 @@ impl App {
         let room = all.height() - gap;
         // in a low window there isn't room for the smallest of both: then the page gives way
         let high = if low.shown { (room * low.share).min((room - look.px(90.0)).max(bar)).max((bar + 90.0).min(room)) } else { bar };
+        // and as long as there is a question, nothing else can be used
+        let asked = if low.shown && self.bridge.prompt.is_open() { bar + question_room(ui) + look.line * 3.0 + 16.0 } else { 0.0 };
+        let high = high.max(asked.min(room));
         let split = all.bottom() - high;
         let upper = Rect::from_min_max(all.min, pos2(all.right(), split - gap));
         let lower = Rect::from_min_max(pos2(all.left(), split), all.max);
@@ -600,11 +667,10 @@ impl App {
         }
         ui.add_space(4.0);
         // the question stands below it, and takes the room that it needs
-        let id = ui.scope_id().with("question");
         let mut said = None;
-        let needed = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(look.line * 2.0);
+        let needed = question_room(ui);
         let room = ui.available_rect_before_wrap();
-        let asks = if b.prompt.is_open() { needed.min(room.height() - look.line * 3.0) + 6.0 } else { 0.0 };
+        let asks = if b.prompt.is_open() { (needed + 6.0).min(room.height()) } else { 0.0 };
         let view = Rect::from_min_max(room.min, pos2(room.right(), room.bottom() - asks));
         ui.scope_builder(UiBuilder::new().max_rect(view), |ui| b.out.show(ui, b.prompt.is_open()));
         let below = Rect::from_min_max(pos2(room.left(), view.bottom() + 4.0), room.max);
@@ -627,7 +693,7 @@ impl App {
         if b.prompt.is_open() {
             let high = shown.response.rect.height();
             if (high - needed).abs() > 0.5 {
-                ui.data_mut(|d| d.insert_temp(id, high));
+                ui.data_mut(|d| d.insert_temp(egui::Id::unique(QUESTION), high));
                 ui.ctx().request_discard("the question needs another height");
             }
         }

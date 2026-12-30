@@ -3,10 +3,14 @@
 
 mod common;
 
+use egui::accesskit::{Role, Toggled};
+use egui_kittest::kittest::{NodeT, Queryable};
+
 use common::{Rig, rig, rig_with};
 use crew::gametools::ask::PAGES;
 use crew::steam::library::{Shelf, look};
-use crew::steam::samples::{ANN, GitHub, HOME, Packed, archive_of, furnish, good, process};
+use crew::steam::ratings::Tier;
+use crew::steam::samples::{ANN, GitHub, HOME, NEWER, Packed, archive_of, furnish, good, process, scoped};
 
 fn page() -> Rig {
     page_with(|pc| pc, 1120.0, 900.0)
@@ -247,6 +251,96 @@ fn another_version_of_proton() {
     rig.answer("n");
 }
 
+/// What stands in a field of the form.
+fn filled(rig: &Rig, name: &str) -> String {
+    rig.window.query_by_label(name).and_then(|field| field.value()).unwrap_or_else(|| panic!("{name}"))
+}
+
+#[test]
+fn gamescope_for_one_game_and_for_all() {
+    let web = GitHub::default();
+    web.rate(1_091_500, "platinum", 345);
+    web.rate(440, "gold", 123);
+    let mut rig = page_with(|pc| scoped(web.asked_by(pc), NEWER), 1120.0, 1100.0);
+    rig.press(RATINGS);
+    rig.until_sees("No reports");
+    rig.picture("gaming-ratings");
+    rig.press("Hats");
+    rig.press("Gamescope…");
+    rig.picture("gamescope");
+    // the size of the display is there already, and only a filter that sharpens has a sharpness
+    assert!(filled(&rig, "Size on the display") == "2560x1440" && !rig.sees("Sharpness"));
+    rig.write("Size of the game", "1080p");
+    rig.press("Go on…");
+    assert!(rig.sees("Sizes are written as width x height, such as 2560x1440."));
+    rig.write("Size of the game", "1920x1080");
+    rig.write("Frames per second at most", "120");
+    rig.take("Filter", "FSR");
+    rig.write("Sharpness", "5");
+    rig.press("Keep the mouse in the game");
+    rig.press("Numbers of MangoHud");
+    rig.press("Go on…");
+    assert!(rig.sees("need the program mangoapp, and it isn't installed"));
+    rig.press("Numbers of MangoHud");
+    rig.press("Go on…");
+    yes(&mut rig, "Change the launch options of 1 game?");
+    let line = "gamescope -W 2560 -H 1440 -w 1920 -h 1080 -r 120 -o 120 -f -F fsr --sharpness 5 --force-grab-cursor -- %command% -novid";
+    assert!(all(&rig).contains(&format!("Hats: {line}, ")), "{:?}", all(&rig));
+    assert!(!rig.buttons().contains(&"Go on…".to_string())); // done, so the form is gone
+
+    // it knows what the game has
+    rig.press("Gamescope…");
+    for (name, value) in [("Size of the game", "1920x1080"), ("Frames per second at most", "120"), ("Sharpness", "5")] {
+        assert_eq!(filled(&rig, name), value, "{name}");
+    }
+    rig.press("Cancel");
+    // games that have something else start with nothing but the size
+    rig.press("Tick all");
+    rig.press("Gamescope…");
+    assert!(filled(&rig, "Size of the game").is_empty() && !rig.sees("Sharpness"));
+    rig.take("What to do", "Start them without it");
+    assert!(!rig.sees("Size of the game") && !rig.sees("Other options"));
+    rig.press("Go on…");
+    yes(&mut rig, "Change the launch options of 1 game?");
+    assert!(all(&rig).contains(&"Hats: -novid, ".to_string()), "{:?}", all(&rig));
+    rig.press("Gamescope…");
+    rig.take("What to do", "Start them without it");
+    rig.press("Go on…");
+    assert!(rig.sees("None of the ticked games starts with gamescope."));
+}
+
+/// A game wouldn't start any more with a program that isn't there. Taking it away again still works.
+#[test]
+fn without_gamescope() {
+    let mut rig = page_with(
+        |pc| {
+            let file = format!("{HOME}/userdata/{ANN}/config/localconfig.vdf");
+            let text = pc.read(&file).unwrap().replace("-novid", "gamescope -f -- %command%");
+            pc.put(&file, text);
+            pc
+        },
+        1120.0,
+        1000.0,
+    );
+    rig.press("Neon Town");
+    rig.press("Gamescope…");
+    let said = |rig: &Rig| {
+        let how = "gamescope isn't installed. How to get it: sudo dnf install gamescope";
+        rig.window.query_all_by(|n| n.value().is_some_and(|words| words.contains(how))).count()
+    };
+    assert_eq!(said(&rig), 1);
+    rig.press("Go on…");
+    assert!(said(&rig) == 2 && !rig.output().contains("Change the launch options"));
+    rig.press("Cancel");
+    rig.press("Neon Town");
+    rig.press("Hats");
+    rig.press("Gamescope…"); // it offers what is possible
+    assert!(!rig.sees("Size of the game"));
+    rig.press("Go on…");
+    yes(&mut rig, "Change the launch options of 1 game?");
+    assert!(all(&rig).contains(&"Hats: , ".to_string()), "{:?}", all(&rig));
+}
+
 #[test]
 fn only_the_shown_ones_are_ticked_together() {
     let mut rig = page();
@@ -429,4 +523,63 @@ fn it_has_room_in_every_window() {
     rig.press("Cancel");
     rig.take("Get a compatibility tool", "SteamTinkerLaunch (for Steam)");
     rig.picture("gaming-tool");
+}
+
+const RATINGS: &str = "Show ratings from ProtonDB";
+
+/// Has a game with this name such a rating beside it?
+fn rating(rig: &Rig, game: &str) -> Option<String> {
+    let place = rig.place_of(&format!("Open the page of {game} on ProtonDB"));
+    let mut all = rig.window.query_all_by(|n| n.value().is_some_and(|word| Tier::ALL.iter().any(|tier| tier.word() == word)));
+    all.find(|one| one.rect().y_range().intersects(place.y_range())).and_then(|one| one.value())
+}
+
+fn ticked(rig: &Rig, name: &str) -> bool {
+    rig.window.get_by_role_and_label(Role::CheckBox, name).accesskit_node().toggled() == Some(Toggled::True)
+}
+
+#[test]
+fn the_ratings_of_protondb() {
+    let web = GitHub::default();
+    web.rate(440, "gold", 123);
+    web.rate(570, "pending", 1);
+    let mut rig = page_with(|pc| web.asked_by(pc), 1120.0, 900.0);
+    // nobody has turned it on, so the website hears nothing
+    assert!(web.asked.lock().unwrap().is_empty() && !ticked(&rig, RATINGS));
+    assert_eq!(rating(&rig, "Hats"), None);
+    rig.press("Open the page of Hats on ProtonDB");
+    assert_eq!(rig.app().bridge.opened, ["https://www.protondb.com/app/440"]);
+    // it doesn't know what was added by hand
+    assert!(rig.sees("My Emulator") && !rig.buttons().iter().any(|name| name.contains("My Emulator on")));
+
+    rig.press(RATINGS);
+    rig.until_sees("No reports");
+    assert!(ticked(&rig, RATINGS));
+    let all = ["Hats", "Arena", "Neon Town"].map(|game| rating(&rig, game));
+    assert_eq!(all, ["Gold", "Not rated yet", "No reports"].map(|word| Some(word.to_string())));
+    assert_eq!(web.asked.lock().unwrap().len(), 3);
+
+    // they are kept, and Rescan only asks again after an hour
+    rig.press("Rescan");
+    ready(&mut rig);
+    rig.app().go_to("SETTINGS");
+    rig.frames(3);
+    rig.app().go_to("GAMING");
+    ready(&mut rig);
+    assert_eq!((rating(&rig, "Hats").as_deref(), web.asked.lock().unwrap().len()), (Some("Gold"), 3));
+
+    let file = rig.pc.home.join(".local/share/tux-crew/protondb.json");
+    assert!(file.exists());
+    rig.press(RATINGS);
+    assert_eq!((rating(&rig, "Hats"), file.exists()), (None, false));
+}
+
+#[test]
+fn protondb_cannot_be_reached() {
+    let mut rig = page_with(|pc| pc.with_env(PAGES, "http://127.0.0.1:1").with_env("no_proxy", "*"), 1120.0, 900.0);
+    rig.press(RATINGS);
+    rig.until_sees("The service couldn't be reached. Is this PC online?");
+    assert_eq!(rating(&rig, "Hats"), None);
+    // the rest of the page goes on
+    assert!(rig.can_use("Rescan") && rig.can_use("Tick all"));
 }

@@ -317,6 +317,20 @@ fn nothing_due_and_nothing_said() {
     assert!(!rig.pc().home.join("Documents").exists());
 }
 
+/// It was started for one time only, and the usual system goes on with the schedule.
+#[test]
+fn nothing_runs_in_the_system_that_was_kept() {
+    let rig = Rig::new();
+    rig.plan(9.0, &["good", "upgrade"]);
+    rig.pc().put("/proc/self/mountinfo", "20 1 0:30 /root.before-20261226-013000 / rw - btrfs /dev/sda3 rw\n");
+    fs::write(now_file(rig.pc()), "").unwrap();
+    rig.go();
+    assert!(rig.ran().is_empty() && rig.runs().is_empty() && rig.bench.notes().is_empty() && !now_file(rig.pc()).exists());
+    rig.pc().put("/proc/self/mountinfo", "");
+    rig.wait(&mut []);
+    assert_eq!(rig.ran(), ["good"]);
+}
+
 #[test]
 fn a_missed_run_happens_once() {
     use std::os::unix::fs::PermissionsExt;

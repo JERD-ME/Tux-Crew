@@ -13,6 +13,9 @@ use crate::pc::Pc;
 use crate::step::{self, Fix};
 use crate::tr;
 
+/// The encrypted drives that are unlocked.
+pub const CRYPTTAB: &str = "/etc/crypttab";
+
 /// A line of one of the two files in words: what, where, and how.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Row {
@@ -72,7 +75,7 @@ pub fn rows(pc: &Pc, blocks: &[Block]) -> Vec<Row> {
             locked: false,
         });
     }
-    for line in pc.read("/etc/crypttab").unwrap_or_default().lines().filter(|line| !line.trim_start().starts_with('#')) {
+    for line in pc.read(CRYPTTAB).unwrap_or_default().lines().filter(|line| !line.trim_start().starts_with('#')) {
         let words: Vec<&str> = line.split_whitespace().collect();
         let [name, what, rest @ ..] = &words[..] else { continue };
         let gone = !is_there(pc, what) && !rest.iter().any(|o| o.contains("nofail") || o.contains("noauto"));
@@ -278,9 +281,17 @@ pub fn off(line: &Line) -> Fix {
     step(format!("off {}", word(&line.text)), tr!("Don't mount {place} at the start any more", place = line.place), note)
 }
 
-pub fn on(line: &Line) -> Fix {
+pub fn on(pc: &Pc, line: &Line) -> Fix {
     let note = tr!("It is tried out right now. If it doesn't work, the line stays turned off.");
-    step(format!("on {}", word(&line.text)), tr!("Mount {place} at each start again", place = line.place), vec![note])
+    let mut new = Line { place: real(pc, &line.place), ..line.clone() };
+    let action = if new.place == line.place {
+        format!("on {}", word(&line.text))
+    } else {
+        // nothing is mounted through a link, so it gets the place that the link leads to
+        new.options += if new.is_safe() { "" } else { ",nofail" };
+        format!("change {} {}", word(&line.text), word(&new.written()))
+    };
+    step(action, tr!("Mount {place} at each start again", place = line.place), vec![note])
 }
 
 pub fn remove(line: &Line) -> Fix {
@@ -397,7 +408,7 @@ mod tests {
         assert_eq!((line(&fix, 2), line(&fix, 3)), (data.text.clone(), format!("UUID=99 /data\\040two ext4 defaults,{SAFE} 0 2")));
         assert!(change(&pc, &data, "/data two", "defaults").unwrap_err().contains("already"));
         assert!(change(&pc, &x, "/mnt/x", "defaults").unwrap_err().contains("nofail has to stay"));
-        for (fix, word) in [(off(&x), "off"), (on(&x), "on"), (remove(&x), "remove")] {
+        for (fix, word) in [(off(&x), "off"), (on(&pc, &x), "on"), (remove(&x), "remove")] {
             assert_eq!((fix.id.split(' ').nth(1).unwrap(), line(&fix, 2)), (word, x.text.clone()));
         }
         // where /mnt is only a link
@@ -405,5 +416,7 @@ mod tests {
         std::fs::create_dir_all(pc.path("/var/mnt")).unwrap();
         link(&pc, "var/mnt", "/mnt");
         assert_eq!(place(&pc, &of(&all, "/dev/sdb1")), "/var/mnt/My-Games");
+        let fix = on(&pc, &x);
+        assert!(fix.id.starts_with("fstab change ") && line(&fix, 3).contains(" /var/mnt/x "), "{}", line(&fix, 3));
     }
 }

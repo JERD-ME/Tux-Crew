@@ -5,7 +5,7 @@
 //! 2.5 seconds. The device .3 has none.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, UdpSocket};
 use std::time::Duration;
 
 use crew::netscan::{self, Here, How, Known};
@@ -80,7 +80,7 @@ pub fn run(b: &mut Bench) {
     let (code, words, _) = go(b, "nobody there, looked at anyway", netscan::ports(Scan { silent: true, ..scan("10.77.0.9", "80") }, &known));
     b.expect("nobody there, looked at anyway", (code, words.as_str()) == (0, "Nothing answered there"), (code, &words));
     let (code, words, _) = go(b, "an unknown name", netscan::ports(scan("nosuch.lan", "few"), &known));
-    b.expect("an unknown name", (code, words.as_str()) == (ended::FAILED, "Nobody knows the name nosuch.lan"), (code, &words));
+    b.expect("an unknown name", (code, words.as_str()) == (ended::FAILED, "Nobody knows an IPv4 address for nosuch.lan"), (code, &words));
 
     for (host, port, how, wanted) in [
         ("10.77.0.2", "80", How::Tcp, "Port 80 of 10.77.0.2 is open"),
@@ -139,6 +139,21 @@ pub fn talks(b: &mut Bench) {
         let came = ends.iter().filter(|(code, _, out)| *code == 0 && out.contains(wanted)).count();
         b.expect(&format!("{what} answers each time"), came == tries, format!("{came} of {tries}, {:?}", ends[0].1));
     }
+
+    let waits = netscan::listen("5001", true, "127.0.0.0/8").expect("a step");
+    let stopper = waits.stop.clone().expect("it can be stopped");
+    let pc = b.pc.clone();
+    let caller = std::thread::spawn(move || {
+        let sends = UdpSocket::bind("127.0.0.1:0").expect("a way out");
+        for _ in 0..15 {
+            pc.sleep(0.2);
+            let _ = sends.send_to(b"good night\n", "127.0.0.1:5001");
+        }
+        stopper.stop();
+    });
+    let (code, _, out) = go(b, "wait for others over UDP", Ok(waits));
+    let _ = caller.join();
+    b.expect("it shows what comes over UDP, until it is stopped", code == ended::STOPPED && out.contains("good night"), (code, &out));
 
     let waits = netscan::listen("5000", false, "127.0.0.0/8").expect("a step");
     let stopper = waits.stop.clone().expect("it can be stopped");

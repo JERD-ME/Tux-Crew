@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::pc::Pc;
 use crate::sources::{self, Source, Tool};
 use crate::system::Pm;
-use crate::{codecs, tr};
+use crate::{codecs, support, tr};
 
 /// Bytes of a key.
 const KEY: u64 = 200_000;
@@ -33,12 +33,14 @@ pub enum Why {
     Extra,
     /// Its address names the version of the system, and here is another one.
     Version,
-    /// Somebody has written into its file what may come from there.
+    /// Somebody has set what may come from there.
     Limits,
+    /// It isn't a source, but a file of them that only the administrator can read.
+    Closed,
     Other,
 }
 
-const WHYS: [(Why, &str); 8] = [
+const WHYS: [(Why, &str); 9] = [
     (Why::Password, "password"),
     (Why::Key, "key"),
     (Why::Address, "address"),
@@ -46,6 +48,7 @@ const WHYS: [(Why, &str); 8] = [
     (Why::Extra, "extra"),
     (Why::Version, "version"),
     (Why::Limits, "limits"),
+    (Why::Closed, "closed"),
     (Why::Other, "other"),
 ];
 
@@ -58,7 +61,8 @@ impl Why {
             Why::Unsigned => tr!("its packages aren't signed, so nobody can check them"),
             Why::Extra => tr!("it belongs to the distribution, which doesn't turn it on by itself"),
             Why::Version => tr!("its address is for another version of the system"),
-            Why::Limits => tr!("its file says which packages may come from there, or before which others, and this list doesn't keep that"),
+            Why::Limits => tr!("its settings say which packages may come from there, or before which others, and this list doesn't keep that"),
+            Why::Closed => tr!("only the administrator could read it"),
             Why::Other => tr!("the app doesn't know how"),
         }
     }
@@ -73,6 +77,17 @@ pub struct Place {
     /// What the admin helper is told besides its ID and its name, or the name of a collection that it knows.
     pub how: Result<Vec<String>, Why>,
 }
+
+/// An ID that the admin helper takes, too. The package managers allow others, such as "Packman Repository".
+fn plain(id: &str) -> String {
+    let fits = |c: char| c.is_ascii_alphanumeric() || "._:@+~-".contains(c);
+    let id: String = id.chars().take(90).map(|c| if fits(c) { c } else { '-' }).collect();
+    let odd = !id.starts_with(|c: char| c.is_ascii_alphanumeric()) || id.bytes().all(|b| b.is_ascii_digit()) || id == "main";
+    if odd { format!("source-{}", id.trim_start_matches(|c: char| !c.is_ascii_alphanumeric())) } else { id }
+}
+
+/// Bytes of a name that the admin helper takes.
+const LONGEST_NAME: usize = 200;
 
 const TOOLS: [Tool; 5] = [Tool::Dnf, Tool::Zypper, Tool::Apt, Tool::Pacman, Tool::Flatpak];
 
@@ -97,7 +112,7 @@ impl Place {
             }
             None => Err(WHYS.iter().find(|(_, word)| all["by hand"] == *word).map_or(Why::Other, |(why, _)| *why)),
         };
-        let id = text("id").filter(|id| !id.is_empty() && !id.contains(char::is_whitespace))?;
+        let id = text("id").filter(|id| !id.is_empty()).map(|id| plain(&id))?;
         Some(Place { tool, name: text("name").filter(|name| !name.is_empty()).unwrap_or_else(|| id.clone()), address: text("address")?, id, how })
     }
 
@@ -117,6 +132,12 @@ impl Place {
         self.how.iter().flatten().any(|word| word.starts_with("keytext="))
     }
 
+    /// For apt: which parts of what is at the address, as they stand behind it in a file.
+    pub fn parts(&self) -> Vec<&str> {
+        let of = |what: &'static str| self.how.iter().flatten().filter_map(move |word| word.strip_prefix(what)).flat_map(|all| all.split(','));
+        of("suites=").chain(of("parts=")).collect()
+    }
+
     /// The addresses of its keys. A key that came along in the file has none.
     pub fn keys(&self) -> Vec<&str> {
         self.how.iter().flatten().filter_map(|word| word.strip_prefix("key=")).collect()
@@ -127,7 +148,10 @@ impl Place {
         let words = self.how.as_ref().ok()?;
         Some(match self.collection() {
             Some(collection) => format!("add-source {}", collection.word()),
-            None => format!("add-source {} id={} name={} {}", self.tool.word(), self.id, base64::encode(self.name.as_bytes()), words.join(" ")),
+            None => {
+                let name = &self.name[..self.name.floor_char_boundary(LONGEST_NAME)];
+                format!("add-source {} id={} name={} {}", self.tool.word(), self.id, base64::encode(name.as_bytes()), words.join(" "))
+            }
         })
     }
 
@@ -143,19 +167,26 @@ impl Place {
         let words =
             |what: &str| self.how.iter().flatten().filter_map(|word| word.strip_prefix(what)).flat_map(|all| all.split(',')).collect::<Vec<_>>();
         match self.tool {
-            Tool::Apt if self.how == Err(Why::Extra) => here.iter().any(|suite| suite.ends_with(BACKPORTS)),
+            Tool::Apt if self.how == Err(Why::Extra) => {
+                let mut wanted = self.name.split_whitespace().filter_map(extra).peekable();
+                wanted.peek().is_some() && wanted.all(|kind| here.iter().any(|suite| extra(suite) == Some(kind)))
+            }
             Tool::Apt => {
                 !self.address.is_empty()
                     && other.address == self.address
                     && [words("suites="), words("parts=")].concat().iter().all(|word| here.contains(word))
             }
-            _ => other.id == self.id || !self.address.is_empty() && other.address == self.address,
+            _ => plain(&other.id) == self.id || !self.address.is_empty() && other.address == self.address,
         }
     }
 
     /// For another version of the system and another kind of processor.
     pub fn moved(mut self, old: &Home, new: &Home) -> Place {
-        if self.how.is_ok() && self.collection().is_none() && self.tool != Tool::Apt && is_for(self.target(), &old.version, &new.version) {
+        let (address, is_apt) = (self.target(), self.tool == Tool::Apt);
+        // for apt, a part of the version says nothing: "node_24.x" isn't for Ubuntu 24.04
+        let named = |home: &Home| names(address, &home.version) || names(address, home.base());
+        let other = if is_apt { named(old) && !named(new) } else { is_for(address, &old.version, &new.version) };
+        if self.how.is_ok() && self.collection().is_none() && old.version != new.version && !new.version.is_empty() && other {
             self.how = Err(Why::Version);
         }
         let suite = |suite: &str| match suite.strip_prefix(&old.codename) {
@@ -172,25 +203,48 @@ impl Place {
                 *word = format!("arch={}", all.split(',').map(own).collect::<Vec<_>>().join(","));
             }
         }
+        // such as "https://apt.llvm.org/bookworm/ llvm-toolchain-bookworm-19"
+        let words = self.how.iter().flatten().filter(|word| word.starts_with("uri=") || word.starts_with("suites="));
+        if is_apt && !new.codename.is_empty() && old.codename != new.codename && words.into_iter().any(|word| has_word(word, &old.codename)) {
+            self.how = Err(Why::Version);
+        }
         self
     }
 }
 
-const BACKPORTS: &str = "-backports";
+/// Which part of the servers of Debian and Ubuntu it is, if it is one that is only there because somebody wanted it. The rest of the name changes
+/// with the version.
+fn extra(suite: &str) -> Option<&'static str> {
+    const ENDS: [&str; 4] = ["-backports", "-backports-sloppy", "-proposed", "-proposed-updates"];
+    const WHOLE: [(&str, &str); 5] =
+        [("sid", "sid"), ("unstable", "sid"), ("testing", "testing"), ("experimental", "experimental"), ("rc-buggy", "experimental")];
+    let end = ENDS.into_iter().find(|end| suite.ends_with(end));
+    end.or_else(|| WHOLE.iter().find(|(name, _)| *name == suite).map(|(_, kind)| *kind))
+}
+
+/// Is this one of the words of the text, and not a part of a longer one?
+fn has_word(text: &str, word: &str) -> bool {
+    let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let alone = |(at, _): (usize, &str)| !letter(text[..at].chars().last()) && !letter(text[at + word.len()..].chars().next());
+    !word.is_empty() && text.match_indices(word).any(alone)
+}
+
+/// Does this address have this version in it?
+fn names(address: &str, version: &str) -> bool {
+    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
+    let point = |c: Option<char>| c == Some('.');
+    !version.is_empty()
+        && address.match_indices(version).any(|(at, _)| {
+            let (before, after) = (&address[..at], &address[at + version.len()..]);
+            !digit(before.chars().last())
+                && !digit(after.chars().next())
+                && !(point(before.chars().last()) || point(after.chars().next()) && digit(after.chars().nth(1)))
+        })
+}
 
 /// Does this address name the old version of the system, and not the new one? "15.6" and "16.0", or only "9" and "10".
 fn is_for(address: &str, old: &str, new: &str) -> bool {
-    let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
-    let names = |version: &str| {
-        !version.is_empty()
-            && address.match_indices(version).any(|(at, _)| {
-                let (before, after) = (&address[..at], &address[at + version.len()..]);
-                let point = |c: Option<char>| c == Some('.');
-                !digit(before.chars().last())
-                    && !digit(after.chars().next())
-                    && !(point(before.chars().last()) || point(after.chars().next()) && digit(after.chars().nth(1)))
-            })
-    };
+    let names = |version: &str| names(address, version);
     let major = |version: &str| version.split('.').next().unwrap_or_default().to_string();
     let (first, second) = (major(old), major(new));
     old != new && !new.is_empty() && (names(old) && !names(new) || first != second && names(&first) && !names(&second))
@@ -224,25 +278,42 @@ impl Home {
         let codename = Some(get("UBUNTU_CODENAME")).filter(|name| !name.is_empty()).unwrap_or_else(|| get("VERSION_CODENAME"));
         Home { id: get("ID"), name: get("PRETTY_NAME"), version: get("VERSION_ID"), codename, processor: std::env::consts::ARCH.into() }
     }
+
+    /// The version of Ubuntu that it is made from: Linux Mint and others count in their own way.
+    fn base(&self) -> &str {
+        support::BASES.iter().find(|(name, _)| *name == self.codename).map_or("", |(_, version)| version)
+    }
 }
 
-/// One of the distribution that is only there because somebody wanted it. Those of openSUSE's build service count as sources of other people.
-fn is_extra(s: &Source, home: &Home) -> bool {
-    match s.tool {
-        // the one of Cisco comes along with EPEL
-        Tool::Dnf => ["crb", "powertools", "epel"].contains(&&s.id[..]) || s.id.starts_with("codeready-builder"),
-        Tool::Apt => home.id == "debian" && s.name.split_whitespace().any(|suite| suite.ends_with(BACKPORTS)),
-        _ => false,
+/// One for dnf that the distribution has a way of its own for, but that is only there because somebody wanted it.
+fn is_extra(s: &Source) -> bool {
+    // the one of Cisco comes along with EPEL
+    let known = ["crb", "powertools", "epel"].contains(&&s.id[..]) || s.id.starts_with("codeready-builder");
+    s.tool == Tool::Dnf && (known || s.ours && s.id.ends_with("-testing"))
+}
+
+/// All of this kind among those of the distribution.
+fn extras(all: &[Source], home: &Home) -> Vec<Place> {
+    let mut found: Vec<Place> = all.iter().filter(|s| is_extra(s)).map(|s| by_hand(s.clone(), Why::Extra)).collect();
+    let suites: Vec<(&Source, &str)> =
+        all.iter().filter(|s| s.tool == Tool::Apt).flat_map(|s| s.name.split_whitespace().map(move |word| (s, word))).collect();
+    // Ubuntu itself turns its backports on
+    let wanted = |suite: &str| extra(suite).filter(|kind| home.id == "debian" || kind.starts_with("-proposed"));
+    // where there is nothing else, it is the system itself
+    let of_system = |suite: &str| !home.codename.is_empty() && suite.starts_with(&home.codename) || ["stable", "oldstable"].contains(&suite);
+    if suites.iter().any(|(_, suite)| extra(suite).is_none() && of_system(suite)) {
+        let some = suites.iter().filter(|(_, suite)| wanted(suite).is_some());
+        found.extend(some.map(|(s, suite)| Place { name: suite.to_string(), ..by_hand((*s).clone(), Why::Extra) }));
     }
+    found.dedup_by(|a, b| (&a.id, &a.name) == (&b.id, &b.name));
+    found
 }
 
 /// Every source that is turned on and doesn't come with the system.
 pub fn read(pc: &Pc, pm: Pm) -> Vec<Place> {
     let home = Home::of(pc);
-    let (ours, all): (Vec<Source>, Vec<Source>) = sources::read(pc, pm)
-        .into_iter()
-        .filter(|s| s.on)
-        .partition(|s| s.ours && !(s.tool == Tool::Zypper && s.address.contains("opensuse.org/repositories/")));
+    let (all, closed) = sources::read_all(pc, pm);
+    let (ours, all): (Vec<Source>, Vec<Source>) = all.into_iter().filter(|s| s.on).partition(|s| s.ours || is_extra(s));
     let (remotes, others): (Vec<Source>, Vec<Source>) = all.into_iter().partition(|s| s.tool == Tool::Flatpak);
     let mut found = match pm {
         Pm::Dnf => rpm(pc, &[&["/etc/yum.repos.d"], &sources::DNF_FIXED[..]].concat(), others),
@@ -251,14 +322,26 @@ pub fn read(pc: &Pc, pm: Pm) -> Vec<Place> {
         Pm::Pacman | Pm::None => others.into_iter().map(|s| by_hand(s, Why::Other)).collect(),
     };
     found.extend(remotes.into_iter().map(|s| by_hand(s, Why::Other)));
-    let mut extras: Vec<Place> = ours.into_iter().filter(|s| is_extra(s, &home)).map(|s| by_hand(s, Why::Extra)).collect();
-    extras.dedup_by(|a, b| a.id == b.id);
-    found.extend(extras);
+    found.extend(extras(&ours, &home));
     // who somebody is can stand in the path of one on the own disk
     let own = pc.home.to_string_lossy();
-    for place in found.iter_mut().filter(|place| place.address.starts_with("file:")) {
-        place.address = place.address.replace(&own[..], "~");
+    for place in &mut found {
+        place.id = plain(&place.id);
+        if place.address.starts_with("file:") {
+            place.address = place.address.replace(&own[..], "~");
+        }
     }
+    let tool = match pm {
+        Pm::Dnf => Tool::Dnf,
+        Pm::Zypper => Tool::Zypper,
+        Pm::Pacman => Tool::Pacman,
+        Pm::Apt | Pm::None => Tool::Apt,
+    };
+    let file = |name: String| {
+        let id = plain(name.rsplit('/').next().unwrap_or_default());
+        Place { tool, id, name, address: String::new(), how: Err(Why::Closed) }
+    };
+    found.extend(closed.into_iter().filter(|name| name.starts_with('/')).map(file)); // Flatpak has no files here
     found
 }
 
@@ -287,7 +370,17 @@ fn is_safe(address: &str) -> Result<(), Why> {
 
 fn rpm(pc: &Pc, folders: &[&str], all: Vec<Source>) -> Vec<Place> {
     let files = folders.iter().flat_map(|folder| pc.list(folder)).filter(|file| file.extension().is_some_and(|end| end == "repo"));
-    let known: HashMap<String, HashMap<String, String>> = files.flat_map(|file| sources::sections(&sources::read_file(&file))).collect();
+    let mut known: HashMap<String, HashMap<String, String>> = files.flat_map(|file| sources::sections(&sources::read_file(&file))).collect();
+    // what "dnf config-manager setopt" writes counts more than the file of the source. The IDs there can have a * in them
+    let mut over = pc.list("/etc/dnf/repos.override.d");
+    over.sort();
+    for (which, said) in over.iter().filter(|_| folders.contains(&"/etc/yum.repos.d")).flat_map(|file| sources::sections(&sources::read_file(file))) {
+        let fits = |id: &str| match which.split_once('*') {
+            Some((first, last)) => id.len() >= first.len() + last.len() && id.starts_with(first) && id.ends_with(last),
+            None => id == which,
+        };
+        known.iter_mut().filter(|(id, _)| fits(id)).for_each(|(_, all)| all.extend(said.clone()));
+    }
     let release = system::os_release(pc).get("VERSION_ID").cloned().unwrap_or_default();
     let mut there: Vec<Collection> = vec![];
     let place = |s: Source| {
@@ -312,7 +405,7 @@ fn words_of(pc: &Pc, tool: Tool, said: &HashMap<String, String>, checked: bool, 
         return Err(Why::Password);
     }
     let limited = ["includepkgs", "excludepkgs", "exclude"].iter().any(|key| !get(key).is_empty());
-    if limited || !["", "99"].contains(&get("priority")) {
+    if limited || !["", "99"].contains(&get("priority")) || sources::says_yes(get("module_hotfixes")) {
         return Err(Why::Limits);
     }
     let first = |text: &str| text.split([' ', ',']).find(|word| !word.is_empty()).map(String::from);
@@ -386,7 +479,7 @@ fn stanzas(text: &str) -> Vec<Entry> {
         }
         let get = |key: &str| said.get(key).map(String::as_str).unwrap_or_default();
         let many = |key: &str| words(&get(key).replace('\n', " "));
-        if many("types").iter().any(|kind| kind == "deb") {
+        if many("types").iter().any(|kind| kind == "deb") && !sources::says_no(get("enabled")) {
             found.extend(many("uris").into_iter().map(|address| Entry {
                 address,
                 suites: many("suites"),
@@ -415,8 +508,64 @@ fn lines(text: &str) -> Vec<Entry> {
     text.lines().filter_map(entry).collect()
 }
 
+/// What the settings of apt prefer or keep back.
+#[derive(Default)]
+struct Pinned {
+    servers: Vec<String>,
+    /// By what a source says about itself: its maker and its label, or only one of them.
+    makers: Vec<[Option<String>; 2]>,
+}
+
+impl Pinned {
+    fn read(pc: &Pc) -> Pinned {
+        let files = std::iter::once(pc.path("/etc/apt/preferences")).chain(pc.list("/etc/apt/preferences.d"));
+        let text: String = files.map(|file| sources::read_file(&file) + "\n").collect();
+        let mut found = Pinned::default();
+        for pin in text.lines().filter_map(|line| line.trim().strip_prefix("Pin:")).map(str::trim) {
+            let bare = |word: &str| Some(word.trim().trim_matches('"').to_string()).filter(|word| !word.is_empty());
+            if let Some(server) = pin.strip_prefix("origin") {
+                found.servers.extend(bare(server));
+            } else if let Some(says) = pin.strip_prefix("release") {
+                let of = |key: &str| says.split(',').find_map(|word| bare(word.trim().strip_prefix(key)?));
+                let maker = [of("o="), of("l=")];
+                found.makers.extend(maker.iter().any(Option::is_some).then_some(maker));
+            }
+        }
+        found
+    }
+
+    fn has(&self, pc: &Pc, entry: &Entry, address: &str) -> bool {
+        if sources::host(address).is_some_and(|host| self.servers.contains(&host)) {
+            return true;
+        }
+        if self.makers.is_empty() {
+            return false;
+        }
+        // the lists that apt has loaded from there say it
+        let bare = address.split_once("://").map_or(address, |(_, rest)| rest).trim_end_matches('/').replace('_', "%5f").replace('/', "_");
+        let files = entry.suites.iter().flat_map(|suite| {
+            let part = if suite.ends_with('/') { String::new() } else { format!("_dists_{}", suite.replace('/', "_")) };
+            ["InRelease", "Release"].map(|end| format!("/var/lib/apt/lists/{bare}{part}_{end}"))
+        });
+        let says = |text: &str, key: &str| text.lines().take(40).find_map(|line| line.strip_prefix(key)).map(|word| word.trim().to_string());
+        let mut known: Vec<[Option<String>; 2]> =
+            files.map(|file| sources::read_file(&pc.path(file))).map(|text| [says(&text, "Origin:"), says(&text, "Label:")]).collect();
+        // "ppa.launchpadcontent.net/owner/name/ubuntu"
+        if let ["ppa.launchpadcontent.net" | "ppa.launchpad.net", owner, name, ..] = bare.split('_').collect::<Vec<_>>()[..] {
+            known.push([Some(if name == "ppa" { format!("LP-PPA-{owner}") } else { format!("LP-PPA-{owner}-{name}") }), None]);
+        }
+        let fits = |wanted: &Option<String>, says: &Option<String>| match (wanted, says) {
+            (None, _) => true,
+            (Some(wanted), Some(says)) => wanted.strip_suffix('*').map_or(wanted == says, |first| says.starts_with(first)),
+            (Some(_), None) => false,
+        };
+        self.makers.iter().any(|[maker, label]| known.iter().any(|[own, name]| fits(maker, own) && fits(label, name)))
+    }
+}
+
 fn apt(pc: &Pc, all: &[Source]) -> Vec<Place> {
     let mut found: Vec<Place> = vec![];
+    let pinned = Pinned::read(pc);
     for file in std::iter::once(pc.path("/etc/apt/sources.list")).chain(pc.list("/etc/apt/sources.list.d")) {
         let id = file.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let of_file: Vec<&Source> = all.iter().filter(|s| s.id == id && Path::new(&s.file).parent() == pc.shown(&file).parent()).collect();
@@ -435,7 +584,9 @@ fn apt(pc: &Pc, all: &[Source]) -> Vec<Place> {
             }
             n += 1;
             let id = if n == 1 { stem.to_string() } else { format!("{stem}-{n}") };
-            found.push(Place { tool: Tool::Apt, name: id.clone(), id, address, how: entry.words(pc) });
+            let is_pinned = pinned.has(pc, &entry, &address);
+            let how = entry.words(pc).and_then(|words| if is_pinned { Err(Why::Limits) } else { Ok(words) });
+            found.push(Place { tool: Tool::Apt, name: id.clone(), id, address, how });
         }
     }
     found
@@ -529,6 +680,11 @@ mod tests {
         for place in &found {
             assert_eq!(Place::read(&place.written()).as_ref(), Some(place));
         }
+        // the admin helper takes 200 bytes
+        let long = Place { name: "я".repeat(150), ..of("one").clone() };
+        assert!(long.action().unwrap().contains(&format!(" name={} ", base64::encode("я".repeat(100).as_bytes()))));
+        let long = Place { name: format!("a{}", "я".repeat(150)), ..of("one").clone() };
+        assert!(long.action().unwrap().contains(&format!(" name={} ", base64::encode(format!("a{}", "я".repeat(99)).as_bytes()))));
     }
 
     #[test]
@@ -540,6 +696,9 @@ mod tests {
         let found = read(&pc, Pm::Dnf);
         assert_eq!(found.iter().map(|p| (&p.id[..], &p.how)).collect::<Vec<_>>(), [("epel", &Err(Why::Extra)), ("crb", &Err(Why::Extra))]);
         assert_eq!(Place::read(&found[0].written()).as_ref(), Some(&found[0]));
+        pc.put("/etc/os-release", "ID=fedora\nVERSION_ID=45\n");
+        pc.put("/etc/yum.repos.d/a.repo", ["fedora", "updates", "updates-testing"].map(one).concat());
+        assert_eq!(read(&pc, Pm::Dnf).iter().map(|p| (&p.id[..], &p.how)).collect::<Vec<_>>(), [("updates-testing", &Err(Why::Extra))]);
         for (id, some) in [("debian", 1), ("ubuntu", 0)] {
             let (_room, pc) = bench();
             pc.put("/etc/os-release", format!("ID={id}\nVERSION_CODENAME=trixie\n"));
@@ -551,8 +710,26 @@ mod tests {
                 assert_eq!(place.how, Err(Why::Extra));
                 let here = |name: &str| Source { name: name.into(), address: place.address.clone(), ..sources::read(&pc, Pm::Apt)[0].clone() };
                 assert_eq!((place.is(&here("trixie main")), place.is(&here("resolute-backports main"))), (false, true));
+                assert_eq!(place.name, "trixie-backports");
+                // in a list from before, the name was the whole line
+                assert!(Place { name: "trixie trixie-backports main".into(), ..place.clone() }.is(&here("forky-backports main")));
             }
         }
+        let (_room, pc) = bench();
+        let extras = |id: &str, suites: &str| {
+            pc.put("/etc/os-release", format!("ID={id}\nVERSION_CODENAME=trixie\n"));
+            let server = if id == "debian" { "deb.debian.org/debian" } else { "archive.ubuntu.com/ubuntu" };
+            pc.put("/etc/apt/sources.list", suites.split(' ').map(|suite| format!("deb http://{server} {suite} main\n")).collect::<String>());
+            read(&pc, Pm::Apt).into_iter().map(|place| place.name).collect::<Vec<_>>()
+        };
+        assert_eq!(extras("debian", "trixie trixie-updates sid experimental"), ["sid", "experimental"]);
+        assert_eq!(extras("debian", "stable trixie-proposed-updates"), ["trixie-proposed-updates"]);
+        assert!(extras("debian", "testing").is_empty(), "there it is the system itself");
+        assert_eq!(extras("ubuntu", "trixie trixie-backports trixie-proposed"), ["trixie-proposed"]);
+        // the other name of the same one
+        let sid = Place { tool: Tool::Apt, id: "a".into(), name: "sid".into(), address: "x".into(), how: Err(Why::Extra) };
+        let here = |name: &str| Source { name: name.into(), ..sources::read(&pc, Pm::Apt)[0].clone() };
+        assert_eq!((sid.is(&here("unstable main")), sid.is(&here("testing main"))), (true, false));
     }
 
     #[test]
@@ -639,13 +816,151 @@ mod tests {
         assert!(found[0].is(&there("stable main more extra")) && !found[0].is(&there("testing main more")) && !found[0].is(&there("stable main")));
     }
 
+    /// zypper takes a name with a blank in it, and one source must not make the whole list unreadable.
+    #[test]
+    fn sources_with_unusual_names() {
+        let (_room, pc) = bench();
+        pc.put("/etc/os-release", "ID=opensuse-tumbleweed\nVERSION_ID=20261225\n");
+        let one = |id: &str, n: u8| format!("[{id}]\nname=N\nbaseurl=https://example.org/{n}/\nenabled=1\ngpgcheck=1\n");
+        let packman = "[Packman Repository]\nname=P\nbaseurl=https://ftp.gwdg.de/pub/linux/misc/packman/suse/openSUSE_Tumbleweed/\nenabled=1\n";
+        pc.put("/etc/zypp/repos.d/a.repo", format!("{packman}{}{}{}{}", one("My (new) tools/x", 1), one("7", 2), one("-é", 3), one("main", 4)));
+        let found = read(&pc, Pm::Zypper);
+        assert_eq!(
+            found.iter().map(|place| &place.id[..]).collect::<Vec<_>>(),
+            ["Packman-Repository", "My--new--tools-x", "source-7", "source-", "source-main"]
+        );
+        let here = sources::read(&pc, Pm::Zypper);
+        for (place, source) in found.iter().zip(&here) {
+            assert_eq!(Place::read(&place.written()).as_ref(), Some(place));
+            assert!(place.is(&Source { address: "https://moved.example.org".into(), ..source.clone() }) || place.collection().is_some());
+        }
+        // a list from a file that has them as they are
+        let mut old = found[1].written();
+        old["id"] = json!("My (new) tools/x");
+        assert_eq!(Place::read(&old).as_ref(), Some(&found[1]));
+    }
+
+    #[test]
+    fn what_only_the_administrator_can_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_room, pc) = bench();
+        let file = pc.put("/etc/apt/sources.list.d/work.list", "deb https://me:word@example.org/w stable main\n");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&file).is_ok() {
+            return; // root can read everything
+        }
+        let found = read(&pc, Pm::Apt);
+        assert_eq!(
+            found,
+            [Place {
+                tool: Tool::Apt,
+                id: "work.list".into(),
+                name: "/etc/apt/sources.list.d/work.list".into(),
+                address: String::new(),
+                how: Err(Why::Closed)
+            }]
+        );
+        assert_eq!(Place::read(&found[0].written()).as_ref(), Some(&found[0]));
+    }
+
+    #[test]
+    fn limits_that_stand_elsewhere() {
+        let (_room, pc) = bench();
+        pc.put("/etc/os-release", "ID=fedora\nVERSION_ID=45\n");
+        let one =
+            |id: &str, more: &str| format!("[{id}]\nname=N\nbaseurl=https://example.org/{id}\ngpgcheck=1\ngpgkey=https://example.org/k\n{more}\n");
+        let all = [one("one", ""), one("two", ""), one("three", "module_hotfixes=1"), one("four", ""), one("fine", "module_hotfixes=0")];
+        pc.put("/etc/yum.repos.d/a.repo", all.concat());
+        pc.put("/etc/dnf/repos.override.d/50-mine.repo", "[one]\npriority=5\n[fine]\nenabled=1\n");
+        pc.put("/etc/dnf/repos.override.d/99-config_manager.repo", "[tw*]\nexcludepkgs=a,b\n[four]\ngpgcheck=0\n");
+        let how = |id: &str| read(&pc, Pm::Dnf).into_iter().find(|place| place.id == id).unwrap().how;
+        assert_eq!(["one", "two", "three"].map(how), [Err(Why::Limits), Err(Why::Limits), Err(Why::Limits)]);
+        assert_eq!((how("four"), how("fine").is_ok()), (Err(Why::Unsigned), true));
+        let (_room, pc) = bench();
+        pc.put("/usr/share/keyrings/one.gpg", "key");
+        let one = |host: &str| format!("deb [signed-by=/usr/share/keyrings/one.gpg] https://{host}/apt stable main\n");
+        pc.put("/etc/apt/sources.list.d/a.list", ["packages.example.com", "example.com", "example.net"].map(one).concat());
+        pc.put("/etc/apt/preferences.d/x", "Package: *\nPin: origin packages.example.com\nPin-Priority: 1000\n");
+        pc.put("/etc/apt/preferences", "Package: x\nPin:  origin \"example.net\"\nPin-Priority: 1\n");
+        let found = read(&pc, Pm::Apt);
+        assert_eq!(found.iter().map(|place| place.how.is_ok()).collect::<Vec<_>>(), [false, true, false]);
+        assert_eq!(found[0].how, Err(Why::Limits));
+        // or by the name that the source gives itself
+        std::fs::remove_file(pc.path("/etc/apt/preferences")).unwrap();
+        let ppa = |name: &str| format!("deb [signed-by=/usr/share/keyrings/one.gpg] https://ppa.launchpadcontent.net/{name}/ubuntu noble main\n");
+        pc.put(
+            "/etc/apt/sources.list.d/a.list",
+            [one("example.com"), one("example.net"), ppa("team/ppa"), ppa("team/other"), ppa("else/ppa")].concat(),
+        );
+        pc.put("/etc/apt/preferences.d/x", "Package: *\nPin: release o=LP-PPA-team\nPin-Priority: 1001\n");
+        let fits = || read(&pc, Pm::Apt).iter().map(|place| place.how.is_ok()).collect::<Vec<_>>();
+        assert_eq!(fits(), [true, true, false, true, true]);
+        pc.put("/etc/apt/preferences.d/x", "Package: *\nPin: release a=noble, o=LP-PPA-team*\nPin-Priority: 1001\n");
+        assert_eq!(fits(), [true, true, false, false, true]);
+        pc.put("/etc/apt/preferences.d/x", "Package: *\nPin: release o=Example Company,l=Tool\nPin-Priority: 1001\n");
+        pc.put(
+            "/var/lib/apt/lists/example.net_apt_dists_stable_InRelease",
+            "-----BEGIN PGP SIGNED MESSAGE-----\n\nOrigin: Example Company\nLabel: Tool\n",
+        );
+        pc.put("/var/lib/apt/lists/example.com_apt_dists_stable_InRelease", "Origin: Example Company\nLabel: Other\n");
+        assert_eq!(fits(), [true, false, true, true, true]);
+        pc.put("/etc/apt/preferences.d/x", "Package: *\nPin: release a=stable\nPin-Priority: 700\n");
+        assert_eq!(fits(), [true; 5]);
+    }
+
+    /// The address or the suite says which system it was made for.
+    #[test]
+    fn sources_of_apt_for_another_version() {
+        let home = |version: &str, codename: &str| Home { version: version.into(), codename: codename.into(), ..Home::default() };
+        let place = |address: &str, suites: &str| Place {
+            tool: Tool::Apt,
+            id: "a".into(),
+            name: "A".into(),
+            address: address.into(),
+            how: Ok(vec![format!("uri={address}"), format!("suites={suites}"), "keytext=aw==".into()]),
+        };
+        let (old, new) = (home("12", "bookworm"), home("13", "trixie"));
+        let (noble, resolute) = (home("24.04", "noble"), home("26.04", "resolute"));
+        for (address, suites, old, new, fits) in [
+            ("https://download.example.org/home:/x/Debian_12/", "./", &old, &new, false),
+            ("https://download.example.org/home:/x/xUbuntu_24.04/", "./", &noble, &resolute, false),
+            ("https://apt.example.org/bookworm/", "llvm-toolchain-bookworm-19", &old, &new, false),
+            ("https://apt.example.org/", "llvm-toolchain-bookworm-19", &old, &new, false),
+            ("https://packages.example.com/ubuntu/24.04/prod", "noble", &noble, &resolute, false),
+            ("https://example.org/node_24.x", "nodistro", &noble, &resolute, true),
+            ("https://example.org/debian", "bookworm,bookworm-updates", &old, &new, true),
+            ("https://example.org/bookworms/", "stable", &old, &new, true),
+            ("https://download.example.org/home:/x/Debian_12/", "./", &old, &old, true),
+            ("https://example.org/", "stable", &home("", ""), &new, true),
+            // Linux Mint has numbers of its own, and the address that of Ubuntu
+            ("https://download.example.org/home:/x/xUbuntu_24.04/", "./", &home("22.3", "noble"), &home("23", "resolute"), false),
+            ("https://download.example.org/home:/x/xUbuntu_24.04/", "./", &home("22.2", "noble"), &home("22.3", "noble"), true),
+            ("https://download.example.org/home:/x/xUbuntu_24.04/", "./", &noble, &home("22.3", "noble"), true),
+            ("https://download.example.org/home:/x/xUbuntu_24.04/", "./", &home("22.3", "noble"), &home("26.10", "later"), false),
+        ] {
+            let moved = place(address, suites).moved(old, new);
+            assert_eq!(moved.how.is_ok(), fits, "{address} {suites}");
+            assert!(fits || moved.how == Err(Why::Version));
+        }
+    }
+
+    #[test]
+    fn a_part_that_is_turned_off_stays_off() {
+        let (_room, pc) = bench();
+        pc.put("/usr/share/keyrings/one.gpg", "key");
+        let one =
+            |more: &str| format!("Types: deb\nURIs: https://example.org/apt\n{more}\nComponents: main\nSigned-By: /usr/share/keyrings/one.gpg\n");
+        pc.put("/etc/apt/sources.list.d/tool.sources", format!("{}\n{}", one("Suites: stable"), one("Suites: testing\nEnabled: no")));
+        let found = read(&pc, Pm::Apt);
+        assert_eq!(found.iter().map(|place| (&place.id[..], how(place)[1])).collect::<Vec<_>>(), [("tool", "suites=stable")]);
+    }
+
     #[test]
     fn what_cannot_be_a_source() {
         let fine = json!({"tool": "dnf", "id": "a", "name": "A", "address": "https://example.org", "how": ["baseurl=https://example.org"]});
         assert!(Place::read(&fine).is_some());
         for (key, value) in [
             ("tool", json!("rm")),
-            ("id", json!("a b")),
             ("id", json!("")),
             ("name", json!("a\nb")),
             ("name", json!("a\u{202e}b")),

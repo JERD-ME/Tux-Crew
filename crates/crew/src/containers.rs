@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::cleanup::Group;
 use crate::keep;
 use crate::odd;
-use crate::pc::{Emit, Pc, Stopper};
+use crate::pc::{Emit, Pc, Stopper, in_folder};
 use crate::preview::size;
 use crate::step::{Fix, ended, job};
 use crate::text::{date, human, printable};
@@ -448,11 +448,25 @@ fn place(pc: &Pc, engine: Engine) -> Place {
     if let Some(name) = set("CONTAINER_CONNECTION") {
         return Place::Far(printable(&name, LONG));
     }
-    match ask(&["podman", "info", "--format", "{{.Host.ServiceIsRemote}}"]).as_deref() {
-        Some("false") => Place::Here(String::new()),
-        Some("true") => Place::Far(tr!("a connection of its own")),
+    let said = pc.ask(30.0, &[], ["podman", "info", "--format", "{{.Host.ServiceIsRemote}}"]);
+    match said.out.trim() {
+        "false" if said.code == 0 => Place::Here(String::new()),
+        "true" if said.code == 0 => Place::Far(tr!("a connection of its own")),
+        // an old one doesn't know the question. Without such a setting it is always here
+        _ if said.errors.contains("can't evaluate field ServiceIsRemote") && !can_be_far(pc) => Place::Here(String::new()),
         _ => Place::Unknown,
     }
+}
+
+/// Do Podman's settings name another place to work in?
+fn can_be_far(pc: &Pc) -> bool {
+    let is_so = |line: &str| {
+        let (key, value) = line.split_once('=').map(|(key, value)| (key.trim(), value.trim())).unwrap_or_default();
+        key == "remote" && value.starts_with("true") || key == "active_service"
+    };
+    let folders = [pc.path("/usr/share/containers"), pc.path("/etc/containers"), pc.config_home().join("containers")];
+    let mut files = folders.iter().flat_map(|folder| [vec![folder.join("containers.conf")], in_folder(&folder.join("containers.conf.d"))].concat());
+    files.any(|file| crate::files::content(&file, 1 << 20).is_some_and(|text| String::from_utf8_lossy(&text).lines().any(is_so)))
 }
 
 fn is_far(engine: Engine, host: &str) -> String {
@@ -466,7 +480,7 @@ fn ask_here(pc: &Pc, engine: Engine) -> Result<Answers, Why> {
         Place::Far(host) => return Err(Why::Far(host)),
         Place::Unknown => return Err(Why::Trouble(tr!("it isn't known whether it runs on this PC"))),
         Place::Here(host) => {
-            let usual = pc.env("DOCKER_HOST").is_none() && ["", "unix:///var/run/docker.sock", "unix:///run/docker.sock"].contains(&&host[..]);
+            let usual = ["", "unix:///var/run/docker.sock", "unix:///run/docker.sock"].contains(&&host[..]);
             if engine == Engine::Docker && usual && containers::is_off(&pc.run(containers::SERVICE).1) {
                 return Err(Why::Off);
             }
@@ -1166,6 +1180,13 @@ mod tests {
         // a socket of this account
         let own = b.pc.clone().with_env("DOCKER_HOST", "unix:///run/user/1000/docker.sock");
         assert_eq!(look(&own, None).things.len(), 6);
+        // the one of the system isn't woken up, also when it is named
+        let off = swapped_or_new(docker(), &containers::SERVICE.join(" "), "LoadState=loaded\nActiveState=inactive\n");
+        let off = installed(bench(off), &["docker"]);
+        for pc in [&off.pc, &off.pc.clone().with_env("DOCKER_HOST", "unix:///var/run/docker.sock")] {
+            let found = look(pc, None);
+            assert!(found.things.is_empty() && found.notes[0].starts_with("Docker isn't running"), "{found:?}");
+        }
         // it doesn't say where that is
         let silent = docker().into_iter().filter(|(cmd, ..)| !cmd.contains(" context ")).collect();
         let silent = installed(bench(silent), &["docker"]);
@@ -1190,6 +1211,18 @@ mod tests {
         let silent = installed(bench(swapped_or_new(podman(), QUESTION, "")), &["podman"]);
         assert!(look(&silent.pc, None).things.is_empty());
         assert_eq!(run(&silent.pc, fix.job.as_ref()).0.code, ended::FAILED);
+        // Podman 3.0 doesn't know that question, and only its settings can lead elsewhere
+        let mut said = podman();
+        said.retain(|(words, ..)| words != QUESTION);
+        said.push((QUESTION.into(), 125, String::new()));
+        let old = installed(bench(said), &["podman"]);
+        let error = "Error: template: info:1:7: executing \"info\" at <.Host.ServiceIsRemote>: can't evaluate field ServiceIsRemote in type *define.HostInfo\n";
+        let pc = old.pc.clone().errors(move |cmd| if cmd.contains(&"{{.Host.ServiceIsRemote}}") { error.into() } else { String::new() });
+        assert!(!look(&pc, None).things.is_empty());
+        for text in ["[engine]\nremote = true\n", "[engine]\n  active_service=\"nas\"\n"] {
+            pc.put("/etc/containers/containers.conf", text);
+            assert!(look(&pc, None).things.is_empty(), "{text}");
+        }
     }
 
     /// What may have been built here counts as if it can't be downloaded again.

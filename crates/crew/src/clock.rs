@@ -76,7 +76,8 @@ pub fn sources(pc: &Pc) -> Vec<Source> {
     let mut all = vec![];
     if pc.have("chronyc") {
         let read = |out: &str| odd::some_of(out, out.lines().filter_map(chrony).collect());
-        all.extend(odd::ask(pc, HERE, 20.0, &["chronyc", "-c", "sources"], read).unwrap_or_default());
+        // -N: the names from its settings. Without it, it looks up a name for each address, every time
+        all.extend(odd::ask(pc, HERE, 20.0, &["chronyc", "-N", "-c", "sources"], read).unwrap_or_default());
     }
     if all.is_empty() && has_systemd(pc) && pc.have("timedatectl") {
         let out = pc.run_for(10.0, ["timedatectl", "show-timesync"]).1;
@@ -158,7 +159,7 @@ mod tests {
         let said = "^,*,a.example.org,2,6,377,25,-0.000412,0.0002,0.01\n^,?,b.example.org,0,6,0,4294967295,0.0,0.0,0.0\n^,x,c.example.org,2,6,377,25,1.5,0.0002,0.01\n";
         let pc = home.pc.clone().programs(&[
             ("chronyc", 1, ""),
-            ("chronyc -c sources", 0, said),
+            ("chronyc -N -c sources", 0, said),
             ("chronyc -n -c tracking", 0, "C0000201,192.0.2.1,3,1.0,-0.000120,0,0,0,0,0,0.01,0.002,64.0,Normal\n"),
         ]);
         let states: Vec<_> = sources(&pc).into_iter().map(|s| (s.name, s.state, s.used, s.lost)).collect();

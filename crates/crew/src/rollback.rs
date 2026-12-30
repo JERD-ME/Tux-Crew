@@ -33,6 +33,8 @@ pub struct Facts {
     pub aside: Vec<String>,
     /// The user's password was another one.
     pub password: bool,
+    /// The user was no administrator.
+    pub no_admin: bool,
     /// Accounts that didn't exist yet.
     pub accounts: Vec<String>,
     /// Those that were deleted, locked or changed since, and are as they were.
@@ -51,6 +53,7 @@ impl Facts {
             kernel: all("kernel").pop().unwrap_or_default(),
             aside: all("aside"),
             password: is("password"),
+            no_admin: is("no-admin"),
             accounts: all("account"),
             again: all("again"),
             disks: is("disks"),
@@ -143,9 +146,11 @@ mod tests {
 
     #[test]
     fn what_will_be_different() {
-        let lines: Vec<String> = ["kernel 7.2.11", "aside 7.3.11", "password", "account later", "again kim", "disks"].map(String::from).to_vec();
+        let lines: Vec<String> =
+            ["kernel 7.2.11", "aside 7.3.11", "password", "no-admin", "account later", "again kim", "disks"].map(String::from).to_vec();
         let facts = Facts::of(&lines);
-        assert_eq!((facts.kernel.as_str(), &facts.aside[..], facts.password, facts.leftover), ("7.2.11", &["7.3.11".to_string()][..], true, false));
+        assert_eq!((facts.kernel.as_str(), &facts.aside[..], facts.leftover), ("7.2.11", &["7.3.11".to_string()][..], false));
+        assert!(facts.password && facts.no_admin);
         let words = facts.words(&["/boot".into(), "/home".into(), "/var/log".into()], true).join("\n");
         for part in [
             "kernel 7.2.11.",

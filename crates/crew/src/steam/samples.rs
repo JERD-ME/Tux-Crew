@@ -140,6 +140,19 @@ pub fn unpacked(pc: &Pc, home: &str, name: &str) {
     );
     pc.put(&format!("{home}/compatibilitytools.d/{name}/compatibilitytool.vdf"), file);
     pc.put(&format!("{home}/compatibilitytools.d/{name}/version"), format!("1753462102 {name}\n"));
+    if name != super::tinker::TOOL {
+        pc.put(&format!("{home}/compatibilitytools.d/{name}/proton"), "");
+    }
+}
+
+/// Neon Town starts with this from now on.
+pub fn starts_with(pc: &Pc, tool: &str) {
+    let file = format!("{HOME}/config/config.vdf");
+    let text = pc.read(&file).unwrap();
+    let from = text.find("\"1091500\"").unwrap();
+    let from = from + text[from..].find("\"name\"\t\t\"").unwrap() + "\"name\"\t\t\"".len();
+    let to = from + text[from..].find('"').unwrap();
+    pc.put(&file, format!("{}{tool}{}", &text[..from], &text[to..]));
 }
 
 fn game(pc: &Pc, library: &str, number: u32, name: &str, more: &str) {
@@ -198,6 +211,60 @@ pub fn process(pc: &Pc, pid: i32, name: &str, line: &[&str], more: &str) {
     pc.put(&format!("/proc/{pid}/status"), format!("Name:\t{name}\nState:\tS (sleeping)\nUid:\t{0}\t{0}\t{0}\t{0}\n{more}", pc.uid));
     pc.put(&format!("/proc/{pid}/cmdline"), line.join("\0") + "\0");
     pc.put(&format!("/proc/{pid}/cgroup"), "0::/user.slice/app.slice/app-steam@autostart.service\n");
+}
+
+// ---------- gamescope ----------
+
+/// What a newer gamescope says about its options, in its own way of writing that.
+pub const NEWER: &str = "\x1b[0;37m[gamescope] \x1b[0mconsole: gamescope version 3.17.4 (gcc 16.2.1)
+usage: gamescope [options...] -- [command...]
+
+Options:
+  --help                         show help
+  -W, --output-width             width
+  -H, --output-height            height
+  -w, --nested-width             width of the game
+  -h, --nested-height            height of the game
+  -r, --nested-refresh           refresh rate
+  -S, --scaler                   how to scale (auto, integer, fit, fill, stretch)
+  -F, --filter                   filter for that (linear, nearest, fsr, nis, pixel, sgsr)
+                                     fsr => FidelityFX
+  --sharpness, --fsr-sharpness   from 0 (max) to 20 (min)
+  --expose-wayland               for clients that speak it
+  -s, --mouse-sensitivity        faster or slower
+  --backend                      select one
+                                     sdl => use SDL
+  --cursor                       a picture
+  --rt                           realtime
+  -e, --steam                    integration
+  --hdr-enabled                  HDR
+                                 If this is not set, --nested is only a word.
+  --mangoapp                     the overlay
+  --adaptive-sync                variable refresh rate
+
+Nested mode options:
+  -o, --nested-unfocused-refresh refresh rate without the focus
+  -b, --borderless               no frame
+  -f, --fullscreen               the whole display
+  -g, --grab                     the keyboard
+  --force-grab-cursor            relative mouse
+  --display-index                one of the displays
+
+Debug options:
+  --force-composition            no direct scan-out
+
+Keyboard shortcuts:
+  Super + F                      toggle fullscreen
+";
+
+/// The same PC with a display of 2560x1440, and a gamescope that says this about its options. It has no other programs.
+pub fn scoped(pc: Pc, help: &str) -> Pc {
+    for (file, text) in [("status", "connected\n"), ("enabled", "enabled\n"), ("modes", "2560x1440\n1920x1080\n")] {
+        pc.put(&format!("/sys/class/drm/card1-DP-1/{file}"), text);
+    }
+    let help = help.to_string();
+    pc.answers(|cmd| (cmd[0] == "gamescope").then(|| (0, String::new())))
+        .errors(move |cmd| if cmd == ["gamescope", "--help"] { help.clone() } else { String::new() })
 }
 
 // ---------- the pages of gaming tools ----------
@@ -265,16 +332,22 @@ pub fn sum(of: &[u8]) -> String {
 
 const GE: &str = "GloriousEggroll/proton-ge-custom";
 
+/// For an address that has no time to answer.
+pub const BUSY: &[u8] = b"busy";
+
 /// Made-up pages of the projects on this PC. Nothing goes online.
 pub struct GitHub {
     pub base: String,
     pub says: Arc<Mutex<HashMap<String, Vec<u8>>>>,
+    /// The whole questions, in their order.
+    pub asked: Arc<Mutex<Vec<String>>>,
 }
 
 impl Default for GitHub {
     fn default() -> Self {
         let says = Arc::new(Mutex::new(HashMap::<String, Vec<u8>>::new()));
-        let (door, own) = (TcpListener::bind("127.0.0.1:0").unwrap(), says.clone());
+        let asked = Arc::new(Mutex::new(vec![]));
+        let (door, own, heard) = (TcpListener::bind("127.0.0.1:0").unwrap(), says.clone(), asked.clone());
         let base = format!("http://127.0.0.1:{}", door.local_addr().unwrap().port());
         std::thread::spawn(move || {
             for link in door.incoming() {
@@ -287,14 +360,22 @@ impl Default for GitHub {
                 }
                 let asked = String::from_utf8_lossy(&asked).into_owned();
                 let path = asked.split(' ').nth(1).unwrap_or_default().to_string();
+                heard.lock().unwrap().push(asked);
                 let answer = own.lock().unwrap().get(&path).cloned();
-                let head = if answer.is_some() { "200 OK" } else { "404 Not Found" };
+                let busy = answer.as_deref() == Some(BUSY);
+                let head = if busy {
+                    "503 Service Unavailable"
+                } else if answer.is_some() {
+                    "200 OK"
+                } else {
+                    "404 Not Found"
+                };
                 let body = answer.unwrap_or_default();
                 let _ = write!(link, "HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                 let _ = link.write_all(&body);
             }
         });
-        GitHub { base, says }
+        GitHub { base, says, asked }
     }
 }
 
@@ -307,6 +388,12 @@ impl GitHub {
     /// What this address says from now on.
     pub fn put(&self, path: &str, bytes: impl Into<Vec<u8>>) {
         self.says.lock().unwrap().insert(path.into(), bytes.into());
+    }
+
+    /// What ProtonDB says about a game.
+    pub fn rate(&self, number: u32, tier: &str, reports: u64) {
+        let says = json!({"bestReportedTier": "platinum", "confidence": "good", "score": 0.6, "tier": tier, "total": reports, "trendingTier": tier});
+        self.put(&format!("/api/v1/reports/summaries/{number}.json"), says.to_string());
     }
 
     /// The files of one release of a project, with their whole names.

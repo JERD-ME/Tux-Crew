@@ -12,7 +12,7 @@ pub const HIDDEN: &str = "(hidden)";
 
 /// Patterns, and what is written instead: "$1" is what stays.
 static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
-    const PATTERNS: [(&str, &str); 25] = [
+    const PATTERNS: [(&str, &str); 27] = [
         // UUID
         (r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b", "(hidden)"),
         // Network adapters that are named after their address
@@ -31,17 +31,19 @@ static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         (r"\b[0-9a-f]{32}\b", "(hidden)"),
         // Those of PCs that start from the network
         (r"(\bip=)\S+", "${1}(hidden)"),
-        (r"(root=)(?:nfs|iscsi|dhcp|nbd|fcoe|http)\S*", "${1}(hidden)"),
+        (r"(root=)(?:nfs|cifs|iscsi|dhcp|nbd|fcoe|http)\S*", "${1}(hidden)"),
         (r"(\bnfsroot=)\S+", "${1}(hidden)"),
         (r"(\bBOOTIF=)\S+", "${1}(hidden)"),
+        (r"(\bnameserver=)\S+", "${1}(hidden)"),
         // And the sign-in for their disk
         (r"(?i)(passw(?:or)?d=)\S+", "${1}(hidden)"),
         (r"(?i)(username=)\S+", "${1}(hidden)"),
+        (r"(?i)(cifs(?:user|pass)=)\S+", "${1}(hidden)"),
         // Drives of a server: the name often has a serial number in it, and what the user calls it
         (r"\b(?:iqn|eui|naa)\.[^\s,\]]+", "(hidden)"),
         // Speakers in the network
         (r"(\braop_sink\.)\S+", "${1}(hidden)"),
-        (r"(\btunnel\.)\S+", "${1}(hidden)"),
+        (r"(\btunnel(?:-(?:sink|source)(?:-new)?)?\.)\S+", "${1}(hidden)"),
         (r"\b192\.168\.[0-9]{1,3}\.[0-9]{1,3}\b", "(hidden)"),
         // An IPv4 address with its prefix
         (r"\b(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])/[0-9]+\b", "(hidden)"),
@@ -75,7 +77,7 @@ fn hide(text: &str, pattern: &Regex, belongs: fn(char) -> bool) -> String {
 }
 
 /// Where disks are mounted under a name that somebody gave them.
-const PLACES: [&str; 2] = ["/media/", "/mnt/"];
+const PLACES: [&str; 3] = ["/media/", "/mnt/", "/srv/"];
 
 /// Such a name can have spaces and commas: everything behind the place goes, but not the bracket around it.
 fn hide_media(text: &str) -> String {
@@ -183,10 +185,17 @@ fn without_media(name: &str) -> String {
     PLACES.into_iter().find_map(inside).map_or_else(|| name.into(), |(before, place)| format!("{before}{place}{HIDDEN})"))
 }
 
+/// What the sensors said, and when.
+#[derive(Debug, Clone, Default)]
+pub struct Reading {
+    pub all: Vec<Sensor>,
+    pub at: f64,
+}
+
 /// The text file. Serial numbers, addresses, names and UUIDs are left out unless asked for.
-pub fn report(pc: &Pc, pages: &[Page], secrets: bool, sensors: &[Sensor]) -> String {
+pub fn report(pc: &Pc, pages: &[Page], secrets: bool, sensors: &Reading) -> String {
     let about = if secrets { "Serial numbers and addresses are included." } else { "Serial numbers, addresses, names and UUIDs are hidden." };
-    let mut out = vec![format!("{}: System Info", names::NAME), crate::text::date(pc.now(), "%Y-%m-%d %H:%M"), about.into(), String::new()];
+    let mut out = vec![format!("{}: System info", names::NAME), crate::text::date(pc.now(), "%Y-%m-%d %H:%M"), about.into(), String::new()];
     for page in pages {
         let title = if page.title == page.group { String::new() } else { format!(": {}", page.title) };
         out.extend([String::new(), format!("==== {}{title} ====", page.group)]);
@@ -200,10 +209,11 @@ pub fn report(pc: &Pc, pages: &[Page], secrets: bool, sensors: &[Sensor]) -> Str
             }
         }
     }
-    if !sensors.is_empty() {
-        out.extend([String::new(), "==== Sensors: now, lowest, highest ====".into()]);
+    if !sensors.all.is_empty() {
+        let read = crate::text::date(sensors.at, "%Y-%m-%d %H:%M"); // that can be long before the file is saved
+        out.extend([String::new(), format!("==== Sensors, read {read}: value, lowest, highest ====")]);
         let mut group = "";
-        for x in sensors {
+        for x in &sensors.all {
             if x.group != group {
                 group = &x.group;
                 out.extend([String::new(), format!("[{group}]")]);

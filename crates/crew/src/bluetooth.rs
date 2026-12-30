@@ -78,7 +78,7 @@ pub fn read(pc: &Pc) -> Bluetooth {
 pub fn radio(pc: &Pc) -> Option<Radio> {
     let out = ask(pc, &["show"])?;
     let get = |key: &str| value(&out, key);
-    let devices = ask(pc, &["devices"]).unwrap_or_default();
+    let devices = ask(pc, &["devices"])?;
     let mut devices: Vec<Device> = devices.lines().filter_map(|line| device(pc, line)).collect();
     // what has no name is somebody's watch or a light next door
     devices.retain(|d| d.paired || d.connected || d.name != d.address.replace(':', "-"));
@@ -260,10 +260,14 @@ pub fn pair(d: Device, stopper: Stopper) -> Job {
             });
             return ended::FAILED;
         }
-        tell(pc, emit, &stopper, &["trust", &d.address]);
+        let trusted = tell(pc, emit, &stopper, &["trust", &d.address]) == 0;
         // most of them connect while they are paired
         if value(&ask(pc, &["info", &d.address]).unwrap_or_default(), "Connected") != "yes" {
             tell(pc, emit, &stopper, &["connect", &d.address]);
+        }
+        if !trusted {
+            emit.line(&tr!("{name} is paired, but this PC may ask each time before it connects.", name = d.name));
+            return ended::PARTLY;
         }
         emit.line(&tr!("{name} is paired. From now on it connects by itself when it is on.", name = d.name));
         ended::DONE
@@ -308,13 +312,13 @@ mod tests {
         assert_eq!(read(&pc), Bluetooth::Silent);
     }
 
-    fn pairing(said: &'static str) -> (i32, Vec<String>) {
+    fn pairing(said: &'static str, trust: i32) -> (i32, Vec<String>) {
         let home = Home::new();
         let pc = home.pc.clone().programs(&[
             ("bluetoothctl --agent DisplayOnly", 137, said),
             ("bluetoothctl devices", 0, "Device AA:BB:CC:00:00:02 Keys"),
             ("bluetoothctl info", 0, "Connected: yes"),
-            ("bluetoothctl trust", 0, "[CHG] Device x Trusted: yes\nChanging x trust succeeded"),
+            ("bluetoothctl trust", trust, "[CHG] Device x Trusted: yes\nChanging x trust succeeded"),
         ]);
         let mut out = vec![];
         let d = Device { address: "AA:BB:CC:00:00:02".into(), name: "Keys".into(), ..Device::default() };
@@ -323,15 +327,19 @@ mod tests {
 
     #[test]
     fn pairs_with_a_code() {
-        let (code, out) = pairing("[bluetooth]# [agent] Passkey: 004711\n[bluetooth]# Pairing successful\n");
+        let (code, out) = pairing("[bluetooth]# [agent] Passkey: 004711\n[bluetooth]# Pairing successful\n", 0);
         assert_eq!(code, 0);
         assert_eq!(
             out,
             ["Type this code on the device, and press Enter there: 004711", "Keys is paired. From now on it connects by itself when it is on."]
         );
-        let (code, out) = pairing("Attempting to pair\nFailed to pair: org.bluez.Error.AuthenticationFailed\n");
+        let (code, out) = pairing("Attempting to pair\nFailed to pair: org.bluez.Error.AuthenticationFailed\n", 0);
         assert_eq!((code, out.len()), (ended::FAILED, 1));
         assert!(out[0].starts_with("The device refused"));
-        assert_eq!(pairing("").1, ["The device didn't answer in time."]);
+        assert_eq!(pairing("", 0).1, ["The device didn't answer in time."]);
+        // without this, the PC asks before each connection
+        let (code, out) = pairing("Pairing successful\n", 1);
+        assert_eq!(code, ended::PARTLY);
+        assert_eq!(out.last().unwrap(), "Keys is paired, but this PC may ask each time before it connects.");
     }
 }

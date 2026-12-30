@@ -4,10 +4,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crew::cleanup::{shown, user_folder};
+use crew::cleanup::{shown, user_place};
 use crew::pc::{Pc, Stopper};
 use crew::photos::{self, Picture, Told};
-use crew::step::{Fix, ended, job};
+use crew::step::{self, Fix, ended, job};
 use crew::text::{capital, human};
 use crew::{tr, trn};
 
@@ -118,18 +118,28 @@ fn clean(pc: &Pc, all: Vec<PathBuf>) -> Next {
             }
         }
         emit.line(&trn!("{n} picture is clean now.", "{n} pictures are clean now.", done));
-        if failed == 0 { ended::DONE } else { ended::FAILED }
+        step::of_many(failed, all.len())
     });
-    Fix { record: "tool".into(), group: String::new(), stop: Some(stop), ..Fix::own("photos", title, note, work) }.into()
+    Fix { record: "tool".into(), group: String::new(), partly: step::in_part(), stop: Some(stop), ..Fix::own("photos", title, note, work) }.into()
 }
 
-fn add(app: &mut App, (new, more): (Vec<PathBuf>, bool)) {
+fn add(app: &mut App, found: photos::InFolder) {
     let page = &mut app.pages.photos;
-    let none = new.is_empty();
-    page.tool.add(new, more);
+    let mut said = vec![];
+    if found.all.is_empty() {
+        said.push(tr!("There are no pictures in this folder."));
+    }
+    if found.closed > 0 {
+        said.push(trn!(
+            "{n} folder can't be read, so it isn't known what is in it.",
+            "{n} folders can't be read, so it isn't known what is in them.",
+            found.closed
+        ));
+    }
+    page.tool.add(found.all, found.more);
     page.reload(&mut app.bridge);
     // also in place of "Looking for pictures…", so that what the list says about itself can be seen
-    page.say(if none { tr!("There are no pictures in this folder.") } else { String::new() });
+    page.say(said.join(" "));
 }
 
 impl Album {
@@ -204,7 +214,7 @@ impl Tool for Album {
     fn press(&mut self, act: Act, item: Option<&Picture>, list: &List<Album>, bridge: &mut Bridge) -> Next {
         match (act, item) {
             (Act::File | Act::Folder, _) => {
-                let start = bridge.pc.home.join(user_folder(&bridge.pc, "PICTURES", "Pictures"));
+                let start = user_place(&bridge.pc, "PICTURES", "Pictures");
                 let start = if start.is_dir() { start } else { bridge.pc.home.clone() };
                 let folder = act == Act::Folder;
                 let wanted = if folder { Wanted::Folder } else { Wanted::File(ENDINGS) };
@@ -213,9 +223,12 @@ impl Tool for Album {
                         // a big one takes a moment
                         app.pages.photos.say(tr!("Looking for pictures in this folder…"));
                         let look = move |_: &Work| photos::in_folder(&path, MOST);
-                        app.bridge.aside(look, |app, found| add(app, found.unwrap_or_default()));
+                        app.bridge.aside(look, |app, found| match found {
+                            Ok(found) => add(app, found),
+                            Err(why) => app.pages.photos.say(why),
+                        });
                     } else {
-                        add(app, (vec![path], false));
+                        add(app, photos::InFolder { all: vec![path], ..photos::InFolder::default() });
                     }
                 });
                 Next::Nothing

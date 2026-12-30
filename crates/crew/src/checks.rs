@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::cleanup::quoted;
 use crate::disks::{Disk, Full, disks, fullness};
 use crate::files::{folder_size, room};
 use crate::fixes::firmware_updates;
@@ -14,7 +15,7 @@ use crate::logs::sees_all;
 use crate::packages::{package_database, pending_updates};
 use crate::pc::{Pc, TOO_SLOW, in_folder};
 use crate::report::Report;
-use crate::services::harmless;
+use crate::services::{harmless, ours};
 use crate::step::Mark;
 use crate::system::{Pm, System, has_systemd, kernel};
 use crate::tasks::unit_name;
@@ -279,10 +280,10 @@ pub fn check_services(pc: &Pc) -> Option<Report> {
                 let whose = if mine { tr!("your session") } else { tr!("system") };
                 let about = if about.is_empty() || about == name { String::new() } else { format!("  {about}") };
                 texts.push(format!("{name} ({whose}){about}"));
-                // that page has no mounts or timers, and no service whose file is gone
-                let on_the_page = unit.ends_with(".service") && parts.get(1) != Some(&"not-found");
+                // that page has no mounts or timers, no service whose file is gone, and none that this app makes itself
+                let on_the_page = unit.ends_with(".service") && parts.get(1) != Some(&"not-found") && !ours(unit);
                 if !on_the_page && elsewhere.is_none() {
-                    elsewhere = Some(format!("systemctl {}status {unit}", if mine { "--user " } else { "" }));
+                    elsewhere = Some(format!("systemctl {}status {}", if mine { "--user " } else { "" }, quoted(unit)));
                 }
                 listed |= on_the_page;
                 failed.push(name);
@@ -756,6 +757,12 @@ mod tests {
         // the page has no mounts
         let (r, ..) = look("mnt-nas.mount loaded failed failed /mnt/nas");
         assert!(!r.details.contains("Task Manager") && r.details.contains("systemctl status mnt-nas.mount"), "{}", r.details);
+        // a shell would take the mark away
+        let (r, ..) = look(r"mnt-my\x2ddata.mount loaded failed failed /mnt/my-data");
+        assert!(r.details.contains(r"systemctl status 'mnt-my\x2ddata.mount'"), "{}", r.details);
+        // and it leaves out those that the app makes
+        let (r, ..) = look("tux-crew-schedule.service loaded failed failed Tux Crew: schedule");
+        assert!(!r.details.contains("Task Manager") && r.details.contains("systemctl status tux-crew-schedule.service"), "{}", r.details);
     }
 
     #[test]
@@ -995,7 +1002,8 @@ mod tests {
         let ids: Vec<&str> = fixes.iter().map(|f| f.id.as_str()).collect();
         let expected = "unneeded kernels flatpak-unused upgrade flatpak-update firmware topgrade clean logs power-profile verify scrub";
         assert_eq!(ids.join(" "), expected);
-        assert_eq!(fixes.iter().find(|f| f.id == "logs").unwrap().note, "They take up 2.6 GB now. This can't be undone.");
+        let note = &fixes.iter().find(|f| f.id == "logs").unwrap().note;
+        assert!(note.starts_with("They take up 2.6 GB now. They go in whole files") && note.ends_with("This can't be undone."), "{note}");
         assert_eq!(fixes[1].note, "/boot is getting full.");
     }
 

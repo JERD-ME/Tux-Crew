@@ -203,7 +203,14 @@ impl Past {
                 kit::dim(ui, tr!("No drive says how worn it is without a password. That needs udisks 2.10 or newer, and a drive that tells."));
             }
             if missing(|w| *w == What::Start) {
-                kit::dim(ui, tr!("The times to start up aren't in the system log, or this account may not read it."));
+                let known = found.lines.iter().any(|line| line.what == What::Start && !line.days.is_empty());
+                kit::dim(
+                    ui,
+                    match known {
+                        true => tr!("The PC wasn't started in this time."),
+                        false => tr!("The times to start up aren't in the system log, or this account may not read it."),
+                    },
+                );
             }
             ui.add_space(look.px(4.0));
             delete = button(&tr!("Delete these values…")).small().show_if(ui, !self.busy).clicked();

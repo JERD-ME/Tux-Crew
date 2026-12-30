@@ -3,7 +3,7 @@
 
 use std::io::ErrorKind;
 
-use crew::atstart::{self, Row, Wish};
+use crew::atstart::{self, CRYPTTAB, Row, Wish};
 use crew::drives::{self, Block, Can};
 use crew::fstab::{FILE, Line, shown};
 use crew::{text, tr};
@@ -125,12 +125,18 @@ impl Tool for Table {
             let blocks = drives::read(pc).unwrap_or_default();
             let mut rows = atstart::rows(pc, &blocks);
             rows.sort_by_key(|row| row.line.is_none()); // what can be changed comes first
-            let note = match std::fs::read(pc.path(FILE)) {
+            let missing = |file: &str| match std::fs::read(pc.path(file)) {
                 Err(e) if e.kind() != ErrorKind::NotFound => {
-                    tr!("The file {file} can't be read, so its lines are missing here: {why}", file = FILE, why = text::reason(&e))
+                    Some(tr!("The file {file} can't be read, so its lines are missing here: {why}", file = file, why = text::reason(&e)))
                 }
-                _ if rows.is_empty() => tr!("The file fstab has no lines."),
-                _ => String::new(),
+                _ => None,
+            };
+            // the second one belongs to root alone on many systems
+            let missing: Vec<String> = [FILE, CRYPTTAB].into_iter().filter_map(missing).collect();
+            let note = match () {
+                () if !missing.is_empty() => missing.join(" "),
+                () if rows.is_empty() => tr!("The file fstab has no lines."),
+                () => String::new(),
             };
             let is_free = |b: &&Block| b.can_be_set_up().contains(&Can::AtStart) && b.is_free();
             let known = |b: &Block| rows.iter().any(|row| row.drive == drives::name(b));
@@ -140,7 +146,7 @@ impl Tool for Table {
         })
     }
 
-    fn press(&mut self, act: Act, item: Option<&Line>, _: &List<Table>, _: &mut Bridge) -> Next {
+    fn press(&mut self, act: Act, item: Option<&Line>, _: &List<Table>, bridge: &mut Bridge) -> Next {
         match (act, item) {
             (Act::Add, _) => {
                 self.adding = None;
@@ -162,7 +168,7 @@ impl Tool for Table {
                 Next::Fill(Form::new(tr!("Change how {place} is mounted", place = line.place), tr!("Go on…"), fields).note(note))
             }
             (Act::Off, Some(line)) => atstart::off(line).into(),
-            (Act::On, Some(line)) => atstart::on(line).into(),
+            (Act::On, Some(line)) => atstart::on(&bridge.pc, line).into(),
             (Act::Remove, Some(line)) => atstart::remove(line).into(),
             _ => Next::Nothing,
         }

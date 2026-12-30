@@ -532,10 +532,9 @@ fn the_timer_holds_only_the_times_in_use() {
 #[test]
 fn the_timer_also_looks_after_signing_in() {
     let bench = Bench::new();
-    let after = |id: &str| unit_text(&bench, &plan("07:05", 1, 1, &[(id, "weekly")]), "timer").contains("OnStartupSec=");
-    assert!(after("upgrade") && !after("good"));
-    bench.root(ROOT); // without a password: root has its own timer
-    assert!(!after("upgrade"));
+    for id in ["upgrade", "good"] {
+        assert!(unit_text(&bench, &plan("07:05", 1, 1, &[(id, "weekly")]), "timer").contains("OnStartupSec=1min\n"), "{id}");
+    }
 }
 
 #[test]

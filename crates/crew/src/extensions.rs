@@ -181,9 +181,10 @@ fn came(browser: &str, settings: &Value, manifest: &Value) -> Option<From> {
     let store = || {
         // the extension itself names this address, and the browser knows better whether it came from there
         let named = |url: &str| match &host(url)[..] {
-            // the stores of these two don't count as Google's
+            // these two stores don't count as Google's
             "edge.microsoft.com" => browser.contains("Edge"),
-            "extension-updates.opera.com" => browser.contains("Opera"),
+            // the Yandex Browser has no store of its own, and sends people to this one
+            "extension-updates.opera.com" => ["Opera", "Yandex"].iter().any(|name| browser.contains(name)),
             host => STORES.contains(&host) && settings["from_webstore"].as_bool() != Some(false),
         };
         let known = manifest["update_url"].as_str().is_some_and(named);
@@ -446,6 +447,7 @@ mod tests {
             ("edge.microsoft.com", ".config/BraveSoftware/Brave-Browser", From::Elsewhere),
             ("edge.microsoft.com", ".config/microsoft-edge", From::Store),
             ("extension-updates.opera.com", ".config/microsoft-edge", From::Elsewhere),
+            ("extension-updates.opera.com", ".config/yandex-browser", From::Store), // it has none of its own
         ] {
             let folder = tempfile::tempdir().unwrap();
             let pc = Pc::pretend(folder.path());

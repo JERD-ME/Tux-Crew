@@ -392,6 +392,37 @@ fn a_copy_only_goes_where_saves_are() {
     assert_eq!(listed(&p, &copy).0, ended::BLOCKED);
 }
 
+/// The folder for documents has another name in most languages, and both it and others can be links to another drive.
+#[test]
+fn documents_with_another_name_and_behind_a_link() {
+    let mut p = Player::new();
+    let (home, drive) = (p.pc.path("/home/alex"), p.pc.path("/mnt/data"));
+    let documents = home.join("Dokumente").display().to_string();
+    p.pc = p.pc.clone().programs(&[("xdg-user-dir DOCUMENTS", 0, &documents)]);
+    for name in ["docs", "settings"] {
+        fs::create_dir_all(drive.join(name)).unwrap();
+    }
+    symlink(drive.join("docs"), home.join("Dokumente")).unwrap();
+    let one = p.put("/home/alex/Dokumente/My Games/Hats/one.sav", "level 5");
+    p.put("/home/alex/Documents/Hats/two.sav", "level 6");
+    assert_eq!(p.files("440"), ["home: Documents/Hats/two.sav", "home: Dokumente/My Games/Hats/one.sav"]);
+    let place = p.place();
+    assert_eq!(p.save("440").0, ended::DONE);
+    let copy = list(&place).remove(0).remove(0);
+    fs::remove_dir_all(drive.join("docs/My Games")).unwrap();
+    let (code, said) = listed(&p, &copy);
+    assert!(code == ended::DONE && said.contains("1 file is made anew:") && !said.contains("left out"), "{said}");
+    let (code, said) = p.back(&copy);
+    assert_eq!(code, ended::DONE, "{said}");
+    assert!(one.exists() && drive.join("docs/My Games/Hats/one.sav").exists(), "{said}");
+    // a link further down isn't one that the user needs for that, and the list says it before
+    fs::rename(drive.join("docs/My Games/Hats"), drive.join("elsewhere")).unwrap();
+    symlink(drive.join("elsewhere"), drive.join("docs/My Games/Hats")).unwrap();
+    let (_, said) = listed(&p, &copy);
+    assert!(said.contains("1 file is left out:") && said.contains("one.sav: a link or a file is in the way"), "{said}");
+    assert_eq!(p.back(&copy).0, ended::PARTLY);
+}
+
 #[test]
 fn what_has_no_copy_is_not_replaced() {
     let p = Player::new();

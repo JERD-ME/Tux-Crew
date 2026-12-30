@@ -25,6 +25,8 @@ pub struct Stick {
     pub places: Vec<PathBuf>,
     /// What isn't mounted now, but can have files.
     pub shut: Vec<Shut>,
+    /// The program that puts it together with other drives, such as "lvm" or "zpool".
+    pub pool: Option<&'static str>,
     /// Why nothing may be written to it.
     pub no: Option<No>,
 }
@@ -62,9 +64,9 @@ impl Stick {
 pub fn one(pc: &Pc, name: &str) -> Option<Stick> {
     let way = way(pc, name)?;
     let folder = pc.path(format!("/sys/block/{name}"));
-    let Look { size, number, places, shut, no, .. } = disk::look(pc, &folder, name)?;
+    let Look { size, number, places, shut, no, known_to: pool, .. } = disk::look(pc, &folder, name)?;
     let mark = [way.to_string_lossy().into_owned(), size.to_string(), number.clone(), disk::turn(pc, &folder)].join("\n");
-    Some(Stick { name: name.into(), size, about: disk::about(&folder), mark: base64::encode(mark.as_bytes()), number, places, shut, no })
+    Some(Stick { name: name.into(), size, about: disk::about(&folder), mark: base64::encode(mark.as_bytes()), number, places, shut, pool, no })
 }
 
 pub fn all(pc: &Pc) -> Vec<Stick> {

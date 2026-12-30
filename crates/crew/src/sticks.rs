@@ -104,6 +104,14 @@ pub fn read(pc: &Pc) -> Vec<Row> {
         if stick.size > LARGE {
             cautions.push(tr!("With {size}, it is larger than most sticks. Is it a drive with your files?", size = human(stick.size)));
         }
+        let pool = stick.pool.map(|pool| match pool {
+            "lvm" => "LVM",
+            "zpool" => "ZFS",
+            _ => "RAID",
+        });
+        if let Some(pool) = pool {
+            cautions.push(tr!("It belongs to {what}, maybe together with other drives. Then the files on those are lost, too.", what = pool));
+        }
         Row { stick, holds, cautions, no }
     };
     let mut rows: Vec<Row> = sticks.into_iter().map(row).collect();
@@ -232,6 +240,18 @@ mod tests {
         assert!(write(&home.pc, &large, &rows[0]).unwrap_err().contains("the drive only 28.6 GB"));
         let inside = image(&home.pc.put("/run/media/alex/OLD/a.iso", iso(true, 40_960))).unwrap();
         assert!(write(&home.pc, &inside, &rows[0]).unwrap_err().contains("on this drive itself"));
+    }
+
+    #[test]
+    fn a_part_of_something_larger() {
+        let home = Home::new();
+        with_stick(&home, 60_062_500);
+        made_up::mounts(&home.pc, &[]);
+        for (kind, said) in [("LVM2_member", "It belongs to LVM, maybe"), ("zfs_member", "It belongs to ZFS, maybe"), ("vfat", "")] {
+            home.pc.put("/run/udev/data/b8:17", format!("E:ID_FS_TYPE={kind}\n"));
+            let row = read(&home.pc).remove(0);
+            assert_eq!((row.no.as_str(), row.cautions.concat().starts_with(said), row.cautions.is_empty()), ("", true, said.is_empty()), "{row:?}");
+        }
     }
 
     #[test]

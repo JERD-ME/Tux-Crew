@@ -323,6 +323,13 @@ fn what_changes_in_words() {
     );
     let (text, careful) = lines(&["@ inet filter input", "+ policy drop", "! answers"]);
     assert!(careful && text.contains("can't go online"));
+    for (line, words) in [
+        ("! strangers inet mine, ip filter", "keep things out: inet mine, ip filter. A firewall that you turn on here comes on top"),
+        ("! left ip filter", "The table ip filter is in your file, but iptables or another program uses it, too."),
+    ] {
+        let (text, careful) = lines(&[line]);
+        assert!(careful && text.contains(words), "{text}");
+    }
 }
 
 // ---- iptables ----
@@ -495,6 +502,15 @@ fn a_table_of_nftables_for_one_kind_of_address() {
     let both = look(&table("inet", "drop"));
     assert_eq!((both.rules[0].only, both.usual[0].only, both.open_for), (None, None, None));
     assert_eq!(look(&table("ip", "accept")).open_for, None); // nothing is kept out at all
+    // one that iptables uses as well isn't the user's any more, but it goes on to keep things out
+    let shared =
+        |tables: &str| of_text(&format!("@@ kind nftables on\n@@ start /etc/nftables.conf same enabled\n@@ ours\nip6 filter\n@@ nft\n{tables}"));
+    assert_eq!(shared(&(table("ip", "drop") + &table("ip6", "drop"))).open_for, None);
+    let open = shared(&(table("ip", "accept") + &table("arp", "drop") + &table("ip6", "drop")));
+    assert_eq!(open.open_for, Some("IPv4"));
+    // its own answer is "deny" already, and the one that is missing can still be made
+    assert_eq!(usual(&open, &[(Way::In, Verdict::Deny)], "").unwrap(), "firewall usual in=deny");
+    assert_eq!(usual(&look(&table("inet", "drop")), &[(Way::In, Verdict::Deny)], ""), None);
 }
 
 #[test]

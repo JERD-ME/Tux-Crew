@@ -101,7 +101,7 @@ pub fn pair(place: &Path) -> Option<&'static Path> {
     PAIRS.iter().find_map(other)
 }
 
-/// The one of a pair that is an amount. The kernel doesn't take a 0 for it, only a value for the other one.
+/// The one of a pair that is an amount. A 0 for it only says that the other one counts. Most don't take it, and one sets the other to 0, too.
 pub fn is_amount(place: &Path) -> bool {
     PAIRS.iter().any(|(_, amount)| place == Path::new(amount))
 }
@@ -232,6 +232,8 @@ pub fn is_one_way(place: &Path, value: &str) -> bool {
     match place.to_str() {
         Some("kernel/modules_disabled" | "kernel/kexec_load_disabled" | "kernel/unprivileged_bpf_disabled") => value == "1",
         Some("kernel/yama/ptrace_scope") => value == "3",
+        // they only get smaller
+        Some("kernel/kexec_load_limit_panic" | "kernel/kexec_load_limit_reboot") => true,
         _ => false,
     }
 }
@@ -272,6 +274,20 @@ mod tests {
             pc.put(&format!("/proc/sys/{name}"), value);
         }
         (top, pc)
+    }
+
+    #[test]
+    fn what_only_the_next_start_takes_back() {
+        for (name, value, yes) in [
+            ("kernel/modules_disabled", "1", true),
+            ("kernel/modules_disabled", "0", false),
+            // these can only get smaller
+            ("kernel/kexec_load_limit_panic", "0", true),
+            ("kernel/kexec_load_limit_reboot", "5", true),
+            ("kernel/panic", "5", false),
+        ] {
+            assert_eq!(is_one_way(Path::new(name), value), yes, "{name} {value}");
+        }
     }
 
     #[test]

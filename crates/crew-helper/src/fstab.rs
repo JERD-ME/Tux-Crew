@@ -7,9 +7,12 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crew_base::disk::{self, COMES_AND_GOES, No};
+use crew_base::files::{self, Mount};
 use crew_base::fstab::{self, Change, FILE, Line, Wrong};
-use crew_base::{base64, ended, files, system};
+use crew_base::text::bytes_without_escapes;
+use crew_base::{base64, ended, system};
 
+use crate::goback;
 use crate::helper::{CHANGED, Helper, Step, WRONG};
 use crate::nft::{may_put, put_and_keep};
 use crate::own::Own;
@@ -27,6 +30,15 @@ fn decoded(word: &str) -> Option<String> {
 
 /// fstab add <drive> <its mark> <the line> <mine|-> | fstab change <old line> <the line> | fstab off|on|remove <the line>, all lines in base64
 pub fn change(h: &mut Helper, words: &[&str]) -> Step {
+    let before = fs::read(h.pc.path(FILE)).unwrap_or_default();
+    let done = change_here(h, words);
+    if done.is_ok() || done == Err(ended::PARTLY) {
+        goback::disks_come_along(h, &before)?;
+    }
+    done
+}
+
+fn change_here(h: &mut Helper, words: &[&str]) -> Step {
     h.needs(&["mount", "umount"])?;
     if h.pc.path(FILE).symlink_metadata().is_ok_and(|about| about.is_symlink()) {
         return h.end(ended::FAILED, format!("{FILE} is a link, so something else takes care of it, and nothing is written there."));
@@ -40,14 +52,8 @@ pub fn change(h: &mut Helper, words: &[&str]) -> Step {
             let Some(new) = decoded(line).and_then(|line| fstab::read(&line).pop()) else { return h.unsupported() };
             fits(h, &new, None)?;
             is_on(h, name, mark, &new)?;
-            let freed = free(h, name)?;
-            clear(h, &new)?;
-            if let Err(code) = put(h, &text, &fstab::with(&text, &new), &new) {
-                if freed {
-                    h.say("The drive isn't mounted any more. Mount it again on the page “Drives”.");
-                }
-                return Err(code);
-            }
+            let freed = clear(h, &new)? | free(h, name)?;
+            tells(h, freed, put(h, &text, &fstab::with(&text, &new), &new))?;
             if mine == "mine" { own(h, &new.place) } else { Ok(()) }
         }
         ["change", old, line] => {
@@ -60,11 +66,10 @@ pub fn change(h: &mut Helper, words: &[&str]) -> Step {
             if Path::new(&new.place) != Path::new(&old.place) {
                 clear(h, &new)?;
             }
-            if is_mounted(h, &old.place) && !h.run(&["umount", &old.place]) {
-                return h.end(ended::HELD, IN_USE);
-            }
+            let was_there = is_mounted(h, &old.place);
+            let_go(h, &old.place)?;
             let done = put(h, &text, &next, &new);
-            if done.is_err() && old.on && !is_mounted(h, &old.place) {
+            if done.is_err() && old.on && was_there && !is_mounted(h, &old.place) {
                 h.run(&["mount", &old.place]);
             }
             done
@@ -75,8 +80,8 @@ pub fn change(h: &mut Helper, words: &[&str]) -> Step {
             if fstab::read(&text).iter().any(|line| line.on && line.place == old.place) {
                 return h.end(WRONG, "Refused: another line has the same folder.");
             }
-            clear(h, &old)?;
-            put(h, &text, &next, &old)
+            let freed = clear(h, &old)?;
+            tells(h, freed, put(h, &text, &next, &old))
         }
         [how @ ("off" | "remove"), line] => {
             let Some(old) = decoded(line).and_then(|line| known(&text, &line)) else { return h.end(CHANGED, GONE) };
@@ -91,6 +96,14 @@ pub fn change(h: &mut Helper, words: &[&str]) -> Step {
         }
         _ => h.unsupported(),
     }
+}
+
+/// Says that a drive isn't mounted any more, if nothing came of the step for which it had to go.
+fn tells(h: &Helper, freed: bool, done: Step) -> Step {
+    if freed && done.is_err() {
+        h.say("The drive isn't mounted any more. Mount it again on the page “Drives”.");
+    }
+    done
 }
 
 /// This line of the file, if it can be changed.
@@ -126,7 +139,9 @@ fn is_on(h: &Helper, name: &str, mark: &str, new: &Line) -> Step {
     }
     let id = new.what.strip_prefix("UUID=").unwrap_or_default();
     let link = fs::read_link(h.pc.path("/dev/disk/by-uuid").join(id)).unwrap_or_default();
-    if there.is_some() && link.file_name().is_some_and(|one| one == name) {
+    // it only leads to one of several disks with the same file system. For all others it says which one gets mounted: a copy has the same id
+    let is_on_several = || ["btrfs", "bcachefs"].contains(&new.kind.as_str()) && disk::id_of(&h.pc, name).eq_ignore_ascii_case(id);
+    if there.is_some() && !id.is_empty() && (link.file_name().is_some_and(|one| one == name) || is_on_several()) {
         return Ok(());
     }
     h.end(CHANGED, "Another drive is in its place now, so nothing was changed. Rescan first.")
@@ -144,19 +159,38 @@ fn free(h: &Helper, name: &str) -> Result<bool, i32> {
     Ok(!places.is_empty())
 }
 
-/// Unmounts what the line is about, if it is in its place already. Something else that is mounted there stays, and the step ends.
-fn clear(h: &Helper, line: &Line) -> Step {
+/// Unmounts what the line is about, if it is in its place already, and says whether it was. Something else that is mounted there stays, and the step
+/// ends.
+fn clear(h: &Helper, line: &Line) -> Result<bool, i32> {
     let name = |path: &Path| files::real_path(&h.pc.path(path)).file_name().map(ToOwned::to_owned);
     let meant = disk::meant(&h.pc, &line.what).and_then(|path| Some(path.file_name()?.to_owned()));
     // another folder of the same drive
     let number = |path: &str| h.pc.path(path).metadata().ok().map(|about| (about.dev(), about.ino()));
     let is_same_folder = line.what.starts_with('/') && number(&line.what).is_some_and(|one| number(&line.place) == Some(one));
-    for mount in files::mount_table(&h.pc).iter().rev().filter(|m| m.place == Path::new(&line.place)) {
-        let is_it = mount.source == Path::new(&line.what) || is_same_folder || meant.is_some() && name(&mount.source) == meant;
-        if !is_it {
-            return h.end(WRONG, "Refused: something else is mounted in that folder.");
-        }
-        if !h.run(&["umount", &line.place]) {
+    let is_it = |mount: &Mount| mount.source == Path::new(&line.what) || is_same_folder || meant.is_some() && name(&mount.source) == meant;
+    if files::mount_table(&h.pc).iter().any(|m| m.place == Path::new(&line.place) && !waits(m) && !is_it(m)) {
+        return h.end(WRONG, "Refused: something else is mounted in that folder.");
+    }
+    let was_there = files::mount_table(&h.pc).iter().any(|m| m.place == Path::new(&line.place) && !waits(m));
+    let_go(h, &line.place)?;
+    Ok(was_there)
+}
+
+/// Nothing is mounted there yet: systemd does it when somebody looks into the folder.
+fn waits(mount: &Mount) -> bool {
+    mount.kind == "autofs"
+}
+
+/// Unmounts all that is mounted there, the last one first.
+fn let_go(h: &Helper, place: &str) -> Step {
+    for mount in files::mount_table(&h.pc).iter().rev().filter(|m| m.place == Path::new(place)) {
+        let gone = if waits(mount) {
+            let unit = h.ask(&["systemd-escape", "-p", "--suffix=automount", place]).text();
+            !unit.trim().is_empty() && h.run(&["systemctl", "stop", unit.trim()])
+        } else {
+            h.run(&["umount", place])
+        };
+        if !gone {
             return h.end(ended::HELD, IN_USE);
         }
     }
@@ -188,18 +222,22 @@ fn write_back(h: &Helper, text: &str) -> bool {
     done
 }
 
-/// Makes the folder if it isn't there. Says which one has to go again when nothing comes of it.
+/// Makes the folder if it isn't there. Says which one has to go again when nothing comes of it. mount goes through links, so none of the folders above
+/// it may be one, or belong to somebody who could make one of it.
 fn folder(h: &Helper, place: &str) -> Result<Option<String>, i32> {
-    if let Ok(about) = h.pc.path(place).symlink_metadata() {
-        let empty = about.is_dir() && fs::read_dir(h.pc.path(place)).is_ok_and(|mut all| all.next().is_none());
-        return if empty { Ok(None) } else { h.end(WRONG, "Refused: that folder has something in it, which nobody could see any more.") };
-    }
     let parts: Vec<&str> = place.split('/').skip(1).collect();
     let mut made = None;
-    let mut path = format!("/{}", parts[0]);
-    let mut now = Own::found(&h.pc, &path);
-    for part in &parts[1..] {
+    let mut path = String::new();
+    let mut now = Own::open(&h.pc, "/");
+    for (n, part) in parts.iter().enumerate() {
         let Ok(folder) = &now else { break };
+        if n + 1 == parts.len() && folder.has(part) {
+            return match folder.is_empty(part) {
+                Ok(true) => Ok(None),
+                Ok(false) => h.end(WRONG, "Refused: that folder has something in it, which nobody could see any more."),
+                Err(_) => h.end(WRONG, "Refused: what is at that place isn't a folder."),
+            };
+        }
         path += &format!("/{part}");
         if made.is_none() && !folder.has(part) {
             made = Some(path.clone());
@@ -222,8 +260,8 @@ fn tidy(h: &Helper, place: &str, made: Option<&str>) {
     }
 }
 
-/// How many mistakes findmnt finds in this text.
-fn mistakes(h: &Helper, text: &str) -> Option<(u32, Vec<String>)> {
+/// How many mistakes findmnt finds in this text. away: this drive isn't there, which doesn't count as one.
+fn mistakes(h: &Helper, text: &str, away: Option<&str>) -> Option<(u32, Vec<String>)> {
     if !h.have("findmnt") {
         return None;
     }
@@ -240,7 +278,12 @@ fn mistakes(h: &Helper, text: &str) -> Option<(u32, Vec<String>)> {
         let errors = line.split(',').filter(|part| part.contains("error"));
         errors.filter_map(|part| part.split_whitespace().next()?.parse::<u32>().ok()).sum()
     });
-    Some((count, lines))
+    // it leaves out the quotes that can stand around a label
+    let bare = |what: &str| what.split_once('=').map_or(what.into(), |(key, value)| format!("{key}={}", value.trim_matches('"')));
+    let missing = away.map(|what| format!("source: {}", bare(&String::from_utf8_lossy(&bytes_without_escapes(what.as_bytes())))));
+    let is_missing = |line: &&String| line.trim().starts_with("[E] unreachable") && missing.as_ref().is_some_and(|what| line.trim().ends_with(what));
+    let missing = lines.iter().filter(is_missing).count() as u32;
+    Some((u32::saturating_sub(count, missing), lines))
 }
 
 /// Writes the new text, and mounts what the line says. When that doesn't work, all is as it was before.
@@ -250,7 +293,9 @@ fn put(h: &Helper, old: &str, new: &str, line: &Line) -> Step {
         tidy(h, &line.place, made.as_deref());
         Err(code)
     };
-    if let (Some((before, _)), Some((after, said))) = (mistakes(h, old), mistakes(h, new))
+    let is_there = disk::meant(&h.pc, &line.what).is_none_or(|path| h.pc.exists(path));
+    let away = (!is_there && line.is_safe()).then_some(&*line.what);
+    if let (Some((before, _)), Some((after, said))) = (mistakes(h, old, away), mistakes(h, new, away))
         && after > before
     {
         h.out.lines(said);
@@ -260,12 +305,12 @@ fn put(h: &Helper, old: &str, new: &str, line: &Line) -> Step {
     if let Err(code) = write(h, new) {
         return tidy(code);
     }
-    let is_there = disk::meant(&h.pc, &line.what).is_none_or(|path| h.pc.exists(Path::new("/dev/disk/by-uuid").join(path)));
-    if !is_there && line.is_safe() {
+    if away.is_some() {
         h.say("The drive isn't there now, so this couldn't be tried out. The PC starts without it, too.");
         return Ok(());
     }
-    if h.run(&["mount", &line.place]) && (h.pc.made_up() || is_mounted(h, &line.place)) {
+    let ran = h.run(&["mount", &line.place]);
+    if ran && (h.pc.made_up() || is_mounted(h, &line.place)) {
         if line.is_by_hand() {
             h.say(format!("{} is mounted now. With the option noauto, it isn't mounted at the start of the PC.", line.place));
             return Ok(());
@@ -275,6 +320,9 @@ fn put(h: &Helper, old: &str, new: &str, line: &Line) -> Step {
             h.say("When the drive isn't there, the PC starts without it.");
         }
         return Ok(());
+    }
+    if ran {
+        h.run(&["umount", &line.place]); // it is somewhere, only not where the line says
     }
     if !write_back(h, old) {
         return h.end(ended::FAILED, format!("Needs you: {FILE} has a line that doesn't work, and it couldn't be taken out again."));
@@ -373,12 +421,19 @@ mod tests {
         b.pc.put("/mnt/full/file", "x");
         fs::create_dir_all(b.pc.path("/home/alex")).unwrap();
         b.link("/srv", "home/alex");
+        fs::create_dir_all(b.pc.path("/home/alex/there")).unwrap();
+        b.pc.put("/mnt/file", "x");
+        b.link("/mnt/link", "../home/alex/there");
         for (line, why) in [
             (NEW.replace("nofail,", ""), "without the option nofail"),
             (NEW.replace("/mnt/Games", "/etc/x"), "the folder must be one below"),
             (NEW.replace("/mnt/Games", "/mnt/old"), "another line has the same folder"),
             (NEW.replace("/mnt/Games", "/mnt/full"), "that folder has something in it"),
             (NEW.replace("/mnt/Games", "/srv/x"), "none of them may be a link"),
+            // what is there already is looked at in the same way
+            (NEW.replace("/mnt/Games", "/srv/there"), "none of them may be a link"),
+            (NEW.replace("/mnt/Games", "/mnt/file"), "isn't a folder"),
+            (NEW.replace("/mnt/Games", "/mnt/link"), "isn't a folder"),
             (NEW.replace("12-ab", "12-ac"), "Another drive is in its place"),
         ] {
             assert!(h.act(&add(&b, &line, "-")).is_err(), "{line}");
@@ -422,7 +477,8 @@ mod tests {
         b.pc.put("/mnt/old/photo", "x");
         assert_eq!(h.act(&format!("fstab on {}", word(&off.text))), Err(WRONG), "the made-up umount doesn't do it");
         let said = b.said();
-        assert!(said.ends_with("RAN umount /mnt/old\nRefused: that folder has something in it, which nobody could see any more.\n"), "{said}");
+        let end = "RAN umount /mnt/old\nRefused: that folder has something in it, which nobody could see any more.\nThe drive isn't mounted any more. Mount it again on the page “Drives”.\n";
+        assert!(said.ends_with(end), "{said}");
         fs::remove_file(b.pc.path("/mnt/old/photo")).unwrap();
         assert_eq!(h.act(&format!("fstab on {}", word(&off.text))), Ok(()));
         assert!(b.said().contains("RAN umount /mnt/old\n"));
@@ -463,6 +519,116 @@ mod tests {
         let off = fstab::of(&b.pc).pop().unwrap();
         assert_eq!(h.act(&format!("fstab on {}", word(&off.text))), Ok(()));
         assert!(b.said().contains("RAN umount /mnt/photos\nThe file"), "it is the same drive");
+    }
+
+    /// findmnt counts a drive that isn't there as a mistake, also with nofail.
+    #[test]
+    fn turned_on_while_the_drive_is_away() {
+        let b = bench("echo never");
+        let mut h = b.helper();
+        let line = "LABEL=\"My\\040Disk\" /mnt/away ext4 defaults,nofail 0 2";
+        let missing = "   [E] unreachable on boot required source: LABEL=My Disk";
+        let finds = |more: &str| {
+            let script = "while [ $# -gt 1 ]; do shift; done\nn=0; while read -r a; do case \"$a\" in LABEL=*) echo '@'; n=1;; esac; done <$1\n";
+            b.program("findmnt", &format!("{}echo \"0 parse errors, $n errors, 1 warning\"", script.replace('@', &format!("{missing}{more}"))));
+        };
+        finds("");
+        b.pc.put(FILE, format!("{TEXT}{line}\n"));
+        assert_eq!(h.act(&format!("fstab off {}", word(line))), Ok(()));
+        let off = fstab::of(&b.pc).pop().unwrap();
+        b.said();
+        assert_eq!(h.act(&format!("fstab on {}", word(&off.text))), Ok(()));
+        assert!(b.said().ends_with("The drive isn't there now, so this couldn't be tried out. The PC starts without it, too.\n"));
+        // any other mistake still counts
+        assert_eq!(h.act(&format!("fstab off {}", word(line))), Ok(()));
+        finds(" and more");
+        assert_eq!(h.act(&format!("fstab on {}", word(&off.text))), Err(ended::FAILED));
+    }
+
+    /// systemd mounts it when somebody looks into the folder, and so it does while the folder is checked.
+    #[test]
+    fn one_that_is_mounted_when_it_is_used() {
+        let b = bench("echo \"RAN mount $*\"");
+        let mut h = b.helper();
+        let line = "nas:/files /mnt/old nfs nofail,x-systemd.automount 0 0";
+        b.pc.put(FILE, format!("{}{line}\n", TEXT.lines().take(2).map(|line| format!("{line}\n")).collect::<String>()));
+        b.program("systemd-escape", "[ \"$*\" = '-p --suffix=automount /mnt/old' ] && echo mnt-old.automount");
+        let table = b.pc.path("/proc/self/mountinfo");
+        let root = "22 1 8:1 / / rw - ext4 /dev/sda1 rw";
+        let waits = "40 22 0:45 / /mnt/old rw - autofs systemd-1 rw";
+        let share = "41 40 0:46 / /mnt/old rw - nfs4 nas:/files rw";
+        let mounts = |rows: &[&str]| drop(b.pc.put("/proc/self/mountinfo", rows.iter().map(|row| format!("{row}\n")).collect::<String>()));
+        b.program("umount", &format!("echo \"RAN umount $*\"; printf '{root}\\n{waits}\\n' >'{}'", table.display()));
+        b.program("systemctl", &format!("echo \"RAN systemctl $*\"; [ \"$1\" != stop ] || echo '{root}' >'{}'", table.display()));
+        mounts(&[root, waits, share]);
+        let next = "nas:/files /mnt/new nfs nofail,x-systemd.automount 0 0";
+        assert_eq!(h.act(&format!("fstab change {} {}", word(line), word(next))), Ok(()), "{}", b.said());
+        assert!(b.said().starts_with("RAN umount /mnt/old\nRAN systemctl stop mnt-old.automount\n"));
+        b.pc.put(FILE, format!("{line}\n"));
+        assert_eq!(h.act(&format!("fstab off {}", word(line))), Ok(()));
+        mounts(&[root, waits, share]);
+        b.said();
+        let off = fstab::of(&b.pc).pop().unwrap();
+        assert_eq!(h.act(&format!("fstab on {}", word(&off.text))), Ok(()), "{}", b.said());
+        assert!(b.said().starts_with("RAN umount /mnt/old\nRAN systemctl stop mnt-old.automount\n"));
+    }
+
+    /// Each disk of such a file system has the same id, and only one of them has the link.
+    #[test]
+    fn a_file_system_on_several_disks() {
+        let b = bench("echo \"RAN mount $*\"");
+        made_up::drive(&b.pc, "sdc", "ata3", 60_062_500, 1);
+        let mut h = b.helper();
+        let on_sdc = |line: &str| format!("fstab add sdc1 {} {} -", disk::one(&b.pc, "sdc1").unwrap().mark, word(line));
+        let btrfs = NEW.replace("ext4", "btrfs");
+        assert_eq!(h.act(&on_sdc(&btrfs)), Err(CHANGED));
+        b.pc.put("/run/udev/data/b8:33", "E:ID_FS_UUID=12-ab\n");
+        // any other one is a copy, and the drive with the link would be mounted in its place
+        assert_eq!(h.act(&on_sdc(NEW)), Err(CHANGED));
+        assert_eq!(h.act(&on_sdc(&btrfs)), Ok(()), "{}", b.said());
+    }
+
+    /// As installers name what LVM and LUKS have made.
+    #[test]
+    fn a_drive_by_another_name() {
+        let b = bench("echo \"RAN mount $*\"");
+        let line = "/dev/mapper/vg-data /srv/data xfs defaults 0 0";
+        b.pc.put(FILE, format!("{TEXT}{line}\n"));
+        fs::create_dir_all(b.pc.path("/dev/mapper")).unwrap();
+        b.link("/dev/mapper/vg-data", "../dm-1");
+        b.pc.put("/dev/dm-1", "");
+        let next = "/dev/mapper/vg-data /srv/data xfs defaults,nofail 0 0";
+        assert_eq!(b.helper().act(&format!("fstab change {} {}", word(line), word(next))), Ok(()));
+        let said = b.said();
+        assert!(said.contains("RAN mount /srv/data\n") && !said.contains("isn't there now"), "{said}");
+    }
+
+    #[test]
+    fn a_folder_right_below_the_top() {
+        let b = bench("echo wrong fs type; exit 32");
+        let (line, next) = ("UUID=12-ab /data ext4 defaults 0 2", "UUID=12-ab /data ext4 nofail 0 2");
+        b.pc.put(FILE, format!("{TEXT}{line}\n"));
+        let change = format!("fstab change {} {}", word(line), word(next));
+        // it is made for the try, and goes again
+        assert_eq!(b.helper().act(&change), Err(ended::FAILED));
+        assert!(b.said().contains("wrong fs type") && !b.pc.exists("/data"));
+        b.pc.put("/data/file", "x");
+        assert_eq!(b.helper().act(&change), Err(WRONG));
+        assert_eq!(b.said(), "Refused: that folder has something in it, which nobody could see any more.\n");
+        // whoever has it: something gets mounted over it
+        fs::remove_file(b.pc.path("/data/file")).unwrap();
+        fs::set_permissions(b.pc.path("/data"), std::os::unix::fs::PermissionsExt::from_mode(0o777)).unwrap();
+        b.program("mount", "echo \"RAN mount $*\"");
+        assert_eq!(b.helper().act(&change), Ok(()), "{}", b.said());
+    }
+
+    #[test]
+    fn it_stays_mounted_when_nothing_comes_of_it() {
+        let b = bench("echo never");
+        made_up::mounts(&b.pc, &[("8:17", "/dev/sdb1", "/run/media/alex/Games"), ("8:33", "/dev/sdc1", "/mnt/Games")]);
+        fs::create_dir_all(b.pc.path("/mnt/Games")).unwrap();
+        assert_eq!(b.helper().act(&add(&b, NEW, "-")), Err(WRONG));
+        assert_eq!(b.said(), "Refused: something else is mounted in that folder.\n");
     }
 
     #[test]

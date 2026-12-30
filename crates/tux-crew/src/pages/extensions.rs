@@ -81,7 +81,9 @@ impl Tool for Addons {
         Box::new(|work, _| {
             let all = extensions::all(&work.pc);
             let everywhere = all.extensions.iter().filter(|e| e.on && e.everywhere).count();
-            let odd = all.extensions.iter().filter(|e| e.stands_out()).count();
+            let given = |e: &&Extension| e.from == From::Program && !e.unsigned;
+            let odd = all.extensions.iter().filter(|e| e.stands_out() && !given(e)).count();
+            let given = all.extensions.iter().filter(|e| e.on).filter(given).count();
             let mut note = vec![];
             let unread = all.unread.iter().cloned().collect::<Vec<_>>().join(", ");
             if !unread.is_empty() {
@@ -103,6 +105,13 @@ impl Tool for Addons {
                             "{n} didn't come from the official store of its browser.",
                             "{n} didn't come from the official store of their browser.",
                             odd
+                        ));
+                    }
+                    if given > 0 {
+                        note.push(trn!(
+                            "{n} was put there by a program or an administrator.",
+                            "{n} were put there by a program or an administrator.",
+                            given
                         ));
                     }
                 }

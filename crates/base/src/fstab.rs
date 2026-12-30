@@ -112,7 +112,7 @@ pub fn shown(text: &str) -> String {
     for part in text.split_inclusive([',', ' ', '\t']) {
         let end = part.len() - part.trim_end_matches([',', ' ', '\t']).len();
         match part.split_once('=') {
-            Some((key @ ("password" | "password2" | "pass" | "passwd"), _)) => parts.push(format!("{key}=…{}", &part[part.len() - end..])),
+            Some((key @ ("password" | "password2" | "pass" | "passwd" | "secret"), _)) => parts.push(format!("{key}=…{}", &part[part.len() - end..])),
             _ => parts.push(part.to_string()),
         }
     }
@@ -317,6 +317,10 @@ mod tests {
     fn passwords_are_not_shown() {
         let line = "//nas/x /mnt/nas cifs username=me,password=a=b,uid=1000 0 0";
         assert_eq!(shown(line), "//nas/x /mnt/nas cifs username=me,password=…,uid=1000 0 0");
+        assert_eq!(
+            shown("ceph /mnt/c ceph name=me,secret=AQ==,_netdev,secretfile=/etc/x 0 0"),
+            "ceph /mnt/c ceph name=me,secret=…,_netdev,secretfile=/etc/x 0 0"
+        );
         assert_eq!((shown("cifs, pass=x"), shown("password=x"), shown("a,b\tc")), ("cifs, pass=…".into(), "password=…".into(), "a,b\tc".into()));
     }
 

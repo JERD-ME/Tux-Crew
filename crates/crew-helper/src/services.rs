@@ -2,12 +2,13 @@
 //! Services and programs that don't belong to the user: starting, stopping, and whether they start with the PC. The app asks first, and this has the
 //! last word on what holds the system together.
 
-use crew_base::units::{is_vital, is_vital_program, never_start};
+use crew_base::units::{is_vital, is_vital_program, never_enable, never_start};
 use crew_base::{ended, names, system, units};
 use nix::errno::Errno;
 use nix::sys::signal::Signal;
 
 use crate::busy::BEGAN;
+use crate::firewall;
 use crate::helper::{Helper, Step, WRONG};
 use crate::own::Own;
 use crate::pattern::{is_name, is_number};
@@ -99,9 +100,17 @@ pub fn service(h: &mut Helper, words: &[&str]) -> Step {
         if is_vital(name) {
             return h.vital(unit);
         }
-        if ["start", "enable"].contains(&what) && never_start(name) {
+        if what == "start" && never_start(name) || what == "enable" && never_enable(name) {
             return h.end(ended::FAILED, format!("Refused: {unit} can end the session or open the PC for others."));
         }
+    }
+    if ["start", "enable"].contains(&what)
+        && let Some(rival) = std::iter::once(unit).chain(others.split_whitespace()).find_map(|name| firewall::beside(h, name))
+    {
+        let why = format!(
+            "Refused: {rival} is at work or turned on for the start of the PC, and two firewalls get in each other's way. Turn that one off first."
+        );
+        return h.end(ended::FAILED, why);
     }
     // the note about what was turned off here must not take in a name that nobody has set up
     if ["start", "enable", "disable"].contains(&what) && !h.is_set_up(unit) {
@@ -418,6 +427,12 @@ mod tests {
             ("start debug-shell.service", real, ""),
             ("start systemd-poweroff.service", real, ""),
             ("start my-reboot.service", real, ""),
+            ("start nvidia-suspend.service", real, ""),
+            ("disable nvidia-suspend.service", real, "DID disable -- nvidia-suspend.service\n"),
+            ("enable nvidia-suspend.service", real, "DID enable -- nvidia-suspend.service\n"),
+            ("disable debug-shell.service", real, "DID disable -- debug-shell.service\n"),
+            ("enable debug-shell.service", real, ""),
+            ("enable my-reboot.service", real, ""),
             ("enable cups.service", bare, ""),
             ("enable cups.service", real, "DID enable -- cups.service\n"),
             ("disable cups.service", real, "DID disable -- cups.service\n"),
@@ -438,6 +453,45 @@ mod tests {
             let said = b.said();
             assert!(if did.is_empty() { !said.contains("DID") && !said.is_empty() } else { said == did }, "{words} {file}: {said}");
         }
+    }
+
+    /// One of them can empty the rules of the other.
+    #[test]
+    fn never_a_second_firewall() {
+        let b = Bench::new();
+        let real = "/usr/lib/real";
+        b.pc.put(real, "[Install]\nWantedBy=multi-user.target\n");
+        b.program("ufw", "echo 'Status: active'");
+        // which one runs or comes with the PC
+        let is = |unit: &str| {
+            systemd(&b, "inactive", real);
+            let script = format!(
+                "case \"$*\" in *is-*{unit}*) ;; *is-*) exit 3 ;; 'show -p Id '*) echo \"$6\" ;; *ActiveState*) echo inactive ;; *FragmentPath*) echo {real} ;; \
+                 show*) ;; *) echo \"DID $*\" ;; esac"
+            );
+            b.program("systemctl", &script);
+        };
+        is("nothing");
+        b.pc.put("/etc/ufw/ufw.conf", "ENABLED=yes\n");
+        let mut h = b.helper();
+        for unit in ["nftables", "firewalld", "shorewall", "iptables"] {
+            for what in ["start", "enable"] {
+                assert_eq!(h.act(&format!("service {what} {unit}.service")), Err(ended::FAILED), "{what} {unit}");
+                let said = b.said();
+                assert!(said.starts_with("Refused: ufw is at work or turned on") && !said.contains("DID"), "{said}");
+            }
+        }
+        for words in ["start ufw.service", "enable ufw.service", "start cups.service", "disable nftables.service"] {
+            assert_eq!(h.act(&format!("service {words}")), Ok(()), "{words}");
+        }
+        b.said();
+        b.pc.put("/etc/ufw/ufw.conf", "ENABLED=no\n");
+        assert_eq!(h.act("service start nftables.service"), Ok(()));
+        b.said();
+        is("firewalld");
+        assert_eq!(h.act("service start nftables.service"), Err(ended::FAILED));
+        assert!(b.said().starts_with("Refused: firewalld is at work"));
+        assert_eq!(h.act("service start firewalld.service"), Ok(()));
     }
 
     /// A package can bring the link that starts a timer, and systemd leaves that where it is.

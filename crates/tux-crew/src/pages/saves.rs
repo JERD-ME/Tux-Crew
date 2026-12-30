@@ -53,7 +53,9 @@ pub struct Games {
 
 /// away: the drive with the copies isn't connected, so nobody knows which there are.
 fn line(game: &saves::Game, copies: Vec<Copy>, state: State, away: bool) -> Thing<Games> {
-    let last = match (state, copies.first()) {
+    // the one that has the files as they are now needn't be the newest one
+    let told = saves::same(game, &copies).or(copies.first());
+    let last = match (state, told) {
         _ if away => tr!("not known"),
         (State::Same, Some(copy)) => copy.day.clone(),
         (_, Some(copy)) => tr!("{day}, older", day = copy.day),
@@ -72,7 +74,7 @@ fn line(game: &saves::Game, copies: Vec<Copy>, state: State, away: bool) -> Thin
     } else {
         tr!("Steam Cloud has nothing of it from this PC, so a copy here can be the only one.")
     });
-    if let Some(without) = copies.first().map(|copy| copy.without).filter(|n| *n > 0) {
+    if let Some(without) = told.map(|copy| copy.without).filter(|n| *n > 0) {
         more.push(trn!(
             "{n} file couldn't be read, so the last copy isn't complete.",
             "{n} files couldn't be read, so the last copy isn't complete.",
@@ -99,7 +101,7 @@ fn line(game: &saves::Game, copies: Vec<Copy>, state: State, away: bool) -> Thin
         can.extend([Act::Back, Act::Open]);
     }
     let changed = game.newest().map(|at| date(at as f64, "%Y-%m-%d %H:%M")).unwrap_or_default();
-    let whole = state == State::Same && copies.first().is_none_or(|copy| copy.without == 0);
+    let whole = state == State::Same && told.is_none_or(|copy| copy.without == 0);
     let item = Item { id: game.id.clone(), name: game.title(), copies };
     let shade = if whole { Shade::Plain } else { Shade::Warn };
     Thing::new(&game.id, [game.title(), human(game.size()), changed, last]).shade(shade).more(more.join("\n")).can(item, can)

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use crew::admin::Admin;
 use crew::desk::Desk;
-use crew::download::Download;
+use crew::download::{Download, names_size};
 use crew::history::Run;
 use crew::hwinfo::Screen;
 use crew::live::{self, Watch};
@@ -68,16 +68,24 @@ pub struct Work {
     stop: Arc<AtomicBool>,
     /// Shows the commands. None: nobody wants to see them.
     shell: Option<Arc<Shell>>,
-    /// What a step printed since the window last had time for it.
-    printed: Arc<Mutex<Vec<String>>>,
+    /// What a step printed, on its way to the window.
+    printed: Arc<Mutex<Printed>>,
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Nobody reads more lines at once, and a package manager doesn't print so many.
-const MOST_PRINTED: usize = 1000;
+/// Messages about what a step prints that the window hasn't read yet.
+#[derive(Default)]
+struct Printed {
+    /// There is one that says that the step is alive.
+    life: bool,
+    /// So many are about the size of a download.
+    sizes: usize,
+}
+/// No package manager names more sizes at once.
+const MOST_SIZES: usize = 100;
 
 /// What becomes of a step when the window closes in the middle of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,24 +98,30 @@ pub enum Cut {
 }
 
 impl Work {
-    /// A step hears itself. Only one message about it is on its way to the window at a time, however fast it prints.
+    /// A step hears itself. However fast it prints, only a few messages about it are on their way to the window at a time.
     pub fn printed(&self, line: &str) {
-        let mut lines = lock(&self.printed);
-        if lines.len() < MOST_PRINTED {
-            lines.push(line.to_string());
+        let size = names_size(line).then(|| line.to_string());
+        {
+            let mut printed = lock(&self.printed);
+            match size {
+                Some(_) if printed.sizes < MOST_SIZES => printed.sizes += 1,
+                None if !printed.life => printed.life = true,
+                _ => return,
+            }
         }
-        if lines.len() > 1 {
-            return;
-        }
-        drop(lines);
         let printed = self.printed.clone();
         self.act(move |app| {
-            let lines = std::mem::take(&mut *lock(&printed));
+            let mut printed = lock(&printed);
+            match size {
+                Some(_) => printed.sizes -= 1,
+                None => printed.life = false,
+            }
+            drop(printed);
             let now = app.bridge.pc.steady();
             if let Some(job) = &mut app.bridge.job {
                 job.heard = Instant::now();
-                if let Some(download) = &mut job.download {
-                    lines.iter().for_each(|line| download.line(line, now));
+                if let Some((download, line)) = job.download.as_mut().zip(size) {
+                    download.line(&line, now);
                 }
             }
         });

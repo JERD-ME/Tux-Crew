@@ -109,9 +109,10 @@ fn found_in_the_text_and_saved_as_it_is_shown() {
     let place = b.rig.pc.home.join("messages.txt");
     b.rig.press("Save as a file…");
     b.rig.until("a place can be chosen", |app| !app.sheets.is_empty());
-    b.rig.write("Folder", &format!("{}\n", b.rig.pc.home.display()));
-    b.rig.frames(5);
+    let home = b.rig.pc.home.display().to_string();
+    b.rig.write("Folder", &home);
     b.rig.write("Name", "messages.txt");
+    b.rig.until_usable("Save");
     b.rig.press("Save");
     b.rig.until("it is saved", |_| place.exists());
     let text = std::fs::read_to_string(&place).unwrap();
@@ -176,7 +177,8 @@ fn old_ones_can_be_deleted() {
     b.rig.press("Also old text logs in /var/log");
     b.rig.press("Delete…");
     b.rig.asks("Delete old logs?");
-    assert!(b.rig.output().contains("The system log takes 3.9G now.\nOld text logs in /var/log"));
+    assert!(b.rig.output().contains("The system log takes 3.9G now.\nThe log goes in whole files"));
+    assert!(b.rig.output().contains("\nOld text logs in /var/log that the system has put away go, too."));
     assert!(b.rig.output().contains("These files go:\n    /var/log/syslog.1  2 MB"));
     b.rig.answer("n");
     assert_eq!(b.rig.helper.asked(), ["preview-older-logs 1-week and-files"]);

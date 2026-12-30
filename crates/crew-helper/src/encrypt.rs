@@ -83,7 +83,13 @@ pub fn drive_password(h: &mut Helper, words: &[&str]) -> Step {
     }
     if how == "remove" {
         // without this, the last way to the files could go
-        if !asked(h, &["open", "--test-passphrase", "--key-file=-", &path], &second).worked() {
+        let opens = |word: &Secret| asked(h, &["open", "--test-passphrase", "--key-file=-", &path], word).worked();
+        let Some(nonsense) = crate::helper::secret(&h.pc) else { return h.end(ended::FAILED, "Nothing was changed: there are no random numbers.") };
+        if opens(&Secret::new(&nonsense)) {
+            // cryptsetup asks a TPM or a security key first, and doesn't look at the password then
+            return h.end(ended::FAILED, "Nothing was changed: the drive opens on this PC without a password, such as with its TPM, so nobody can say whether the one that stays is right.");
+        }
+        if !opens(&second) {
             return h.end(ended::FAILED, "Nothing was changed: the password that stays doesn't open this drive.");
         }
         if !asked(h, &["luksRemoveKey", "--batch-mode", "--key-file=-", &path], &first).worked() {
@@ -119,6 +125,7 @@ mod tests {
         made_up::drive(&b.pc, "sdb", "ata2", 60_062_500, 2);
         b.pc.put("/dev/sdb", "");
         b.pc.put("/dev/sdb1", "");
+        b.pc.put("/dev/urandom", "0123456789abcdef");
         b.program(
             "cryptsetup",
             "echo \"RAN cryptsetup $*\"; case \"$1\" in isLuks|close) ;; *) echo \"READ $(/bin/cat | /bin/tr '\\n' '|')\" >>$0.read;; esac",
@@ -243,10 +250,21 @@ mod tests {
         assert_eq!(h.act(&act("change", "old", "new")), Ok(()));
         assert!(b.said().ends_with("RAN cryptsetup luksChangeKey --batch-mode --force-password /dev/sda1\nThe drive has the new password.\n"));
         assert_eq!(h.act(&act("add", "old", "new")), Ok(()));
+        let reads = "read -r a; echo \"READ $a\" >>$0.read; case \"$a\" in goes|stays) ;; *) exit 2;; esac";
+        b.program("cryptsetup", &format!("echo \"RAN cryptsetup $*\"; [ \"$1\" = isLuks ] && exit; {reads}"));
         assert_eq!(h.act(&act("remove", "goes", "stays")), Ok(()));
-        assert_eq!(read(&b), "READ old|new|\nREAD old|new|\nREAD stays\nREAD goes\n");
+        let read = read(&b);
+        let read: Vec<&str> = read.lines().collect();
+        // first a word that can't be right
+        assert_eq!((read.len(), &read[..2], &read[3..]), (5, &["READ old|new|"; 2][..], &["READ stays", "READ goes"][..]));
+        assert!(read[2].len() == 5 + 32);
         b.said();
         assert_eq!(h.act(&act("remove", "same", "same")), Err(WRONG));
+        // the drive opens with the TPM of the PC, whatever the password is
+        b.tells(&["cryptsetup"]);
+        assert_eq!(h.act(&act("remove", "goes", "a typo")), Err(ended::FAILED));
+        let said = b.said();
+        assert!(!said.contains("luksRemoveKey") && said.contains("opens on this PC without a password"), "{said}");
         b.program("cryptsetup", "[ \"$1\" = isLuks ] || exit 2");
         for (how, why) in [("change", "the password doesn't open this drive"), ("remove", "the password that stays doesn't open this drive")] {
             b.said();

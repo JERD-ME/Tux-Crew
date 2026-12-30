@@ -39,11 +39,11 @@ const PRIVATE: [&[&str]; 19] = [
     &["podman", "inspect", "{{json .}}"],
     &["podman", "system", "df"],
     &["docker", "system", "df"],
-    // who signed in, from where, and what somebody typed as a name by mistake
-    &["journalctl", "SYSLOG_FACILITY=10"],
     &["lastlog2"],
     // the numbers of a modem and its SIM, and text messages
     &["mmcli", "-J"],
+    // the name that signs in to a server
+    &["iscsiadm", "show"],
 ];
 
 /// Somebody who shows what is typed, such as the live output.
@@ -185,9 +185,15 @@ pub fn without_passwords(line: &str) -> Cow<'_, str> {
     Cow::Owned(found + rest)
 }
 
+/// The system log says who signed in, from where, and what somebody typed as a name by mistake. These only show what the kernel says, or no
+/// messages at all.
+const HARMLESS: [&str; 6] = ["-k", "--disk-usage", "--list-boots", "--rotate", "--flush", "--sync"];
+
 pub fn is_private<S: AsRef<OsStr>>(command: &[S]) -> bool {
-    let has = |word: &&str| command.iter().any(|w| w.as_ref().to_str().is_some_and(|w| w.rsplit('/').next() == Some(*word) || w == *word));
-    PRIVATE.iter().any(|words| words.iter().all(has))
+    let is = |test: &dyn Fn(&str) -> bool| command.iter().any(|word| word.as_ref().to_str().is_some_and(test));
+    let has = |word: &&str| is(&|w| w.rsplit('/').next() == Some(*word) || w == *word);
+    let of_the_log = || has(&"journalctl") && !is(&|word| HARMLESS.contains(&word) || word.starts_with("--vacuum-"));
+    PRIVATE.iter().any(|words| words.iter().all(has)) || of_the_log()
 }
 
 /// The command as it would be typed. admin: with "sudo" in front, because the admin helper runs it.
@@ -523,10 +529,19 @@ mod tests {
             &["/usr/bin/crontab", "-l"],
             &["dnf", "-q", "config-manager", "--dump", "*"],
             &["podman", "system", "df", "-v"],
+            &["journalctl", "-u", "sshd.service", "-b", "-q", "-o", "short", "-n", "40"],
+            &["journalctl", "-b", "0", "-p", "7", "-r", "-n", "5000", "-o", "json"],
+            &["journalctl", "-q", "-n", "1", "-o", "cat", "_TRANSPORT=audit"],
         ] {
             assert_eq!(Answer::of(command, &[b"RESTIC_PASSWORD=hunter2\n"]), Answer { private: true, ..Answer::default() }, "{command:?}");
         }
+        assert!(
+            is_private(&["iscsiadm", "-m", "node", "-T", "iqn.x", "-p", "nas", "-o", "show"]) && !is_private(&["iscsiadm", "-m", "node", "--login"])
+        );
         assert!(!is_private(&["dnf", "config-manager", "setopt", "x.enabled=1"]) && !is_private(&["systemctl", "show"]));
         assert_eq!(Answer::of(&["crontab", "-l"], &[b""]), Answer::default());
+        for command in [&["journalctl", "-k", "-b"][..], &["journalctl", "--disk-usage"], &["journalctl", "--rotate", "--vacuum-time=7d"]] {
+            assert!(!is_private(command), "{command:?}");
+        }
     }
 }

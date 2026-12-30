@@ -24,7 +24,7 @@ pub enum Act {
 pub struct Copied {
     shown: bool,
     /// Which managers have something, and how much. For the question.
-    full: Vec<String>,
+    full: Vec<(Manager, usize)>,
 }
 
 fn lines(board: &Board, open: bool) -> Vec<Thing<Copied>> {
@@ -53,7 +53,7 @@ fn lines(board: &Board, open: bool) -> Vec<Thing<Copied>> {
 impl Tool for Copied {
     type Act = Act;
     type Item = (Manager, Entry);
-    type Seen = Vec<String>;
+    type Seen = Vec<(Manager, usize)>;
 
     fn page(pages: &mut Pages) -> &mut Clipboard {
         &mut pages.clipboard
@@ -85,8 +85,7 @@ impl Tool for Copied {
                 (true, false) => vec![Act::Show, Act::Clear],
             };
             let note = if boards.is_empty() { tr!("There is no clipboard manager any more.") } else { String::new() };
-            let full = boards.iter().filter_map(|board| Some((board.manager.name(), board.entries.as_ref()?.len())));
-            let full = full.filter(|(_, n)| *n > 0).map(|(name, n)| format!("  {name}: {}", trn!("{n} entry", "{n} entries", n))).collect();
+            let full = boards.iter().filter_map(|board| Some((board.manager, board.entries.as_ref()?.len()))).filter(|(_, n)| *n > 0).collect();
             Ok(Found { seen: full, things: boards.iter().flat_map(|board| lines(board, open)).collect(), note, can, ..Found::default() })
         })
     }
@@ -96,13 +95,14 @@ impl Tool for Copied {
         std::mem::take(&mut self.shown)
     }
 
-    fn took(&mut self, full: Vec<String>) {
+    fn took(&mut self, full: Vec<(Manager, usize)>) {
         self.full = full;
     }
 
     fn press(&mut self, act: Act, item: Option<&(Manager, Entry)>, _: &List<Copied>, _: &mut Bridge) -> Next {
-        let step = |title, what: &[String], work| {
-            let note = what.iter().cloned().chain([tr!("This can't be undone.")]).collect::<Vec<_>>().join("\n");
+        let step = |title, what: &[(Manager, usize)], work| {
+            let what = what.iter().map(|(manager, n)| format!("  {}: {}", manager.name(), trn!("{n} entry", "{n} entries", *n)));
+            let note = what.chain([tr!("This can't be undone.")]).collect::<Vec<_>>().join("\n");
             Fix { record: "tool".into(), group: String::new(), grave: true, ..Fix::own("clipboard", title, note, work) }.into()
         };
         match (act, item) {
@@ -110,7 +110,10 @@ impl Tool for Copied {
                 self.shown = act == Act::Show;
                 Next::Again
             }
-            (Act::Clear, _) => step(tr!("Clear the clipboard history"), &self.full, clipboard::clear()),
+            (Act::Clear, _) => {
+                let full = self.full.iter().map(|(manager, _)| *manager).collect();
+                step(tr!("Clear the clipboard history"), &self.full, clipboard::clear(full))
+            }
             (Act::Delete, Some((manager, entry))) => {
                 step(tr!("Delete one entry of the clipboard history"), &[], clipboard::delete(*manager, entry.clone()))
             }

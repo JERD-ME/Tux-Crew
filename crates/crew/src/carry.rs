@@ -141,7 +141,7 @@ impl Carried {
         Ok(problems)
     }
 
-    /// Takes over everything else. What is protected or saved here already stays. Says what didn't work.
+    /// Takes over everything else. What is protected here already stays, and a profile with the same name is replaced. Says what didn't work.
     pub fn apply(self, pc: &Pc) -> Vec<String> {
         let mut problems = vec![];
         let mut note = |what: String, done: Result<(), String>| {

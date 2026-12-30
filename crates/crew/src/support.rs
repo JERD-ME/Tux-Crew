@@ -38,7 +38,7 @@ const KNOWN: [(&str, &str, &str, &str); 10] = [
 ];
 
 /// The Ubuntu that others are built on.
-const BASES: [(&str, &str); 4] = [("focal", "20.04"), ("jammy", "22.04"), ("noble", "24.04"), ("resolute", "26.04")];
+pub const BASES: [(&str, &str); 4] = [("focal", "20.04"), ("jammy", "22.04"), ("noble", "24.04"), ("resolute", "26.04")];
 
 fn is_date(text: &str) -> bool {
     text.len() == 10 && text.bytes().enumerate().all(|(n, b)| if n == 4 || n == 7 { b == b'-' } else { b.is_ascii_digit() })

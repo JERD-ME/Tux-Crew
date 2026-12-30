@@ -8,11 +8,12 @@ use crew::keep::Unreadable;
 use crew::pc::Pc;
 use crew::schednote::{self, Answer, Past, Waiting};
 use crew::schedule::{self, Group, Item, Often, Plan};
+use crew::settings::Settings;
 use crew::step::{Mark, ended};
 use crew::system::System;
 use crew::text::sentence;
 use crew::words::Moment;
-use crew::{moving, tr, trn};
+use crew::{goback, moving, tr, trn};
 use egui::Ui;
 
 use super::{Page, sections};
@@ -87,7 +88,7 @@ impl Row {
             },
             |ui| {
                 let name = tr!("How often: {title}", title = item.title);
-                ui.add_enabled_ui(ticked, |ui| kit::choice(ui, &name, often, &often_names()));
+                kit::choice_if(ui, ticked, &name, often, &often_names());
             },
         );
         ui.add_space(look.px(4.0));
@@ -301,7 +302,7 @@ impl SchedulePage {
                 kit::together(ui, &words, |ui| {
                     kit::title(ui, &words);
                     other = kit::choice(ui, &words, &mut often, &often_names());
-                    if ui.available_width() > look.px(14.0) {
+                    if ui.available_size_before_wrap().x > look.px(14.0) {
                         ui.add_space(look.px(14.0)); // not at the edge: it would make the page wider than the window
                     }
                 });
@@ -317,7 +318,7 @@ impl SchedulePage {
                         kit::together(ui, &words, |ui| {
                             kit::text(ui, &words);
                             kit::choice(ui, &words, chosen, names);
-                            if ui.available_width() > look.px(14.0) {
+                            if ui.available_size_before_wrap().x > look.px(14.0) {
                                 ui.add_space(look.px(14.0));
                             }
                         });
@@ -529,24 +530,32 @@ impl SchedulePage {
             self.outcome = tr!("Tick at least one box first, or press Turn off.");
             return;
         }
-        let root = chosen.iter().filter(|i| i.root && self.alone).map(|i| i.id.clone()).collect();
-        let action = schedule::request(&bridge.pc, &plan, &root, &bridge.system, &bridge.settings);
-        bridge.ask(what_is_saved(&plan, &chosen, action.is_some(), self.alone), move |app, yes| {
+        let root: BTreeSet<String> = chosen.iter().filter(|i| i.root && self.alone).map(|i| i.id.clone()).collect();
+        let (wanted, alone) = (plan.clone(), self.alone);
+        // it can have to ask some programs whether there are restore points
+        let work = move |work: &Work| schedule::request(&work.pc, &wanted, &root, &work.system, &Settings::of(&work.pc));
+        bridge.aside(work, move |app, action| match action {
+            Ok(action) => SchedulePage::ask_to_save(&mut app.bridge, plan, &chosen, action, alone),
+            Err(why) => app.pages.schedule.outcome = why,
+        });
+    }
+
+    fn ask_to_save(bridge: &mut Bridge, plan: Plan, chosen: &[Item], action: Option<String>, alone: bool) {
+        bridge.ask(what_is_saved(&plan, chosen, action.is_some(), alone), move |app, yes| {
             if !yes {
                 app.pages.schedule.outcome = tr!("Not saved.");
                 return;
             }
-            app.pages.schedule.go(&mut app.bridge, action, tr!("Saved."), true, move |pc| match schedule::save(pc, &plan) {
-                Ok(true) => Ok(()),
-                Ok(false) => {
-                    let more = if schedule::root_plan(pc).often.is_empty() {
-                        String::new()
-                    } else {
-                        tr!(" The admin steps are on the schedule. Press \"Turn off…\" to remove them.")
-                    };
-                    Err(tr!("systemd didn't accept the part that runs as you, so no notification would come.") + &more)
-                }
-                Err(why) => Err(crew::text::reason(&why)),
+            app.pages.schedule.go(&mut app.bridge, action, tr!("Saved."), true, move |pc| {
+                let why = match schedule::save(pc, &plan) {
+                    Ok(true) => return Ok(()),
+                    Ok(false) => tr!("systemd didn't accept the part that runs as you, so no notification would come."),
+                    Err(why) => tr!("The part that runs as you couldn't be saved: {why}.", why = crew::text::reason(&why)),
+                };
+                Err(match schedule::root_plan(pc).often.is_empty() {
+                    true => why,
+                    false => why + &tr!(" The admin steps are on the schedule. Press \"Turn off…\" to remove them."),
+                })
             });
         });
     }
@@ -569,6 +578,12 @@ impl SchedulePage {
     }
 
     fn run_now(&mut self, bridge: &mut Bridge) {
+        if matches!(goback::state(&bridge.pc), goback::State::Inside(_)) {
+            self.outcome = tr!(
+                "Nothing was started: this system runs for this one time only, and the usual one has the schedule. \"Restore points\" can make this one the usual system."
+            );
+            return;
+        }
         let (plan, root) = (schedule::whole_plan(&bridge.pc), schedule::root_plan(&bridge.pc));
         let action = (!root.often.is_empty()).then(|| "schedule-now".to_string());
         let mut text = trn!("That is {n} step.", "That is {n} steps.", plan.often.len())
@@ -622,7 +637,8 @@ impl SchedulePage {
         self.outcome.clear();
         let doing = if action.is_some() && !bridge.admin.running() { tr!("Waiting for your password") } else { tr!("Saving") };
         let changing = action.is_none();
-        let work = move |work: &Work| -> Result<Option<Filled>, String> {
+        let work = move |work: &Work| -> Result<(Option<Filled>, String), String> {
+            let mut more = String::new();
             // the timer was faster than the click
             if !saves && schedule::own_running(&work.pc) {
                 return Err(tr!("A scheduled run is at work already."));
@@ -637,20 +653,23 @@ impl SchedulePage {
                 });
                 let mut said: Vec<String> = vec![];
                 let code = work.admin.act(&work.pc, &action, &mut said, &mut |_, _| {}).map_err(|e| e.to_string())?;
-                if code != ended::DONE {
+                // it holds here, and the words say where it doesn't
+                if code == ended::PARTLY {
+                    more = format!(" {}", said.join(" "));
+                } else if code != ended::DONE {
                     return Err(if said.is_empty() { tr!("The admin part didn't work.") } else { said.join(" ") });
                 }
             }
             own(&work.pc)?;
-            Ok(saves.then(|| Filled::of(&work.pc, &work.system)))
+            Ok((saves.then(|| Filled::of(&work.pc, &work.system)), more))
         };
         bridge.start(How::doing(doing), work, move |app, result| {
             let page = &mut app.pages.schedule;
             // after a failure what was chosen stays
             page.outcome = match result.and_then(|r| r) {
-                Ok(filled) => {
+                Ok((filled, more)) => {
                     filled.into_iter().for_each(|f| page.fill(f));
-                    good
+                    good + &more
                 }
                 Err(why) => why,
             };

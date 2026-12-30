@@ -156,8 +156,14 @@ const COPYQ_READ: &str = "var a=[];for(var i=0;i<Math.min(size(),10000);++i)a.pu
 const COPYQ_CLEAR: &str = "for(var i=size()-1;i>=0;--i){try{remove(i)}catch(e){}}";
 
 fn db_of_cliphist(pc: &Pc) -> PathBuf {
+    let settings = pc.env_path("CLIPHIST_CONFIG_PATH").unwrap_or_else(|| pc.config_home().join("cliphist/config"));
+    let line = |line: &str| line.trim().strip_prefix("db-path").filter(|rest| rest.starts_with([' ', '\t'])).map(|rest| rest.trim().into());
+    let by_settings = || {
+        let text = crate::files::content(&settings, 1 << 20)?;
+        String::from_utf8_lossy(&text).lines().find_map(line)
+    };
     let cache = || pc.env_path("XDG_CACHE_HOME").unwrap_or_else(|| pc.home.join(".cache"));
-    pc.env_path("CLIPHIST_DB_PATH").unwrap_or_else(|| cache().join("cliphist/db"))
+    pc.env_path("CLIPHIST_DB_PATH").or_else(by_settings).unwrap_or_else(|| cache().join("cliphist/db"))
 }
 
 fn entries(pc: &Pc, manager: Manager) -> Option<Vec<Entry>> {
@@ -211,8 +217,9 @@ fn clear_one(pc: &Pc, manager: Manager) -> bool {
 }
 
 /// Clears the history of each manager that lets it, and looks whether it is empty.
-pub fn clear() -> Job {
-    job(|pc, emit| {
+/// full: these had something in them a moment ago.
+pub fn clear(full: Vec<Manager>) -> Job {
+    job(move |pc, emit| {
         let (mut failed, mut spared, mut cleared) = (false, false, false);
         let never = match keep::guard(pc) {
             Ok(never) => never,
@@ -231,6 +238,11 @@ pub fn clear() -> Job {
             let before = board.entries.map(|all| all.len());
             // these don't have to run, so there is something that can't be read, and clearing it can still work
             let unread = before.is_none() && matches!(board.manager, Manager::Cliphist | Manager::Clipman);
+            if before.is_none() && full.contains(&board.manager) {
+                failed = true;
+                emit.line(&tr!("{name} doesn't answer any more, so it isn't known whether its history is empty.", name));
+                continue;
+            }
             if before.is_none() && !unread {
                 emit.line(&tr!("{name} isn't running.", name));
                 continue;
@@ -282,8 +294,13 @@ pub fn delete(manager: Manager, entry: Entry) -> Job {
         }
         let is_there = || entries(pc, manager).map(|all| all.iter().any(|one| one.id == entry.id && one.text == entry.text));
         // some number them by their place, and something can have been copied since
-        if is_there() == Some(false) {
-            emit.line(&tr!("The history has changed since you looked, so nothing was deleted. Show it again, and choose the entry there."));
+        let why = match is_there() {
+            Some(true) => None,
+            Some(false) => Some(tr!("The history has changed since you looked, so nothing was deleted. Show it again, and choose the entry there.")),
+            None => Some(tr!("{name} doesn't answer, so nothing was deleted.", name = manager.name())),
+        };
+        if let Some(why) = why {
+            emit.line(&why);
             return ended::BLOCKED;
         }
         let code = match manager {
@@ -300,6 +317,7 @@ pub fn delete(manager: Manager, entry: Entry) -> Job {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     use super::*;
@@ -355,7 +373,7 @@ mod tests {
             })
         });
         let mut out = vec![];
-        assert_eq!(clear()(&pc, &mut out).code, ended::FAILED);
+        assert_eq!(clear(vec![])(&pc, &mut out).code, ended::FAILED);
         assert_eq!(out, ["GPaste doesn't answer any more, so it isn't known whether its history is empty."]);
     }
 
@@ -378,7 +396,7 @@ mod tests {
         home.put(".cache/cliphist/db", "x");
         assert_eq!(entries(&pc, Manager::Cliphist), None);
         let mut out = vec![];
-        assert_eq!(clear()(&pc, &mut out).code, 0);
+        assert_eq!(clear(vec![])(&pc, &mut out).code, 0);
         assert_eq!(out, ["cliphist: its history is empty now."]);
         assert_eq!(entries(&pc, Manager::Clipman), Some(vec![]));
         home.put(".local/share/clipman.json", "{");
@@ -402,7 +420,7 @@ mod tests {
         let mut out = vec![];
         let gone = |pc: &Pc| {
             let told = asked.lock().unwrap().iter().any(|cmd: &String| cmd.contains("wipe") || cmd.contains("delete"));
-            (told, clear()(pc, &mut vec![]).code, delete(Manager::Cliphist, entry("12", "one"))(pc, &mut out).code)
+            (told, clear(vec![])(pc, &mut vec![]).code, delete(Manager::Cliphist, entry("12", "one"))(pc, &mut out).code)
         };
         let mut gone = gone;
         keep::save(&pc, &[keep::folder(&pc.home.join(".cache/cliphist"))]).unwrap();
@@ -439,10 +457,10 @@ mod tests {
         });
         keep::save(&pc, &[keep::folder(&pc.home.join(".cache/cliphist"))]).unwrap();
         let mut said = vec![];
-        assert_eq!(clear()(&pc, &mut said).code, ended::PARTLY, "{said:?}");
+        assert_eq!(clear(vec![])(&pc, &mut said).code, ended::PARTLY, "{said:?}");
         assert_eq!(std::fs::read_to_string(file).unwrap(), "[]");
         // the next time there is nothing left to clear
-        assert_eq!(clear()(&pc, &mut said).code, ended::KEPT, "{said:?}");
+        assert_eq!(clear(vec![])(&pc, &mut said).code, ended::KEPT, "{said:?}");
     }
 
     /// Older versions of GPaste number the entries by their place.
@@ -470,6 +488,33 @@ mod tests {
         assert_eq!(delete(Manager::GPaste, entry("1", "one"))(&pc, &mut out).code, ended::DONE, "{out:?}");
         assert_eq!(*there.lock().unwrap(), ["new", "two"]);
         assert!(out[0].contains("changed") && out[1] == "The entry is gone.", "{out:?}");
+        // it doesn't say what it has now
+        let there = Arc::new(Mutex::new(0));
+        let ran = there.clone();
+        let pc = home.pc.clone().answers(move |cmd| match cmd {
+            ["gpaste-client", "delete", _] => {
+                *ran.lock().unwrap() += 1;
+                Some((0, String::new()))
+            }
+            ["gpaste-client", ..] => Some((1, String::new())),
+            _ => None,
+        });
+        let mut out = vec![];
+        assert_eq!(delete(Manager::GPaste, entry("1", "one"))(&pc, &mut out).code, ended::BLOCKED);
+        assert_eq!((*there.lock().unwrap(), &out[..]), (0, &["GPaste doesn't answer, so nothing was deleted.".to_string()][..]));
+    }
+
+    /// cliphist can be told in three ways where its database is.
+    #[test]
+    fn the_place_of_the_database() {
+        let home = Home::new();
+        let at = |pc: &Pc| db_of_cliphist(pc);
+        assert_eq!(at(&home.pc), home.path(".cache/cliphist/db"));
+        home.put(".config/cliphist/config", "# mine\nmax-items 1000\ndb-path   /mnt/my things/db\n");
+        assert_eq!(at(&home.pc), Path::new("/mnt/my things/db"));
+        home.put("other", "db-path /x\n");
+        assert_eq!(at(&home.pc.clone().with_env("CLIPHIST_CONFIG_PATH", home.path("other"))), Path::new("/x"));
+        assert_eq!(at(&home.pc.clone().with_env("CLIPHIST_DB_PATH", "/y")), Path::new("/y"));
     }
 
     #[test]
@@ -493,8 +538,8 @@ mod tests {
         });
         let mut out = vec![];
         assert_eq!(delete(Manager::Cliphist, entry("11", "two"))(&pc, &mut out).code, 0);
-        assert_eq!(clear()(&pc, &mut out).code, 0);
-        assert_eq!(clear()(&pc, &mut out).code, 0);
+        assert_eq!(clear(vec![])(&pc, &mut out).code, 0);
+        assert_eq!(clear(vec![])(&pc, &mut out).code, 0);
         assert_eq!(out, ["The entry is gone.", "cliphist: 1 entry is gone.", "cliphist: it was empty already."]);
         assert!(!asked.lock().unwrap().iter().any(|cmd| cmd.contains("secret") || cmd.contains("two")));
     }

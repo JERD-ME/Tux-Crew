@@ -38,6 +38,7 @@ fn line(past: &Past) -> Thing<Updates> {
     }
     let names: Vec<&str> = u.changed.iter().map(|c| c.name.as_str()).collect();
     let mut about = vec![match still {
+        _ if u.back => tr!("This put earlier versions back. The usual update brings the newer ones again."),
         0 => tr!("All of it was changed again since then, so there is nothing to put back."),
         n if n == u.changed.len() => tr!("All of it is still as this update left it."),
         n => trn!(
@@ -54,6 +55,7 @@ fn line(past: &Past) -> Thing<Updates> {
         about.push(tr!("Removed, and they stay away: {names}", names = u.removed.join(", ")));
     }
     let can: &[Act] = match still {
+        _ if u.back => &[],
         0 => &[],
         1 => &[Act::All],
         _ => &[Act::All, Act::One],

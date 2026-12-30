@@ -608,6 +608,9 @@ fn what_goes(pc: &Pc, plan: &Plan, room: Option<Room>) -> Ask {
     }
     let folder = pc.home.join("snap").join(&item.key);
     if item.kind == apps::Kind::Snap && !item.classic && folder.is_dir() {
+        if leftovers::holds_games(&folder) {
+            ask = ask.warn(leftovers::about_games());
+        }
         let size = room.filter(|room| room.data > 0).map(|room| format!(" ({})", human(room.data))).unwrap_or_default();
         let folder = path_shown(pc, &folder) + &size;
         ask = ask

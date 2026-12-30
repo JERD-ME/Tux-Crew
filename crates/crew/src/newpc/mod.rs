@@ -237,6 +237,9 @@ fn look(pc: &Pc, system: &System) -> Result<Saved, String> {
 /// Writes the list, and says what is in it.
 pub fn save(pc: &Pc, system: &System, path: &Path) -> Result<String, String> {
     let saved = look(pc, system)?;
+    if Saved::read(&saved.written()).is_none() {
+        return Err(tr!("this app couldn't read the list again"));
+    }
     // it says which programs somebody has
     files::keep_private(path, format!("{:#}\n", saved.written())).map_err(|e| text::reason(&e))?;
     Ok(saved.about())
@@ -331,9 +334,15 @@ impl Saved {
         add(n, trn!("{n} Flatpak app", "{n} Flatpak apps", n));
         let n = self.snaps.len();
         add(n, trn!("{n} Snap app", "{n} Snap apps", n));
-        let n = self.places.len();
+        let (closed, places): (Vec<&Place>, Vec<&Place>) = self.places.iter().partition(|place| place.how == Err(Why::Closed));
+        let n = places.len();
         add(n, trn!("{n} source of software", "{n} sources of software", n));
-        if parts.is_empty() { tr!("nothing") } else { words::some_of(&parts, parts.len()) }
+        let all = if parts.is_empty() { tr!("nothing") } else { words::some_of(&parts, parts.len()) };
+        if closed.is_empty() {
+            return all;
+        }
+        let names = closed.iter().map(|place| &place.name[..]).collect::<Vec<_>>().join(", ");
+        format!("{all}. {}", tr!("Only the administrator can read these files, so what is in them isn't in the list: {names}", names))
     }
 
     /// Where and when it was made.
@@ -357,11 +366,16 @@ impl Saved {
     fn add_sources(&self, pc: &Pc, home: &Home, here: &[sources::Source], found: &mut Missing) {
         let mut other = vec![];
         for place in self.places.iter().filter(|place| place.tool != Tool::Flatpak) {
+            if place.how == Err(Why::Closed) {
+                found.by_hand.push(tr!("Set up by hand what stood in {name}: only the administrator could read it.", name = place.name));
+                continue;
+            }
             let moved = place.clone().moved(&self.home, home);
             let all = || here.iter().filter(|s| moved.is(s));
             if let Some(same) = all().find(|s| s.on).or_else(|| all().next()) {
                 match turn_on(same, &place.name) {
                     _ if same.on => found.here += 1,
+                    Some(fix) if found.fixes.iter().any(|other| other.id == fix.id) => {} // both are in one file, and go on together
                     Some(fix) => found.fixes.push(fix),
                     None => found.by_hand.push(tr!("The source {name} is turned off. Turn it on by hand if you need it.", name = place.name)),
                 }
@@ -381,7 +395,7 @@ impl Saved {
                 }
                 (Some(collection), ..) => codecs::set_up(pc, collection).ok_or(Why::Other),
                 (None, Some(action), _) => {
-                    let mut note = vec![moved.target().to_string()];
+                    let mut note = vec![[&[moved.target()][..], &moved.parts()].concat().join(" ")];
                     let keys = moved.keys();
                     if !keys.is_empty() {
                         note.push(tr!("Its key is loaded from {address}.", address = keys.join(", ")));
@@ -432,7 +446,7 @@ impl Saved {
             } else if let Some(remote) = all.iter().find(|s| s.mine == app.mine).or(all.first()) {
                 let fix = newapps::known(&app.whole(), &app.name, &app.from, remote.mine);
                 let note = tr!("{id}, from {store}", id = app.id, store = app.from);
-                let confirm = if remote.checked { String::new() } else { unchecked() };
+                let confirm = if remote.checked { String::new() } else { unchecked(&remote.name) };
                 let note = [&note, &confirm].into_iter().filter(|text| !text.is_empty()).cloned().collect::<Vec<_>>().join("\n");
                 found.fixes.push(Fix { note, confirm, group: FLATPAKS.into(), ..fix });
             } else {
@@ -530,8 +544,8 @@ fn name_of_package(name: &Value) -> Option<String> {
     name.as_str().filter(|name| apps::is_package_name(name) && !name.starts_with('-') && name.len() <= NAME).map(String::from)
 }
 
-fn unchecked() -> String {
-    tr!("Its packages aren't checked. Whoever controls that server, or the way to it, controls this PC.")
+fn unchecked(name: &str) -> String {
+    tr!("The packages of {name} aren't checked. Whoever controls that server, or the way to it, controls this PC.", name)
 }
 
 /// None: it is on, or somebody has to do it by hand. The address is the one here, which can be another one than that in the list.
@@ -541,7 +555,7 @@ fn turn_on(s: &sources::Source, name: &str) -> Option<Fix> {
     }
     let title = tr!("Turn on {name}", name);
     let fix = match s.own_command() {
-        Some(command) => Fix::own("flatpak-remote", title, "", job(move |pc, emit| pc.stream(&command, emit))),
+        Some(command) => Fix::own(format!("flatpak-remote {}", s.id), title, "", job(move |pc, emit| pc.stream(&command, emit))),
         None => Fix::admin(s.switch.as_ref()?, title, String::new()),
     };
     let fine = s.checked && !s.loose;
@@ -550,9 +564,9 @@ fn turn_on(s: &sources::Source, name: &str) -> Option<Fix> {
         note.push(tr!("All {n} sources in the file {file} go with it.", n = s.together, file = s.file));
     }
     if !fine {
-        note.push(unchecked());
+        note.push(unchecked(name));
     }
-    Some(source_step(Fix { confirm: if fine { String::new() } else { unchecked() }, ..fix }, note))
+    Some(source_step(Fix { confirm: if fine { String::new() } else { unchecked(name) }, ..fix }, note))
 }
 
 fn source_step(fix: Fix, note: Vec<String>) -> Fix {
@@ -771,8 +785,54 @@ mod tests {
         let pc = pc.programs(&[("flatpak list --app", 0, ""), ("flatpak remotes", 0, off), ("flatpak", 0, "")]);
         let found = saved.missing(&pc, &on(Pm::None)).unwrap();
         let all: Vec<(&str, &str, bool)> = found.fixes.iter().map(|fix| (&fix.title[..], &fix.id[..], fix.confirm.is_empty())).collect();
-        assert_eq!(all, [("Turn on Flathub", "source flatpak on flathub", true), ("Turn on More", "flatpak-remote", false)]);
+        assert_eq!(all, [("Turn on Flathub", "source flatpak on flathub", true), ("Turn on More", "flatpak-remote more", false)]);
         assert!(found.fixes[0].note.starts_with("1 app of the list comes from there. It is shown afterwards.\nhttps://dl.flathub.org/repo/\n"));
+    }
+
+    #[test]
+    fn each_one_that_is_off_has_its_own_step() {
+        let (_room, saved) = old();
+        let more = Flatpak { from: "third".into(), ..saved.flatpaks[1].clone() };
+        let saved = Saved { places: vec![], packages: vec![], snaps: vec![], flatpaks: vec![saved.flatpaks[1].clone(), more], ..saved };
+        let (_room, pc) = bench("steamos");
+        let off = "more\tMore\thttps://example.org/repo/\tuser,disabled,no-gpg-verify\nthird\tThird\thttps://example.org/3/\tuser,disabled\n";
+        let pc = pc.programs(&[("flatpak list --app", 0, ""), ("flatpak remotes", 0, off), ("flatpak", 0, "")]);
+        let found = saved.missing(&pc, &on(Pm::None)).unwrap();
+        assert_eq!(found.fixes.iter().map(|fix| &fix.id[..]).collect::<Vec<_>>(), ["flatpak-remote more", "flatpak-remote third"]);
+        assert_eq!(found.fixes[0].confirm, "The packages of More aren't checked. Whoever controls that server, or the way to it, controls this PC.");
+        // two sources in one file of apt go on together
+        let (_room, pc) = bench("debian");
+        let line = |suite: &str| format!("deb https://example.org/apt {suite} main\n");
+        pc.put("/etc/apt/sources.list.d/tool.list.disabled", line("stable") + &line("beta"));
+        let place = |suite: &str| Place {
+            tool: Tool::Apt,
+            id: suite.into(),
+            name: suite.into(),
+            address: "https://example.org/apt".into(),
+            how: Ok(vec!["uri=https://example.org/apt".into(), format!("suites={suite}"), "keytext=aw==".into()]),
+        };
+        let home = Home { id: "debian".into(), ..Home::default() };
+        let saved = Saved { home, pm: "apt".into(), flatpaks: vec![], places: vec![place("stable"), place("beta")], ..saved };
+        let found = saved.missing(&pc.clone().programs(&[]), &on(Pm::Apt)).unwrap();
+        assert_eq!(found.fixes.iter().map(|fix| &fix.title[..]).collect::<Vec<_>>(), ["Turn on stable"]);
+        // and the question about a new one also says which part of it
+        std::fs::remove_file(pc.path("/etc/apt/sources.list.d/tool.list.disabled")).unwrap();
+        let found = saved.missing(&pc.programs(&[]), &on(Pm::Apt)).unwrap();
+        assert!(found.fixes[1].note.starts_with("https://example.org/apt beta\n"), "{}", found.fixes[1].note);
+    }
+
+    #[test]
+    fn a_file_with_sources_that_was_closed() {
+        let (_room, saved) = old();
+        let (name, address) = ("/etc/yum.repos.d/work.repo".to_string(), String::new());
+        let place = Place { tool: Tool::Dnf, id: "work.repo".into(), name, address, how: Err(Why::Closed) };
+        let saved = Saved { places: vec![place], packages: vec![], flatpaks: vec![], snaps: vec![], ..saved };
+        assert!(
+            saved.about().ends_with("Only the administrator can read these files, so what is in them isn't in the list: /etc/yum.repos.d/work.repo")
+        );
+        let (_room, pc) = bench("fedora");
+        let found = saved.missing(&pc.programs(&[("dnf --dump-repo-config=*", 0, "")]), &on(Pm::Dnf)).unwrap();
+        assert_eq!(found.by_hand, ["Set up by hand what stood in /etc/yum.repos.d/work.repo: only the administrator could read it."]);
     }
 
     /// Whoever says yes sees the address and the keys that are used.

@@ -103,7 +103,8 @@ fn person(p: &Person, look: &Look, me: u32) -> Row {
             can.extend((state != Some(&Password::Locked)).then_some(Act::Lock));
             can.extend(matches!(state, Some(Password::Locked | Password::Closed)).then_some(Act::Unlock));
             can.push(Act::Delete);
-            can.extend(admin.then_some(Act::NoAdmin));
+            // nobody can be taken out of the main group
+            can.extend((admin && look.admins.as_ref() != Some(&p.main)).then_some(Act::NoAdmin));
         }
     }
     let bad = state == Some(&Password::Missing) || (p.uid == 0 && p.name != "root");
@@ -180,7 +181,9 @@ fn found(look: Look, me: u32, asked: bool) -> Found<Who> {
     things.extend(look.rules.iter().flatten().enumerate().map(|(n, r)| rule(n, r)));
     things.extend(look.keys.iter().enumerate().map(|(n, k)| key(n, k)));
     things.extend(look.hidden.iter().map(hidden));
-    things.extend(accounts::by_place(look.bad.as_deref().unwrap_or_default()).iter().take(SHOWN).map(failed));
+    let mut places = accounts::by_place(look.bad.as_deref().unwrap_or_default());
+    places.sort_by_key(|p| p.count < MANY); // so that these are among those that are shown
+    things.extend(places.iter().take(SHOWN).map(failed));
     things.extend(look.good.iter().take(SHOWN).enumerate().map(|(n, s)| signed(n, s)));
     let roots: Vec<&str> = look.people.iter().filter(|p| p.uid == 0).map(|p| p.name.as_str()).collect();
     let mut notes = vec![];
@@ -193,9 +196,17 @@ fn found(look: Look, me: u32, asked: bool) -> Found<Who> {
     if let Some(at) = look.since {
         notes.push(tr!("The log has so many sign-ins that only those since {when} are shown.", when = when(at)));
     }
+    if let Some(n) = places.len().checked_sub(SHOWN).filter(|n| *n > 0) {
+        notes.push(trn!("{n} more place with failed sign-ins isn't shown.", "{n} more places with failed sign-ins aren't shown.", n));
+    }
+    if let Some(n) = look.good.len().checked_sub(SHOWN).filter(|n| *n > 0) {
+        notes.push(trn!("{n} more sign-in isn't shown.", "{n} more sign-ins aren't shown.", n));
+    }
     if !asked {
         // some accounts can't read the system's log, and then those that worked are missing, too
-        notes.push(if look.good.is_empty() {
+        notes.push(if look.bad.is_some() {
+            tr!("The rules for administrators and the keys of other accounts need your password.")
+        } else if look.good.is_empty() {
             tr!("The rules for administrators, the keys of other accounts and the sign-ins need your password.")
         } else {
             tr!("The rules for administrators, the keys of other accounts and failed sign-ins need your password.")
@@ -254,10 +265,11 @@ impl Who {
         if form.ticked("admin") && admins.is_none() {
             return Next::Say(tr!("This system has no group for administrators."));
         }
+        let unsure = self.unsure();
         with_password(form, move |password| {
             let action = Change::Add { name: &name, password, group: admins.as_deref(), full: &full }.action()?;
             let note = match admins {
-                Some(_) => Part::Warn(tr!("It may change everything on this PC.")),
+                Some(_) => Part::Warn(tr!("It may change everything on this PC.") + &unsure),
                 None => tr!("It gets a home folder of its own and can't change the system.").into(),
             };
             Some(by_admin(action, tr!("Create the account {name}", name), note))
@@ -367,6 +379,19 @@ impl Tool for Who {
 }
 
 impl Who {
+    /// On some systems the group alone gives no rights.
+    fn unsure(&self) -> String {
+        match (&self.seen.rules, &self.seen.admins) {
+            (None, Some(group)) => {
+                format!(
+                    " {}",
+                    tr!("The rules for administrators aren't read yet, so it isn't sure that the group {group} gives these rights.", group)
+                )
+            }
+            _ => String::new(),
+        }
+    }
+
     /// The buttons for an account.
     fn about(&self, act: Act, p: &Person, me: u32) -> Next {
         let name = &p.name;
@@ -374,13 +399,18 @@ impl Who {
         match act {
             Act::Password => Next::Fill(Form::new(tr!("New password for {name}", name), tr!("Change"), twice().into())),
             Act::Admin => {
-                let note = tr!("Administrators can change and read everything on this PC. It counts after the next sign-in.");
+                let note = tr!("Administrators can change and read everything on this PC. It counts after the next sign-in.") + &self.unsure();
                 step(Change::Join { name, group: admins }, tr!("Make {name} an administrator", name), Part::Warn(note))
             }
             Act::NoAdmin => {
                 let mut then = p.clone();
                 then.groups.remove(admins);
-                let note = match accounts::gives_everything(&then, self.seen.rules.as_deref().unwrap_or_default()) {
+                let rules = self.seen.rules.as_deref();
+                let note = match accounts::gives_everything(&then, rules.unwrap_or_default()) {
+                    None if rules.is_none() => Part::Warn(tr!(
+                        "The rules for administrators aren't read yet, and one of them can still give this account all rights. This page only takes it out of the group {group}. It counts after the next sign-in.",
+                        group = admins
+                    )),
                     Some(rule) => Part::Warn(tr!(
                         "A rule in {file} still gives this account all rights. This page only takes it out of the group {group}, and doesn't change such rules.",
                         file = rule.file,

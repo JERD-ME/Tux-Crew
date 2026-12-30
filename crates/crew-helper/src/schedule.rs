@@ -396,10 +396,10 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 /// The other system gets the schedules as they are here now. Its own ones are from another day: they can have been turned off since, and would run by
-/// themselves after its next start. top: its folder, which only root can write to.
-pub fn carry(h: &Helper, top: &Path) -> io::Result<()> {
+/// themselves after its next start. top: its folder, which only root can write to. only: the account whose schedule it is about.
+pub fn carry(h: &Helper, top: &Path, only: Option<u32>) -> io::Result<()> {
     for app in [names::ID, names::OTHER_ID] {
-        let is_uid = |name: &str| is_number(name, 10);
+        let is_uid = |name: &str| is_number(name, 10) && only.is_none_or(|uid| name == uid.to_string());
         let is_unit = |name: &str| {
             let rest = name.strip_prefix(app).and_then(|rest| rest.strip_prefix('-')).and_then(|rest| rest.split_once('.'));
             rest.is_some_and(|(uid, kind)| is_uid(uid) && ["service", "timer"].contains(&kind))
@@ -543,6 +543,9 @@ pub fn refresh(h: &mut Helper, _: &[&str]) -> Step {
 /// Starts all steps of the schedule, also those whose time hasn't come.
 pub fn now(h: &mut Helper, _: &[&str]) -> Step {
     let place = Place::new(h.known_user()?);
+    if goback::is_kept_one(h) {
+        return h.end(ended::HELD, "Nothing was started: this system runs for this one time only, and the usual one has the schedule.");
+    }
     let Some(room) = place.open(h).ok().filter(|room| room.is_file("plan")) else {
         return h.end(ended::FAILED, "No admin steps are scheduled.");
     };
@@ -705,7 +708,7 @@ fn installed(h: &Helper) -> Vec<String> {
     let said = h.ask_how(cmd, How { limit: 600.0, ..How::default() });
     let mut all = if said.worked() { said.lines() } else { vec![] };
     if h.pm == Pm::Apt {
-        all = all.iter().filter_map(|line| line.strip_prefix("ii ").map(|rest| rest.trim().to_string())).collect();
+        all = all.iter().filter_map(|line| crate::removals::on_the_disk(line).map(String::from)).collect();
     }
     all.sort_unstable();
     all
@@ -900,8 +903,10 @@ fn scheduled_with(h: &mut Helper, uid: u32, work: &mut dyn FnMut(&mut Helper, &s
     let place = Place::new(uid);
     h.user = Some(uid);
     h.unwatched = true;
-    if matches!(crew_base::goback::state(&h.pc), crew_base::goback::State::Inside(_)) {
-        // it can have been turned off since in the usual system
+    if goback::is_kept_one(h) {
+        if let Ok(room) = place.open(h) {
+            let _ = room.remove("now"); // or the app would wait for it, and a later run would do every step
+        }
         h.say("Nothing ran: this is the system that was kept, and it was only started for this one time.");
         return Ok(());
     }

@@ -302,7 +302,10 @@ fn for_rpm(h: &Helper, source: &Carried, folder: &Own, keys: &[(String, Vec<u8>)
     written.put(h, sources, &format!("{first}{}.repo", source.id), text.as_bytes())?;
     h.out.lines(text.lines());
     let worked = match source.tool {
-        "dnf" => h.run_code(&["dnf", "-y", &format!("--repo={}", source.id), "makecache"]) == 0,
+        // Fedora turns this on for all sources, and then dnf also says that it worked when it couldn't read them
+        "dnf" => {
+            h.run_code(&["dnf", "-y", &format!("--repo={}", source.id), &format!("--setopt={}.skip_if_unavailable=0", source.id), "makecache"]) == 0
+        }
         _ => {
             let code = h.run_code(&["zypper", "--non-interactive", "refresh", source.id]);
             zypper_worked(code)
@@ -375,7 +378,12 @@ mod tests {
         assert_eq!(b.pc.read("/etc/yum.repos.d/fine.repo").as_deref(), Some(file));
         let said = b.said();
         assert!(said.starts_with(&format!("Its key has the fingerprint {PRINT}.\nRAN rpm --import ")), "{said}");
-        assert!(said.ends_with(&format!("Written: /etc/yum.repos.d/fine.repo\n{file}RAN dnf -y --repo=fine makecache\nIt is set up.\n")), "{said}");
+        assert!(
+            said.ends_with(&format!(
+                "Written: /etc/yum.repos.d/fine.repo\n{file}RAN dnf -y --repo=fine --setopt=fine.skip_if_unavailable=0 makecache\nIt is set up.\n"
+            )),
+            "{said}"
+        );
         assert!(b.pc.list("/var/lib/tux-crew/new-source").is_empty());
         // not twice, and what is there stays as it is
         assert_eq!(h.act(&dnf("key=https://example.org/k").replace("example.org/$releasever", "example.org/other")), Err(ended::FAILED));

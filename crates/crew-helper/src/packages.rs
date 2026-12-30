@@ -5,6 +5,7 @@ use crew_base::ended;
 use crew_base::system::Pm;
 
 use crate::helper::{Helper, Step};
+use crate::removals::on_the_disk;
 use crate::run::How;
 
 /// So many packages at a time, and the app hears after each batch how far it is.
@@ -36,7 +37,7 @@ pub fn verify(h: &mut Helper, _: &[&str]) -> Step {
     };
     let said = h.ask(list);
     let mut names: Vec<String> = match h.pm {
-        Pm::Apt => said.lines().iter().filter_map(|l| l.strip_prefix("ii ").map(|n| n.trim().into())).collect(),
+        Pm::Apt => said.lines().iter().filter_map(|line| on_the_disk(line).map(String::from)).collect(),
         _ => said.lines().into_iter().filter(|n| !n.starts_with("gpg-pubkey")).collect(),
     };
     names.retain(|n| !n.starts_with('-'));
@@ -98,7 +99,7 @@ mod tests {
             "rpm",
             &format!("[ \"$1\" = -qa ] && {{ echo gpg-pubkey-1; /usr/bin/seq 1 90; }} || {{ [ \"$3\" != 1 ] || printf '{rows}'; echo ask >&2; }}"),
         );
-        b.program("dpkg-query", "printf 'ii  bash\\nrc  gone\\nii  libc6:amd64\\n'");
+        b.program("dpkg-query", "printf 'hi  bash\\nrc  gone\\nun  never\\nii  libc6:amd64\\n'");
         b.program("dpkg", "echo \"RAN $*\"; printf '??5??????   /usr/bin/x\\n??5?????? c /etc/y\\n'");
         let mut h = b.helper();
         h.pm = Pm::Dnf;

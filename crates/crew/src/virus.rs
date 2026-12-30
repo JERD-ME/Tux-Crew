@@ -77,6 +77,8 @@ pub struct Scan {
     closed: Vec<PathBuf>,
     /// Something else wasn't looked at, and nobody knows what.
     partly: bool,
+    /// It left out folders, because they lie too deep.
+    deep: bool,
     /// Files that ClamAV only looks at in part, because they are too big for it.
     pub big: u64,
     pub found: Vec<Finding>,
@@ -111,6 +113,7 @@ impl Scan {
             unread: 0,
             closed: vec![],
             partly: false,
+            deep: false,
             big: 0,
             found: vec![],
             ended: false,
@@ -220,7 +223,7 @@ impl Scan {
                 say(line, emit);
             }
         } else if line.starts_with(b"WARNING: ") && line.ends_with(b"recursion limit reached") {
-            self.partly = true; // the service has a limit of its own for how deep it goes
+            (self.partly, self.deep) = (true, true); // the service has a limit of its own for how deep it goes
         } else if self.is_message(line) {
             say(line, emit);
         } else if !line.trim_ascii().is_empty() && self.strange.len() < 3 && !line.starts_with(b"LibClamAV Warning") && !line.starts_with(b"WARNING")
@@ -328,8 +331,11 @@ impl Scan {
             let words =
                 trn!("{n:,} file or folder can't be read by this account.", "{n:,} files or folders can't be read by this account.", self.unread);
             text += &format!(" {words}");
-        } else if self.partly {
+        } else if self.partly && !self.deep {
             text += &format!(" {}", tr!("Some files or folders weren't looked at, because something went wrong with them."));
+        }
+        if self.deep {
+            text += &format!(" {}", tr!("Folders deeper than its settings allow weren't looked at."));
         }
         if self.scanner == Scanner::Service {
             text += &format!(" {}", tr!("The service skips files above the limits in its settings."));
@@ -564,6 +570,9 @@ pub fn put_back(pc: &Pc, k: &Kept) -> Result<(), String> {
 
 /// Deletes a file in quarantine for good.
 pub fn delete(pc: &Pc, k: &Kept) -> Result<(), String> {
+    if keep::guard(pc).map_err(|e| e.to_string())?.near(&k.file) {
+        return Err(tr!("It is on your list of what is never touched."));
+    }
     let work = || {
         let (file, note) = names_of(k)?;
         let place = open_place(pc)?;
@@ -813,6 +822,12 @@ mod tests {
         let script = "echo 'WARNING: Directory recursion limit reached'; exit 0";
         assert_eq!(scan.work(&with(&home, "clamdscan", script), &mut vec![]), 0);
         assert!(!scan.has_looked_at(Path::new("/x/a")) && scan.words().contains("weren't looked at"), "{}", scan.words());
+        // and another file couldn't be read
+        let mut scan = Scan::new(Scanner::Service, &["/x".into()]);
+        let script = "echo '/x/root.txt: Access denied. ERROR'; echo 'WARNING: Directory recursion limit reached'; exit 2";
+        assert_eq!(scan.work(&with(&home, "clamdscan", script), &mut vec![]), 0);
+        let words = scan.words();
+        assert!(words.contains("1 file couldn't be read") && words.contains("Folders deeper than its settings allow weren't looked at."), "{words}");
     }
 
     #[test]
@@ -945,7 +960,12 @@ mod tests {
     fn deleted_for_good() {
         let (home, bad) = bad();
         lock_away(&home.pc, &found(&bad)).unwrap();
-        delete(&home.pc, &kept(&home.pc)[0]).unwrap();
+        let one = kept(&home.pc).remove(0);
+        keep::save(&home.pc, &[keep::folder(&folder(&home.pc))]).unwrap();
+        assert_eq!(delete(&home.pc, &one).unwrap_err(), "It is on your list of what is never touched.");
+        assert!(one.file.exists());
+        keep::save(&home.pc, &[]).unwrap();
+        delete(&home.pc, &one).unwrap();
         assert!(in_folder(&folder(&home.pc)).is_empty() && !bad.exists());
     }
 

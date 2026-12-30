@@ -506,7 +506,7 @@ fn another_system_gets_todays_schedules() {
     let file = b.pc.put(&stamp, "");
     let then = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
     File::options().write(true).open(file).unwrap().set_modified(then).unwrap();
-    carry(&helper(&b), &top).unwrap();
+    carry(&helper(&b), &top, None).unwrap();
     for name in ["plan", "last", "keep", "keep-mark", "helper"] {
         let (from, to) = (at(&b, NEW, name), at(&other, NEW, name));
         assert_eq!(fs::read(&from).unwrap(), fs::read(&to).unwrap(), "{name}");
@@ -522,7 +522,7 @@ fn another_system_gets_todays_schedules() {
     // turned off since
     remove(&mut helper(&b), &[]).unwrap();
     let _ = fs::remove_file(b.pc.path(&wants));
-    carry(&helper(&b), &top).unwrap();
+    carry(&helper(&b), &top, None).unwrap();
     assert!(!at(&other, NEW, "").exists() && !unit(&other, "tux-crew", "timer").exists() && !unit(&other, "tux-crew", "service").exists());
     assert!([&wants, &stamp].iter().all(|path| other.pc.path(path).symlink_metadata().is_err()));
 
@@ -530,7 +530,7 @@ fn another_system_gets_todays_schedules() {
     fs::remove_dir_all(other.pc.path(UNITS)).unwrap();
     b.pc.put("/srv/units/tux-crew-1.timer", "x");
     other.link(UNITS, b.pc.path("/srv/units"));
-    assert!(carry(&helper(&b), &top).is_err() && b.pc.path("/srv/units/tux-crew-1.timer").exists());
+    assert!(carry(&helper(&b), &top, None).is_err() && b.pc.path("/srv/units/tux-crew-1.timer").exists());
 }
 
 #[test]
@@ -945,4 +945,19 @@ fn a_new_schedule_takes_the_place_of_the_other_one() {
     b.said();
     assert_eq!(set(&mut h, &PLAN), Err(ended::FAILED));
     assert!(b.said().ends_with("so it goes on as it was.\n") && is_on(&b, "linux-janitor") && nothing_of(&b, "tux-crew"));
+}
+
+/// Started for one time only: neither the timer nor the button runs anything there, and no note stays for a later run.
+#[test]
+fn nothing_runs_in_the_system_that_was_kept() {
+    let b = bench();
+    let mut h = helper(&b);
+    set(&mut h, &PLAN).unwrap();
+    b.pc.put(&format!("{NEW}/{}/now", uid()), "");
+    b.pc.put("/proc/self/mountinfo", "20 1 0:30 /root.before-20261226-013000 / rw - btrfs /dev/sda3 rw\n");
+    b.said();
+    scheduled_with(&mut h, uid(), &mut |_, step| panic!("{step} ran")).unwrap();
+    assert!(b.said().contains("Nothing ran: this is the system that was kept") && !at(&b, NEW, "now").exists());
+    assert_eq!(now(&mut h, &[]), Err(ended::HELD));
+    assert!(b.said().contains("Nothing was started: ") && !at(&b, NEW, "now").exists());
 }

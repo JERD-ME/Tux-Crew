@@ -115,13 +115,20 @@ pub fn table(text: &str) -> Option<Vec<Package>> {
     sound(text.lines().filter_map(row).collect())
 }
 
+/// What stands behind the letters of `${db:Status-Abbrev}`, if that package is on the disk: "ii ", or "hi " for one on hold, and "iW " or "iU " for
+/// one that isn't done yet. The second letter counts, and with "n" and "c" there is nothing of it, or only its settings.
+pub fn on_the_disk(line: &str) -> Option<&str> {
+    let state = line.chars().nth(1).filter(|state| state.is_ascii_alphabetic() && !['n', 'c'].contains(state));
+    state.and_then(|_| line.get(3..)).map(str::trim)
+}
+
 /// What a program said, for the user, when it didn't answer the question.
 pub fn trouble(said: &Said) -> Vec<u8> {
     [&said.out[..], &said.errors].concat()
 }
 
 /// pacman goes on when a file of its own can't be read, and then takes what that package needs for unneeded.
-fn is_whole(said: &Said) -> bool {
+pub fn is_whole(said: &Said) -> bool {
     !String::from_utf8_lossy(&said.errors).lines().any(|line| line.starts_with("error:"))
 }
 

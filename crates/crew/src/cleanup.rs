@@ -233,6 +233,18 @@ pub fn user_folder(pc: &Pc, kind: &str, usual: &str) -> PathBuf {
     below_home(pc, Path::new(&said)).filter(|p| p != Path::new("")).unwrap_or_else(|| usual.into())
 }
 
+/// The same as a whole path, and also when the settings of the desktop name one outside the home folder, such as on another disk. While that one
+/// isn't there, it is the usual one.
+pub fn user_place(pc: &Pc, kind: &str, usual: &str) -> PathBuf {
+    let said = pc.run(["xdg-user-dir", kind]).1;
+    let said = normal(Path::new(said.trim()));
+    match below_home(pc, &said) {
+        Some(inside) if inside != Path::new("") => pc.home.join(inside),
+        None if said.is_absolute() && pc.path(&said).is_dir() => pc.path(&said),
+        _ => pc.home.join(usual),
+    }
+}
+
 /// Where something is mounted below the home folder.
 pub fn mounts(pc: &Pc) -> HashSet<PathBuf> {
     mounts_below(pc, &pc.home)

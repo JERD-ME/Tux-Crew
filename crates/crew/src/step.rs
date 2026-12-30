@@ -153,6 +153,15 @@ impl std::fmt::Debug for Fix {
     }
 }
 
+/// How it ended for many things of the same kind, each of which was said by itself. Goes with `in_part`.
+pub fn of_many(failed: usize, all: usize) -> i32 {
+    match failed {
+        0 => ended::DONE,
+        n if n < all => ended::PARTLY,
+        _ => ended::FAILED,
+    }
+}
+
 /// `Fix::partly` for steps that say the reason themselves.
 pub fn in_part() -> String {
     tr!("Done in part. The output says what is missing.")

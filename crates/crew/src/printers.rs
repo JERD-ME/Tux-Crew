@@ -109,10 +109,15 @@ pub fn read(pc: &Pc) -> Printing {
     let known = said.is_some();
     let mut slow = !known;
     let mut printers = printers(&said.unwrap_or_default());
-    let default = ask(pc, &["lpstat", "-d"]).lines().find_map(|line| Some(line.split_once("destination: ")?.1.trim().to_string()));
-    let ways = ask(pc, &["lpstat", "-v"]);
+    let mut ask = |cmd: &[&str]| {
+        let said = answer(pc, cmd);
+        slow |= said.is_none();
+        said.unwrap_or_default()
+    };
+    let default = ask(&["lpstat", "-d"]).lines().find_map(|line| Some(line.split_once("destination: ")?.1.trim().to_string()));
+    let ways = ask(&["lpstat", "-v"]);
     let ways: HashMap<&str, &str> = ways.lines().filter_map(|line| line.strip_prefix("device for ")?.split_once(": ")).collect();
-    let closed = ask(pc, &["lpstat", "-a"]);
+    let closed = ask(&["lpstat", "-a"]);
     let closed: Vec<&str> = closed.lines().filter_map(|line| Some(line.split_once(" not accepting requests")?.0)).collect();
     let papers = papers(pc);
     slow |= papers.is_none();
@@ -335,6 +340,16 @@ mod tests {
             _ => None,
         }));
         assert!(all.runs && all.slow && all.printers.is_empty(), "{all:?}"); // not as one that is only found in the network
+        // a printer that takes nothing would look like one that is ready
+        for late in ["-a", "-v", "-d"] {
+            let all = read(&pc(folder.path()).answers(move |cmd| match cmd {
+                ["lpstat", "-r"] => Some((0, "scheduler is running".into())),
+                ["lpstat", "-l", "-p"] => Some((0, "printer office is idle.  enabled since now".into())),
+                ["lpstat", one] if *one == late => Some((TOO_SLOW, String::new())),
+                _ => None,
+            }));
+            assert!(all.runs && all.slow && all.printers.len() == 1, "{late}: {all:?}");
+        }
     }
 
     #[test]

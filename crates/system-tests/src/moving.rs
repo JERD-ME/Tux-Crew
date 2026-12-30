@@ -91,6 +91,16 @@ pub fn run(b: &mut Bench) {
     b.expect("the source is back, with what is in it", has_code(b, pm), ());
     let missing = saved.missing(&b.pc, &system).map(|found| found.fixes.len());
     b.expect("nothing is missing any more", missing == Ok(0), &missing);
+    if pm == Pm::Dnf || pm == Pm::Zypper {
+        // nothing is there
+        let nowhere = "https://packages.microsoft.com/yumrepos/tux-crew-nothing-is-here";
+        let wrong = format!("add-source {} id=wrong name=dw== baseurl={nowhere} signed=packages key={KEY}", pm.word());
+        let (code, said) = b.ask(&wrong);
+        println!("{}", said.join("\n"));
+        let folder = if pm == Pm::Dnf { "/etc/yum.repos.d" } else { "/etc/zypp/repos.d" };
+        let left = b.sh(&["ls", folder, "/etc/pki/rpm-gpg"]);
+        b.expect("not one that can't be read, and nothing is left of it", code == 1 && !left.contains("wrong"), (&said, &left));
+    }
     if pm == Pm::Apt {
         // signed by somebody else
         let wrong =

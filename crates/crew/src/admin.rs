@@ -343,7 +343,9 @@ impl Admin for Helper {
             }
             self.one(pc, talk, action, emit, news)
         })();
-        if matches!(result, Ok(ended::DONE)) && ["schedule-set", "schedule-remove", "schedule-refresh"].iter().any(|one| action.starts_with(one)) {
+        if matches!(result, Ok(ended::DONE | ended::PARTLY))
+            && ["schedule-set", "schedule-remove", "schedule-refresh"].iter().any(|one| action.starts_with(one))
+        {
             lock(&self.old_copy).clear();
         }
         if result.is_err() {

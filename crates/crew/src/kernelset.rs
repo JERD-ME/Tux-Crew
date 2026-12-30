@@ -147,7 +147,7 @@ pub fn refused(s: &Setting, value: &str) -> Option<String> {
         return Some(tr!("Type the new value first: numbers or words, without special letters."));
     }
     let other = sysctl::pair(&s.place).filter(|_| sysctl::is_amount(&s.place) && value == "0")?;
-    Some(tr!("The kernel doesn't take 0 for this one. Change {name} instead, and this one becomes 0 by itself.", name = sysctl::name(other)))
+    Some(tr!("0 means that {name} counts. Change that one instead, and this one becomes 0 by itself.", name = sysctl::name(other)))
 }
 
 /// What is to know before it is changed, and whether that is a warning.
@@ -301,7 +301,9 @@ mod tests {
         home.pc.put("/proc/sys/vm/dirty_bytes", "0\n");
         let [ratio, bytes] = &some(&home.pc, &["vm/dirty_ratio", "vm/dirty_bytes"])[..] else { panic!() };
         assert!(
-            refused(bytes, "0").unwrap().contains("Change vm.dirty_ratio instead") && refused(ratio, "0").is_none() && refused(ratio, "é").is_some()
+            refused(bytes, "0").unwrap().contains("0 means that vm.dirty_ratio counts.")
+                && refused(ratio, "0").is_none()
+                && refused(ratio, "é").is_some()
         );
         assert!(set(bytes, "5000000", true).note.contains("sets vm.dirty_ratio to 0 with it"));
     }

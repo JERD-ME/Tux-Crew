@@ -112,6 +112,12 @@ fn nothing_large() {
     rig.press("Look in your home folder");
     seen(&mut rig, "Nothing here is larger than 1 MB.");
     assert!(!rig.can_use("Open folder"));
+    // what was left out is said there, too
+    let nas = rig.pc.home.join("nas");
+    std::fs::create_dir_all(&nas).unwrap();
+    rig.pc.put("/proc/self/mountinfo", format!("1 1 0:1 / {} rw - nfs4 server:/x rw\n", nas.display()));
+    rig.press("Look in your home folder");
+    seen(&mut rig, "Nothing here is larger than 1 MB. Not on this PC's disks, so left out: ~/nas.");
 }
 
 #[test]

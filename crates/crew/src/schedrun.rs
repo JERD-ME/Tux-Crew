@@ -28,7 +28,7 @@ use crate::settings::Settings;
 use crate::step::{Ended, Fix, Mark, ended};
 use crate::system::{System, on_battery, online};
 use crate::text::{clean_line, reason};
-use crate::{changes, copies, crashes, health, instance, looks, restore, saves, security, steam, tr, trn};
+use crate::{changes, copies, crashes, goback, health, instance, looks, restore, saves, security, steam, tr, trn};
 
 /// Held by a scheduled run, from its beginning to its end.
 const RUN_LOCK: &str = "tux-crew-run.lock";
@@ -352,6 +352,10 @@ fn run_with(pc: &Pc, helper: Arc<dyn Admin>, tools: &mut Tools) {
 /// One run. True if the next one became due while this one waited.
 fn once(pc: &Pc, tools: &mut Tools, password: &mut Password) -> bool {
     let manual = now_file(pc).exists();
+    if matches!(goback::state(pc), goback::State::Inside(_)) {
+        let _ = delete(&now_file(pc)); // that system is started for one time only, and the usual one has the schedule
+        return false;
+    }
     if !manual && pc.now() < health::TOO_EARLY {
         return false;
     }

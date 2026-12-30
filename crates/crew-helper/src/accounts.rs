@@ -2,6 +2,10 @@
 //! Changing accounts and groups, with the system's own commands. Accounts of the system can't be touched, and nobody can lock themselves out of this
 //! PC.
 
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
 use crew_base::{ended, files};
 
 use crate::goback;
@@ -17,8 +21,8 @@ const PEOPLE: std::ops::RangeInclusive<u32> = 1000..=60000;
 /// The groups whose members can administer the PC.
 const ADMINS: [&str; 3] = ["sudo", "wheel", "admin"];
 
-/// The group that this line of sudo or doas gives all rights to.
-fn group_with_all(line: &str) -> Option<&str> {
+/// Whom this line of sudo or doas gives all rights to: an account, or a group with a % in front.
+fn who_has_all(line: &str) -> Option<String> {
     // a remark at the end. "#1000" is a number of an account
     let remark = line.char_indices().find(|(n, c)| {
         let (before, after) = (line[..*n].chars().next_back(), line[n + 1..].chars().next());
@@ -28,16 +32,35 @@ fn group_with_all(line: &str) -> Option<&str> {
     if let Some(rest) = line.strip_prefix("permit ") {
         let words: Vec<&str> = rest.split_whitespace().collect();
         let limited = words.contains(&"cmd") || words.windows(2).any(|w| w[0] == "as" && w[1] != "root");
-        return words.iter().find_map(|w| w.strip_prefix(':')).filter(|_| !limited);
+        let options = ["nopass", "nolog", "persist", "keepenv"];
+        let mut inside = false; // of setenv { … }
+        let who = words.iter().find(|word| {
+            let skip = inside || options.contains(word) || **word == "setenv";
+            inside = (inside || word.starts_with('{')) && !word.ends_with('}');
+            !skip && !word.starts_with('{')
+        });
+        return who.filter(|_| !limited).map(|who| who.strip_prefix(':').map_or_else(|| who.to_string(), |group| format!("%{group}")));
     }
-    let (name, rest) = line.strip_prefix('%')?.split_once(char::is_whitespace)?;
+    let (name, rest) = line.split_once(char::is_whitespace)?;
     let what = rest.trim().strip_prefix("ALL")?.trim_start().strip_prefix('=')?.trim();
     let what = match what.strip_prefix('(').and_then(|more| more.split_once(')')) {
         Some((whom, more)) => ["ALL", "root"].contains(&whom.split(':').next().unwrap_or_default().trim()).then_some(more)?,
         None => what,
     };
     // such as NOPASSWD: ALL
-    (what.rsplit(':').next()?.trim() == "ALL").then_some(name)
+    (what.rsplit(':').next()?.trim() == "ALL").then(|| name.to_string())
+}
+
+/// A list of the system. Letters in an old encoding don't hide the rest of it. Empty when it can't be read.
+pub fn text_of(file: &Path) -> String {
+    fs::read(file).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).unwrap_or_default()
+}
+
+/// Everybody whom the system in this folder gives all rights to by a rule of sudo or doas, and the groups that have them without one here.
+pub fn have_all(top: &Path) -> BTreeSet<String> {
+    let texts: Vec<String> = look::rules_in(top).into_iter().map(|file| text_of(&top.join(file))).collect();
+    let named = texts.iter().flat_map(|text| text.lines()).filter_map(who_has_all);
+    named.filter(|who| is_plain(who.strip_prefix('%').unwrap_or(who))).chain(ADMINS.map(|group| format!("%{group}"))).collect()
 }
 
 fn is_plain(name: &str) -> bool {
@@ -99,12 +122,7 @@ impl Helper {
 
     /// Those with the usual names, and those that a rule of sudo or doas gives all rights to.
     pub fn admin_groups(&self) -> Vec<String> {
-        let texts: Vec<String> = look::rules(&self.pc).into_iter().filter_map(|file| self.pc.read(file)).collect();
-        let named = texts.iter().flat_map(|text| text.lines()).filter_map(group_with_all).filter(|name| is_plain(name));
-        let mut all: Vec<String> = ADMINS.into_iter().chain(named).map(String::from).collect();
-        all.sort();
-        all.dedup();
-        all
+        have_all(&self.pc.path("/")).iter().filter_map(|who| who.strip_prefix('%')).map(String::from).collect()
     }
 
     /// Refuses to go on when this account is the only one that can administer the PC.
@@ -163,9 +181,20 @@ impl Helper {
     fn last_day(&self, name: &str) -> Option<String> {
         let shadow = self.pc.read("/etc/shadow")?;
         let row = shadow.lines().map(|line| line.split(':').collect::<Vec<_>>()).find(|row| row[0] == name)?;
-        let day = row.get(7)?.parse::<f64>().ok().map(|days| days * 86400.0).filter(|day| *day > self.pc.now())?;
-        Some(crew_base::text::date(day + 43_200.0, "%Y-%m-%d"))
+        row.get(7)?.parse::<i64>().ok().filter(|day| *day as f64 * 86400.0 > self.pc.now()).map(date_of)
     }
+}
+
+/// The date of a day in the list of passwords, which counts them since 1970 without a time zone. `chage` takes it back in the same way.
+fn date_of(day: i64) -> String {
+    // years that begin on the 1st of March, so that a leap day is the last one. 400 of them have 146097 days
+    let day = day + 719_468;
+    let of_era = day.rem_euclid(146_097);
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let month = (5 * of_year + 2) / 153;
+    let (d, m) = (of_year - (153 * month + 2) / 5 + 1, if month < 10 { month + 3 } else { month - 9 });
+    format!("{:04}-{m:02}-{d:02}", year + day.div_euclid(146_097) * 400 + i64::from(m <= 2))
 }
 
 /// account add <name> <password, hashed> <admin group or -> [full name] | password <name> <hashed> | lock|unlock|delete <name> |
@@ -374,6 +403,22 @@ mod tests {
         assert!(!b.said().contains("was to end on"));
     }
 
+    /// The list of passwords counts days in UTC, and so does `chage`.
+    #[test]
+    fn the_same_day_everywhere() {
+        for (day, date) in [(20819, "2027-01-01"), (0, "1970-01-01"), (19782, "2024-02-29"), (20818, "2026-12-31")] {
+            assert_eq!(date_of(day), date);
+        }
+    }
+
+    /// A remark in an old encoding doesn't hide the rule below it.
+    #[test]
+    fn rules_in_an_old_encoding() {
+        let b = bench("alex");
+        b.pc.put("/etc/sudoers.d/staff", b"# f\xfcr alle\n%staff ALL=(ALL) ALL\n");
+        assert!(have_all(&b.pc.path("/")).contains("%staff"));
+    }
+
     /// Only the old password opens its key, and only `passwd` asks for that.
     #[test]
     fn a_password_that_opens_the_home_folder() {
@@ -427,15 +472,15 @@ mod tests {
     }
 
     #[test]
-    fn groups_with_all_rights() {
-        for (line, group) in [
-            ("%staff ALL=(ALL) ALL", Some("staff")),
-            ("  %staff\tALL = ( root : ALL ) SETENV: NOPASSWD: ALL ", Some("staff")),
-            ("%staff ALL=ALL", Some("staff")),
-            ("permit persist :staff", Some("staff")),
-            ("permit nopass :staff as root", Some("staff")),
-            ("%staff ALL=(ALL) ALL # everybody here", Some("staff")),
-            ("permit :staff # as root", Some("staff")),
+    fn who_has_all_rights() {
+        for (line, who) in [
+            ("%staff ALL=(ALL) ALL", Some("%staff")),
+            ("  %staff\tALL = ( root : ALL ) SETENV: NOPASSWD: ALL ", Some("%staff")),
+            ("%staff ALL=ALL", Some("%staff")),
+            ("permit persist :staff", Some("%staff")),
+            ("permit nopass :staff as root", Some("%staff")),
+            ("%staff ALL=(ALL) ALL # everybody here", Some("%staff")),
+            ("permit :staff # as root", Some("%staff")),
             ("permit :staff as #1000", None),
             ("# %staff ALL=(ALL) ALL", None),
             ("permit :staff cmd reboot", None),
@@ -443,10 +488,15 @@ mod tests {
             ("%staff ALL=(postgres) ALL", None),
             ("%staff ALL=(ALL) /usr/bin/dnf, /bin/ALL", None),
             ("%staff server=(ALL) ALL", None),
-            ("ann ALL=(ALL) ALL", None),
+            ("ann ALL=(ALL) ALL", Some("ann")),
+            ("permit nopass keepenv setenv { PATH=/bin A } ann", Some("ann")),
+            ("permit setenv {-X} :staff", Some("%staff")),
+            ("deny ann", None),
+            ("Defaults:ann !lecture", None),
+            ("User_Alias ALL = ann", None),
             ("# %staff ALL=(ALL) ALL", None),
         ] {
-            assert_eq!(group_with_all(line), group, "{line}");
+            assert_eq!(who_has_all(line).as_deref(), who, "{line}");
         }
     }
 

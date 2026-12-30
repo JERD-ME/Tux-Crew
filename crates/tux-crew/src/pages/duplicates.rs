@@ -82,10 +82,6 @@ impl Duplicates {
         if self.stop.is_some() {
             return;
         }
-        if let Some(why) = duplicates::why_not(&bridge.pc, &start) {
-            self.text = why;
-            return;
-        }
         let stop = Arc::new(AtomicBool::new(false));
         (self.stop, self.now, self.rows) = (Some(stop.clone()), None, vec![]);
         self.note.clear();
@@ -98,13 +94,25 @@ impl Duplicates {
                     work.act(move |app| app.pages.duplicates.now = Some(now));
                 }
             };
-            duplicates::look(&work.pc, &start, &mut tell, &|| stop.load(Ordering::SeqCst))
+            // it follows the paths of the backups, and one can be on a server that doesn't answer
+            match duplicates::why_not(&work.pc, &start) {
+                Some(why) => Err(why),
+                None => Ok(duplicates::look(&work.pc, &start, &mut tell, &|| stop.load(Ordering::SeqCst))),
+            }
         };
         bridge.aside(work, move |app, result| app.pages.duplicates.looked(&app.bridge.pc, &from, result));
     }
 
-    fn looked(&mut self, pc: &Pc, start: &Path, result: Result<Option<Found>, String>) {
+    /// The outer error: why nothing is looked for there.
+    fn looked(&mut self, pc: &Pc, start: &Path, result: Result<Result<Option<Found>, String>, String>) {
         (self.stop, self.now) = (None, None);
+        let result = match result {
+            Ok(result) => result,
+            Err(why) => {
+                self.text = why;
+                return;
+            }
+        };
         let found = match result {
             Ok(Some(found)) => found,
             Ok(None) => {

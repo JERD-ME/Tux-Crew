@@ -1,6 +1,8 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! Devices and ports, a view of the page Connections: who is in the network, and which ports are open there, with nmap and ncat.
 
+use std::sync::Arc;
+
 use crew::netscan::{self, Here, Host, How, Known, Port};
 use crew::scan::{Ports, Scan, Target};
 use crew::step::Fix;
@@ -28,7 +30,7 @@ pub enum Act {
 /// A device, or one of its ports.
 #[derive(Clone)]
 pub struct Item {
-    host: Host,
+    host: Arc<Host>,
     port: Option<Port>,
 }
 
@@ -79,10 +81,10 @@ fn host_line(host: &Host, here: &Here) -> Thing<Scanner> {
         .group(tr!("Devices"))
         .shade(if host.up { Shade::Plain } else { Shade::Dim })
         .more(more.join("\n"))
-        .can(Item { host: host.clone(), port: None }, [Act::ScanThis])
+        .can(Item { host: Arc::new(host.clone()), port: None }, [Act::ScanThis])
 }
 
-fn port_line(host: &Host, port: &Port) -> Thing<Scanner> {
+fn port_line(host: &Arc<Host>, port: &Port) -> Thing<Scanner> {
     let mut can = vec![Act::ScanThis];
     if port.state.starts_with("open") {
         can.push(Act::TryThis);
@@ -99,7 +101,11 @@ fn port_line(host: &Host, port: &Port) -> Thing<Scanner> {
 }
 
 fn list(hosts: &[Host], here: &Here) -> Vec<Thing<Scanner>> {
-    let ports = hosts.iter().flat_map(|host| host.ports.iter().map(move |port| port_line(host, port)));
+    // each line has all that is known of its device, and that can be thousands of ports
+    let ports = hosts.iter().flat_map(|host| {
+        let host = Arc::new(host.clone());
+        host.ports.iter().map(|port| port_line(&host, port)).collect::<Vec<_>>()
+    });
     hosts.iter().map(|host| host_line(host, here)).chain(ports).collect()
 }
 

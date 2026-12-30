@@ -55,6 +55,19 @@ pub fn bad_proxy() -> String {
     tr!("The proxy that is set for your session can't be used, so nothing was asked: a question past it would show your address.")
 }
 
+pub fn nonsense() -> String {
+    tr!("The service gave an answer that makes no sense. Try again later.")
+}
+
+/// Why there is no answer.
+pub fn trouble(error: &ureq::Error) -> String {
+    match error {
+        ureq::Error::StatusCode(code) => tr!("The service answered with the error {code}. Try again later.", code),
+        ureq::Error::InvalidProxyUrl => bad_proxy(),
+        _ => tr!("The service couldn't be reached. Is this PC online?"),
+    }
+}
+
 /// For questions to one host. patience: seconds for a whole question. more: what else is to be said about it.
 pub fn agent(
     pc: &Pc,

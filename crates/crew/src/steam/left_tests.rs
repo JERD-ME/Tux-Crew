@@ -158,9 +158,18 @@ fn a_copy_of_the_saves_and_the_never_touch_list() {
     assert_eq!(saves::back_up(&p.pc, &place, "77", &mut said, &Stopper::default()).code, ended::DONE, "{said:?}");
     let fix = p.fix("compatdata/77");
     assert!(fix.note.contains("They have a copy on the page Game saves") && fix.lost.is_empty() && p.look().unsaved.is_empty(), "{}", fix.note);
-    fs::write(p.pc.path(format!("{BIG}/compatdata/77/{SAVE}")), "new").unwrap();
+    let save = p.pc.path(format!("{BIG}/compatdata/77/{SAVE}"));
+    let (old, time) = (fs::read(&save).unwrap(), save.metadata().unwrap().modified().unwrap());
+    fs::write(&save, "new").unwrap();
     let fix = p.fix("compatdata/77");
     assert!(fix.note.contains("They have changed since their copy") && !fix.lost.is_empty(), "{}", fix.note);
+    // an older copy that has them counts too, as when two PCs share the folder
+    let later = p.pc.clone().at(p.pc.now() + 60.0);
+    assert_eq!(saves::back_up(&later, &place, "77", &mut said, &Stopper::default()).code, ended::DONE, "{said:?}");
+    fs::write(&save, old).unwrap();
+    fs::File::options().write(true).open(&save).unwrap().set_modified(time).unwrap();
+    let fix = p.fix("compatdata/77");
+    assert!(fix.note.contains("They have a copy on the page Game saves") && fix.lost.is_empty(), "{}", fix.note);
     keep::save(&p.pc, &[keep::folder(&p.pc.path(format!("{BIG}/compatdata/77/pfx")))]).unwrap();
     assert_eq!((p.offered(), p.look().kept), (vec!["compatdata/78".to_string(), "shadercache/77".into()], 1));
 }

@@ -269,17 +269,19 @@ pub fn what_happens(pc: &Pc, fixes: &[&Fix], lists: &BTreeMap<String, Vec<String
     for (n, f) in fixes.iter().enumerate() {
         let _ = writeln!(out, "  {}. {}", n + 1, f.title);
         // whoever says yes to a source says yes to its address and its key, and not only to a name
-        for line in f.note.lines().filter(|_| ["add-source", "source"].contains(&f.verb())) {
+        for line in f.note.lines().filter(|_| ["add-source", "source", "flatpak-remote"].contains(&f.verb())) {
             let _ = writeln!(out, "     {line}");
         }
     }
     let mut ask = Ask::new("").title(tr!("WHAT WILL HAPPEN")).part(tr!("These steps will run, in this order:")).part(out.trim_end_matches('\n'));
-    for f in fixes.iter().filter(|f| !f.confirm.is_empty()) {
-        ask = ask.warn(&f.confirm);
+    // ten apps from one source need this only once
+    let mut said: Vec<&str> = vec![];
+    for text in fixes.iter().map(|f| &f.confirm[..]).chain(fixes.iter().map(|f| &f.lost[..])).filter(|text| !text.is_empty()) {
+        if !said.contains(&text) {
+            said.push(text);
+            ask = ask.warn(text);
+        }
     }
-    let mut lost: Vec<&str> = fixes.iter().map(|f| &f.lost[..]).filter(|text| !text.is_empty()).collect();
-    lost.dedup();
-    ask = lost.into_iter().fold(ask, |ask, text| ask.warn(text));
     let listed = |f: &&&Fix| lists.get(&f.id).is_some_and(|l| !l.is_empty());
     let (firmware, others): (Vec<&Fix>, Vec<&Fix>) = fixes.iter().filter(listed).copied().partition(|f| f.id == "firmware" && !f.deletes);
     let (files, others): (Vec<&Fix>, Vec<&Fix>) = others.into_iter().partition(|f| f.deletes);
@@ -500,6 +502,7 @@ impl SoFar {
             Cut::Finishes => tr!("{text}\n  CLOSED   {title}: it finishes in the background. The steps after it were skipped.", text, title),
         };
         run.headline = tr!("The window was closed during this run.");
+        run.attention.push(run.headline.clone());
         if !self.name.is_empty() {
             run.headline = format!("{}: {}", self.name, run.headline);
         }
@@ -649,6 +652,9 @@ fn steps_of(
         }
         emit.ended();
         let step = live::ended(fix, &end, begun.elapsed(), &emit);
+        if fix.id == "verify" && step.kind == Mark::Warn {
+            emit.needs.push(tr!("The check of the installed files found files to look at. The log lists them."));
+        }
         let words = match step.kind {
             Mark::Fail if end.words.is_none() => tr!("FAILED (code {code})", code = end.code),
             _ => step.words.clone(),
@@ -919,7 +925,7 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
                     Cut::Stopped => tr!("the window was closed, and it was stopped"),
                     Cut::Finishes => tr!("the window was closed, and it finishes in the background"),
                 };
-                closed(&words, &said, &[], false);
+                closed(&words, &said, std::slice::from_ref(&words), false);
             });
         });
         emit.line(&format!("== {}", fix.title));
@@ -966,6 +972,9 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
             Mark::Fail if end.words.is_none() => tr!("failed"),
             _ => how,
         };
+        if emit.needs.is_empty() && matches!(mark, Mark::Skip | Mark::Warn) {
+            emit.needs.push(how.clone()); // so that the history doesn't call it done
+        }
         note(&how, &said, &emit.needs, mark == Mark::Fail);
         Ok(end)
     };

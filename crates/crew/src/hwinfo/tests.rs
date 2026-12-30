@@ -80,7 +80,7 @@ fn without_password() {
     }
     assert_eq!(value(&pages, "Motherboard", "Revision"), None); // "Default string"
     // What runs on the graphics card is not a spec, so it isn't in the file, and what was typed behind the program is nowhere
-    let saved = report(&made.pc, &pages, true, &[]);
+    let saved = report(&made.pc, &pages, true, &Reading::default());
     assert!(!saved.contains("secret-app") && !saved.contains("4242") && !saved.contains("Processes"), "{saved}");
     assert!(saved.contains("Memory at 405 MHz"));
 }
@@ -110,13 +110,13 @@ fn with_password_and_export() {
     assert_eq!(value(&pages, "Drives", "Written"), Some(human(60_000_000u64 * 512_000).as_str()));
     assert_eq!(value(&pages, "Motherboard", "Characteristics"), Some("PCI is supported, UEFI is supported"));
     assert!(pages.iter().any(|p| p.sections.iter().any(|s| s.title == "System Slot: PCIEX16")));
-    let (open, hidden) = (report(&made.pc, &pages, true, &[]), report(&made.pc, &pages, false, &[]));
+    let (open, hidden) = (report(&made.pc, &pages, true, &Reading::default()), report(&made.pc, &pages, false, &Reading::default()));
     for word in ["SN-", "aa:bb:cc", "192.168.1", "aaaaaaaa-", "GPU-1111", "AAAA-BBBB", "sample-pc"] {
         assert!(open.contains(word), "{word}");
         assert!(!hidden.contains(word), "{word}");
     }
     assert!(hidden.contains("MAG B550 TOMAHAWK (MS-7C91)"));
-    assert!(hidden.starts_with("Tux Crew: System Info\n"));
+    assert!(hidden.starts_with("Tux Crew: System info\n"));
 }
 
 /// Bluetooth devices are often called after their owner, and disks after what is on them.
@@ -129,11 +129,12 @@ fn names_that_people_gave_stay_out_of_the_export() {
     let disks = r#"{"blockdevices": [{"name": "nvme0n1", "type": "disk", "size": 2, "children": [
         {"name": "nvme0n1p1", "type": "part", "size": 1, "fstype": "ext4", "label": "Alex photos", "mountpoint": "/run/media/me/Alex photos"},
         {"name": "nvme0n1p2", "type": "part", "size": 1, "fstype": "vfat", "partlabel": "EFI System Partition", "mountpoint": "/boot/efi"},
-        {"name": "nvme0n1p3", "type": "part", "size": 1, "fstype": "ext4", "partlabel": "Alex games", "mountpoint": "/mnt/Alex games"}]}]}"#;
+        {"name": "nvme0n1p3", "type": "part", "size": 1, "fstype": "ext4", "partlabel": "Alex games", "mountpoint": "/mnt/Alex games"},
+        {"name": "nvme0n1p4", "type": "part", "size": 1, "fstype": "ext4", "mountpoint": "/srv/Alex films"}]}]}"#;
     let pc = answering(&made, |cmd| (cmd[0] == "lsblk").then(|| (0, disks.into())));
     let pages = read(&pc, None);
-    let (shown, hidden) = (report(&pc, &pages, true, &[]), report(&pc, &pages, false, &[]));
-    assert_eq!(shown.matches("Alex").count(), 5);
+    let (shown, hidden) = (report(&pc, &pages, true, &Reading::default()), report(&pc, &pages, false, &Reading::default()));
+    assert_eq!(shown.matches("Alex").count(), 6);
     assert!(!hidden.contains("Alex"));
     for stays in ["Bluetooth", "Fast Mouse", "EFI System Partition", "at /boot/efi"] {
         assert!(hidden.contains(stays), "{stays}");
@@ -150,7 +151,7 @@ fn an_lsblk_that_knows_less() {
         let knows = || !["FSVER", "FSUSED", "FSSIZE", "MOUNTPOINTS"].iter().any(|name| cmd.last().is_some_and(|names| names.contains(name)));
         (cmd[0] == "lsblk").then(|| if knows() { (0, disks.into()) } else { (1, "lsblk: unknown column".into()) })
     });
-    let text = report(&pc, &read(&pc, None), true, &[]);
+    let text = report(&pc, &read(&pc, None), true, &Reading::default());
     assert!(text.contains("Holds the system") && text.contains("Partitions") && text.contains("xfs"), "{text}");
 }
 
@@ -162,8 +163,8 @@ fn the_battery_of_a_bluetooth_device() {
         made.fill(&format!("/sys/class/power_supply/{name}"), &[("type", "Battery"), ("model_name", model), ("capacity", "80")]);
     }
     let pages = read(&made.pc, None);
-    assert!(report(&made.pc, &pages, true, &[]).contains("Alex's Magic Keyboard"));
-    let hidden = report(&made.pc, &pages, false, &[]);
+    assert!(report(&made.pc, &pages, true, &Reading::default()).contains("Alex's Magic Keyboard"));
+    let hidden = report(&made.pc, &pages, false, &Reading::default());
     assert!(!hidden.contains("Alex") && hidden.contains("Sample Cell 45"));
     assert_eq!(hidden.matches("80%").count(), 3); // the PC's own one is in the overview as well
 }
@@ -193,6 +194,7 @@ fn what_the_export_hides_in_other_texts() {
         ("netroot=iscsi:alex:letmein@192.168.1.5::3260::iqn.2020-01.lan.nas:pc quiet", &["alex", "letmein", "nas"]),
         ("rd.iscsi.username=alex rd.iscsi.password=letmein iscsi_password=letmein quiet", &["alex", "letmein"]),
         ("BOOTIF=01-aa-bb-cc-dd-ee-ff quiet", &["ff"]),
+        ("root=cifs://alex:letmein@10.0.0.5/pc cifsuser=alex cifspass=letmein nameserver=10.0.0.1 quiet", &["alex", "letmein", "10.0"]),
         ("raop_sink.Alexs-Speaker.local.192.168.1.7.7000", &["Alexs", "192.168"]),
         ("tunnel.alex-pc.local.alsa_output.pci-0000_00_1f.3", &["alex"]),
         ("reached over 192.168.1.7", &["192.168"]),
@@ -243,7 +245,7 @@ fn drive_names_with_a_comma() {
     }
     let mut page = Page::new("Drives", "x");
     page.section("Parts").add("sdb1 (/media/Kids, 2020)", "ext4, 5 GB");
-    let hidden = report(&pc, &[page], false, &[]);
+    let hidden = report(&pc, &[page], false, &Reading::default());
     assert!(hidden.contains("(/media/(hidden)):") && hidden.contains("ext4, 5 GB"), "{hidden}");
 }
 
@@ -345,7 +347,10 @@ fn the_power_after_a_pause() {
         assert!(sensors.read(&pc, None).iter().all(|s| s.name != "Power (whole chip)"));
     }
     clock.forward(2.0);
-    assert_eq!(says(&mut sensors, "package-0 5101000000"), Some(50.0));
+    // the mean of all that time isn't what it takes now
+    assert_eq!(says(&mut sensors, "package-0 5101000000"), None);
+    clock.forward(2.0);
+    assert_eq!(says(&mut sensors, "package-0 5201000000"), Some(50.0));
 }
 
 #[test]
@@ -369,8 +374,12 @@ fn sensors() {
     assert!(get("NVIDIA GeForce RTX 3060", "Memory controller load").is_none()); // it didn't say
     assert!(get("WD_BLACK SN850X 2000GB", "Temperature").unwrap().note.contains("limit 82 °C"));
     assert!(missing_sensors(&pc, &found).contains("nct6775"));
-    let text = report(&pc, &[], false, &found);
-    assert!(text.contains("70.0 °C, 52.1 °C, 70.0 °C"), "{text}");
+    let text = report(&pc, &[], false, &Reading { all: found, at: pc.now() - 3600.0 });
+    let read = crate::text::date(pc.now() - 3600.0, "%Y-%m-%d %H:%M");
+    assert!(
+        text.contains("70.0 °C, 52.1 °C, 70.0 °C") && text.contains(&format!("==== Sensors, read {read}: value, lowest, highest ====")),
+        "{text}"
+    );
 }
 
 /// Many distros keep it in a package of its own. The driver itself still knows a lot.
@@ -478,7 +487,7 @@ fn nothing_there() {
     let pc = Pc::pretend(folder.path());
     let pages = collect(&pc, &system(), &[], None, &mut |_| {});
     Sensors::default().read(&pc, None);
-    let text = report(&pc, &pages, true, &[]);
+    let text = report(&pc, &pages, true, &Reading::default());
     assert!(text.lines().any(|line| line.starts_with("  Model:") && line.ends_with(NONE)), "{text}");
     assert_eq!(value(&pages, "System", "Running for"), None);
     assert!(missing_sensors(&pc, &[]).is_empty());

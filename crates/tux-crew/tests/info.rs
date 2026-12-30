@@ -253,8 +253,14 @@ fn sensors_only_while_they_are_in_view() {
     hardware::turn(&pc, 2, 88_000);
     std::thread::sleep(std::time::Duration::from_millis(2300));
     rig.frames(5);
+    let read = crew::text::date(pc.now(), "%Y-%m-%d %H:");
     let text = save(&mut rig, "info.txt");
-    assert!(text.contains("==== Sensors: now, lowest, highest ====") && text.contains("61.0 °C, 52.1 °C, 61.0 °C"), "{text}");
+    assert!(
+        text.contains(&format!("==== Sensors, read {read}"))
+            && text.contains(": value, lowest, highest ====")
+            && text.contains("61.0 °C, 52.1 °C, 61.0 °C"),
+        "{text}"
+    );
     assert!(!text.contains("88.0 °C"), "nothing was read meanwhile");
     rig.press("Live sensors");
     seen(&mut rig, "Temperature (Tctl), 88.0 °C, 52.1 °C, 88.0 °C"); // the lowest is remembered
@@ -295,10 +301,14 @@ fn a_saved_file_tells_nothing_private() {
 #[test]
 fn what_cannot_be_saved_is_said() {
     let mut rig = open();
-    let before = std::fs::read_dir(&rig.pc.home).unwrap().count();
     choose_file(&mut rig, &"long".repeat(80));
     seen(&mut rig, "It couldn't be saved: File name too long");
-    assert_eq!(std::fs::read_dir(&rig.pc.home).unwrap().count(), before);
+    rig.press("Health over time");
+    assert!(!rig.sees("It couldn't be saved"));
+    choose_file(&mut rig, &"long".repeat(80));
+    seen(&mut rig, "It couldn't be saved: File name too long");
+    let part = |file: std::io::Result<std::fs::DirEntry>| file.unwrap().file_name().to_string_lossy().contains("long");
+    assert!(!std::fs::read_dir(&rig.pc.home).unwrap().any(part));
 }
 
 #[test]

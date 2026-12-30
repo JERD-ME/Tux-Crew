@@ -224,7 +224,8 @@ impl BigFiles {
         let map = Map::new(found.top.clone());
         let list = List::new(found, pc.home.clone());
         if list.parts.is_empty() {
-            self.text = tr!("Nothing here is larger than 1 MB.");
+            // below the list, there is no place for the notes without one
+            self.text = [tr!("Nothing here is larger than 1 MB."), std::mem::take(&mut self.notes)].join(" ").trim_end().into();
         }
         self.list = Some(list).filter(|l| !l.parts.is_empty());
         self.map = self.list.is_some().then_some(map);

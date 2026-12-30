@@ -45,6 +45,11 @@ fn total_in(line: &str) -> Option<u64> {
     Some((found[1].replace(',', "").parse::<f64>().ok()? * step.powi(power as i32)) as u64)
 }
 
+/// Does this line name the size of the whole download?
+pub fn names_size(line: &str) -> bool {
+    total_in(line).is_some()
+}
+
 impl Download {
     /// Seconds without a byte before the window says so.
     pub const QUIET: f64 = 20.0;

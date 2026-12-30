@@ -173,12 +173,14 @@ fn the_data_of_a_failing_drive() {
     rig.frames(3);
     rig.picture("drives6");
     rig.press("Choose");
-    rig.frames(3);
-    rig.until("there is an answer", |app| app.bridge.prompt.is_open() || app.sheets.is_empty());
-    rig.idle();
-    rig.frames(3);
     // 28 GB fit on some PCs that run this test, and not on others
-    assert!(rig.sees("The file needs 28.6 GB") || rig.output().contains("~/sdb.img"), "{}", rig.output());
+    let answered = |rig: &Rig| rig.sees("The file needs 28.6 GB") || rig.output().contains("~/sdb.img");
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while !answered(&rig) {
+        assert!(std::time::Instant::now() < end, "{}", rig.output());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rig.frames(1);
+    }
 }
 
 #[test]
@@ -226,6 +228,20 @@ fn what_is_mounted_at_each_start() {
     rig.until_sees("Take a folder below /mnt, /media or /srv");
 }
 
+/// On many systems, only root can read the list of the encrypted drives.
+#[test]
+fn a_file_that_only_root_can_read() {
+    let made = |pc: Pc| {
+        let pc = made(pc);
+        std::fs::create_dir_all(pc.path("/etc/crypttab")).unwrap();
+        pc
+    };
+    let mut rig = rig_with(made, 1120.0, 1000.0);
+    rig.app().go_to("AT EACH START");
+    rig.until_sees("The file /etc/crypttab can't be read, so its lines are missing here:");
+    assert!(rig.lines().iter().any(|l| l.starts_with("UUID=9999-00, /mnt/old")));
+}
+
 #[test]
 fn raids() {
     let mut rig = page("RAID");
@@ -244,6 +260,7 @@ fn raids() {
     does(&mut rig, &format!("raid check md0 {of_raid}"));
     rig.choose("md0, Whole");
     rig.press("Add a drive…");
+    assert!(rig.sees("It is erased for that."));
     rig.take("Drive", "sdf, 57.3 GB");
     rig.press("Go on…");
     rig.asks("Add sdf to the RAID md0?");

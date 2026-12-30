@@ -65,6 +65,7 @@ fn gone_words(gone: Gone) -> String {
 fn line(pc: &Pc, b: &Backup) -> Thing<Copies> {
     let when = |at: f64| date(at, "%Y-%m-%d %H:%M");
     let (last, shade) = match (&b.last, b.good) {
+        (Some(last), _) if last.partly => (tr!("without some files, {when}", when = when(last.at)), Shade::Warn),
         (Some(last), _) if !last.worked => (tr!("failed, {when}", when = when(last.at)), Shade::Fail),
         (_, Some(good)) => (when(good), if pc.now() - good > 30.0 * DAY { Shade::Warn } else { Shade::Plain }),
         _ => (tr!("never"), Shade::Warn),
@@ -81,6 +82,7 @@ fn line(pc: &Pc, b: &Backup) -> Thing<Copies> {
     }
     if let (Some(good), Some(last)) = (b.good, &b.last)
         && !last.worked
+        && !last.partly
     {
         more.push(tr!("Last time that went well: {when}", when = when(good)));
     }

@@ -88,12 +88,9 @@ pub fn clean_line(line: &str) -> String {
 }
 
 pub fn without_colours(text: &str) -> String {
-    let mut out = once_without_colours(text);
-    // what is left on both sides of a code can be the next one
-    while out.contains("\x1b[") {
-        out = once_without_colours(&out);
-    }
-    out
+    let out = once_without_colours(text);
+    // what is left on both sides of a code can be the next one, as often as somebody likes. Without its first sign, it is none
+    if out.contains("\x1b[") { out.replace('\x1b', "") } else { out }
 }
 
 fn once_without_colours(text: &str) -> String {
@@ -247,15 +244,19 @@ pub fn sentence(words: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Runs in a process of its own: the time zone counts for all of it.
     #[test]
     fn a_code_inside_a_code() {
         for hidden in ["a\x1b[\x1b[0m2Jb", "a\x1b\x1b[0m[2Jb", "a\x1b\x1b\x1b[0m[0m[2Jb"] {
             let clean = without_colours(hidden);
             assert!(!clean.contains("\x1b[") && clean.starts_with('a') && clean.ends_with('b'), "{clean:?}");
         }
+        // somebody at the other end of a connection can send a line like that, and it has to be read in no time
+        let (n, begun) = (300_000, std::time::Instant::now());
+        let clean = without_colours(&("\x1b".repeat(n) + &"[m".repeat(n)));
+        assert!(!clean.contains('\x1b') && begun.elapsed().as_secs() < 5);
     }
 
+    /// Runs in a process of its own: the time zone counts for all of it.
     #[test]
     fn another_time_zone_counts_at_once() {
         const CHILD: &str = "TUX_CREW_TEST_OF_THE_TIME_ZONE";

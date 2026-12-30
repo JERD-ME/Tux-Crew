@@ -4,10 +4,12 @@
 mod common;
 
 use common::{Rig, rig, rig_with};
+use crew::pc::Clock;
 use crew::settings::Settings;
 use crew::step::Mark;
 use crew::{history, names};
 use egui::{Event, Key, Modifiers};
+use egui_kittest::kittest::Queryable;
 
 impl Rig {
     fn page(&mut self) -> &'static str {
@@ -226,6 +228,26 @@ fn a_low_window_has_room_for_the_output() {
     }
 }
 
+/// Nothing else can be used until it is answered.
+#[test]
+fn a_low_window_has_room_for_a_question() {
+    for size in ["10", "16", "20"] {
+        let mut rig = rig_with(|pc| pc, 480.0, 420.0);
+        rig.app().bridge.settings.set(crew::carry::SIZE, size);
+        rig.app().bridge.redress = true;
+        rig.app().bridge.low = tux_crew::bridge::Low { shown: true, share: 0.4 };
+        rig.frames(3);
+        rig.app().bridge.ask(tux_crew::prompt::Ask::new("Delete what is ticked in the list, for good?"), |_, _| {});
+        rig.frames(4);
+        let window = rig.window.ctx.content_rect();
+        for name in ["Yes", "No"] {
+            let place = rig.place_of(&format!("{name}: Delete what is ticked in the list, for good?"));
+            assert!(window.contains_rect(place) && place.height() > 10.0, "{size} {name} {place:?}");
+        }
+        rig.picture(&format!("low-question-{size}"));
+    }
+}
+
 // ---------- the search ----------
 
 #[test]
@@ -289,6 +311,118 @@ fn going_to_everything_that_can_be_found_starts_nothing() {
     assert!(rig.app().search.is_empty() && rig.can_use("Run check-up"));
 }
 
+/// The keyboard is then at what was found, and a key that is held says so again and again.
+#[test]
+fn a_held_enter_only_opens_what_was_found() {
+    let mut rig = rig();
+    rig.look_for("look for updates once a day");
+
+    let press = |rig: &mut Rig, pressed| {
+        let event = Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+        rig.window.input_mut().events.push(event);
+        rig.frames(1);
+    };
+    // long enough for the light around it to go out
+    (0..40).for_each(|_| press(&mut rig, true));
+    assert_eq!((rig.page(), rig.focused().contains("once a day")), ("SETTINGS", true), "{}", rig.focused());
+    assert!(!rig.app().bridge.settings.on(crew::updates::AUTO, false) && !rig.output().contains("once a day"));
+    press(&mut rig, false);
+    // but the next press counts
+    rig.key(Key::Enter);
+    rig.frames(2);
+    assert!(rig.app().bridge.settings.on(crew::updates::AUTO, false));
+}
+
+/// What was found would hide the page.
+#[test]
+fn another_way_to_a_page_ends_the_search() {
+    let mut rig = rig();
+    let ways: [fn(&mut Rig); 3] =
+        [|rig| rig.app().go_to("SETTINGS"), |rig| rig.hold(Modifiers::CTRL, Key::PageDown), |rig| rig.app().come_forward(crew::notices::SHOW)];
+    for (at, way) in ways.into_iter().enumerate() {
+        rig.look_for("firewall");
+        assert_eq!(rig.app().search, "firewall");
+        way(&mut rig);
+        rig.frames(3);
+        assert!(rig.app().search.is_empty(), "{at}");
+    }
+    // the arrows in the menu
+    rig.look_for("firewall");
+    let line = crew::words::page_name("SETTINGS");
+    rig.window.get_all_by_label(&line).last().unwrap().focus();
+    rig.frames(2);
+    let before = rig.app().menu.page();
+    rig.key(Key::ArrowUp);
+    rig.frames(3);
+    assert!(rig.app().menu.page() != before && rig.app().search.is_empty(), "{:?}", rig.app().search);
+}
+
+/// eframe forgets that a frame was asked for as soon as another one is drawn.
+#[test]
+fn a_step_of_an_earlier_window_is_looked_at_again_by_itself() {
+    let mut rig = rig_with(
+        |pc| {
+            pc.put("/proc/uptime", "1000.5 1\n");
+            for (pid, parent, name, args) in [(20, 1, "bash", format!("bash\0/tmp/x.sh\0{}", names::NAME)), (21, 20, "dnf5", "dnf5\0upgrade".into())]
+            {
+                pc.put(&format!("/proc/{pid}/stat"), format!("{pid} ({name}) S {parent} 1 1 0 -1 0 0 0 0 0 10 5 0 0 20 0 1 0 90000 0 0\n"));
+                pc.put(&format!("/proc/{pid}/status"), format!("Name:\t{name}\nNSpid:\t{pid}\n"));
+                pc.put(&format!("/proc/{pid}/cmdline"), args + "\0");
+            }
+            pc
+        },
+        1120.0,
+        800.0,
+    );
+    if std::os::unix::fs::MetadataExt::uid(&rig.pc.path("/proc/21").metadata().unwrap()) != 0 {
+        return; // only steps of the administrator count
+    }
+    assert!(rig.sees("A step from an earlier window is still running: \"dnf5 upgrade\""), "{:?}", rig.lines());
+    for _ in 0..20 {
+        rig.frames(1);
+        let next = rig.window.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert!(next.as_secs_f64() <= 3.0, "{next:?}");
+    }
+    std::fs::remove_dir_all(rig.pc.path("/proc/21")).unwrap();
+    rig.frames(35);
+    assert!(!rig.sees("A step from an earlier window"));
+}
+
+/// To dark and back again, as people do to try it.
+#[test]
+fn colours_that_change_twice_in_a_moment() {
+    let scheme = |ground: &str, ink: &str| {
+        ["Selection", "View", "Window"].map(|part| format!("[Colors:{part}]\nBackgroundNormal={ground}\nForegroundNormal={ink}\n")).concat()
+    };
+    let clock = Clock::default();
+    let mine = clock.clone();
+    let mut rig = rig_with(move |pc| pc.with_env("XDG_CURRENT_DESKTOP", "KDE").with_clock(&mine), 1120.0, 800.0);
+    std::fs::create_dir_all(rig.pc.home.join(".config")).unwrap();
+    let kinds = [("27,30,32", "252,252,252", true), ("252,252,252", "27,30,32", false)];
+    for (ground, ink, dark) in kinds {
+        std::fs::write(rig.pc.home.join(".config/kdeglobals"), scheme(ground, ink)).unwrap();
+        rig.app().follow();
+        rig.until(ground, |app| app.bridge.desk.dark == dark);
+    }
+    // while nobody sees the window, nothing is drawn, and egui's own clock stands still
+    rig.frames(40);
+    let ctx = rig.window.ctx.clone();
+    let thinks = |rig: &mut Rig, wanted: bool| {
+        (0..200).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            rig.app().think(&ctx);
+            rig.app().bridge.desk.dark == wanted
+        })
+    };
+    for (ground, ink, dark) in kinds {
+        std::fs::write(rig.pc.home.join(".config/kdeglobals"), scheme(ground, ink)).unwrap();
+        rig.app().follow();
+        assert_eq!(thinks(&mut rig, dark), dark, "the second one waits");
+        clock.forward(if dark { 0.0 } else { 3.1 });
+        assert!(thinks(&mut rig, dark), "{ground}");
+    }
+}
+
 // ---------- the pages that check ----------
 
 #[test]
@@ -313,8 +447,14 @@ fn disk_health_waits_for_a_button() {
     rig.press("Run check-up");
     rig.idle();
     assert!(rig.sees("Needs your password to read"));
+    let time = rig.app().pages.checkup.about.split(':').take(2).collect::<Vec<_>>().join(":");
+    // hours later, only this one is looked at
+    let later = rig.pc.now() + 7.0 * 3600.0;
+    let app = rig.app();
+    app.bridge.pc = app.bridge.pc.clone().at(later);
     rig.press("Check disk health…");
     rig.idle();
+    assert!(rig.app().pages.checkup.about.starts_with(&time), "{} and {time}", rig.app().pages.checkup.about);
     assert!(!rig.sees("Needs your password to read"));
     assert!(rig.helper.asked().contains(&"smart".to_string()));
 }

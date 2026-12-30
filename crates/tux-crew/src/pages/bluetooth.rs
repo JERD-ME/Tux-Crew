@@ -3,7 +3,7 @@
 
 use crew::bluetooth::{self, Bluetooth, Device, Radio};
 use crew::pc::Stopper;
-use crew::step::{Fix, Job};
+use crew::step::{self, Fix, Job};
 use crew::system::Pm;
 use crew::text::capital;
 use crew::tr;
@@ -92,7 +92,7 @@ fn stops_working() -> String {
 }
 
 fn step(title: String, note: String, work: Job, stop: Option<Stopper>) -> Fix {
-    Fix { record: "tool".into(), group: String::new(), stop, ..Fix::own("bluetooth", title, note, work) }
+    Fix { record: "tool".into(), group: String::new(), stop, partly: step::in_part(), ..Fix::own("bluetooth", title, note, work) }
 }
 
 /// One that changes nothing that matters, so it isn't asked about.

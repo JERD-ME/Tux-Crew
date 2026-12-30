@@ -325,7 +325,8 @@ impl Page for Profiles {
                         if n > 0 {
                             kit::rule(ui);
                         }
-                        wish = page.card(ui, bridge, n).map(|w| (n, w)).or(wish.take());
+                        let said = ui.push_id(n, |ui| page.card(ui, bridge, n)).inner;
+                        wish = said.map(|w| (n, w)).or(wish.take());
                     }
                 });
             },

@@ -170,7 +170,7 @@ pub enum State {
 }
 
 /// The copy that has the files as they are now.
-fn same<'a>(game: &Game, copies: &'a [Copy]) -> Option<&'a Copy> {
+pub fn same<'a>(game: &Game, copies: &'a [Copy]) -> Option<&'a Copy> {
     let digest = copies.first().map(|_| game.digest_of(game.readable().0.into_iter()))?;
     copies.iter().find(|copy| copy.digest == digest)
 }
@@ -324,7 +324,9 @@ fn save(pc: &Pc, place: &Path, game: &Game, spare: Option<&Path>, emit: &mut dyn
         return ended::FAILED;
     }
     let folder = folder_of(place, game);
-    let to = folder.join(date(pc.now(), FORM) + END);
+    // never over another one, such as the one that is about to be put back
+    let to = (0..).map(|later| folder.join(date(pc.now() + later as f64, FORM) + END)).find(|to| to.symlink_metadata().is_err());
+    let to = to.unwrap_or_default();
     let new = folder.join(format!(".{}.part", std::process::id()));
     let _ = fs::remove_file(&new); // from a run that was cut off
     tidy(&folder);
@@ -444,24 +446,28 @@ fn target(game: &Game, name: &str) -> Result<PathBuf, String> {
     }
 }
 
-/// The folder for a file, with those that are missing on the way to it. A link on the way leads to something else, so nothing goes through one.
-fn way(folder: &Path, path: &Path) -> io::Result<PathBuf> {
-    fs::create_dir_all(folder)?;
-    let mut here = folder.to_path_buf();
-    for part in path.parent().into_iter().flat_map(Path::components) {
-        here.push(part);
-        match here.symlink_metadata() {
-            Ok(about) if about.is_dir() => {}
-            Ok(_) => return Err(io::Error::other(tr!("a link or a file is in the way"))),
-            Err(_) => fs::create_dir(&here)?,
-        }
-    }
-    Ok(here)
+fn in_the_way() -> String {
+    tr!("a link or a file is in the way")
+}
+
+/// Does something stand in the way to this file? Nothing goes through a link, which can lead to anything else. passes: but through these.
+fn is_blocked(folder: &Path, path: &Path, passes: &dyn Fn(&Path) -> bool) -> bool {
+    let mut ways: Vec<&Path> = path.ancestors().skip(1).filter(|way| !way.as_os_str().is_empty()).collect();
+    ways.reverse();
+    let bad = |way: &&Path| {
+        let here = folder.join(way);
+        here.symlink_metadata().is_ok_and(|about| !(about.is_dir() || about.is_symlink() && here.is_dir() && passes(way)))
+    };
+    ways.iter().any(bad)
 }
 
 /// Puts one file in its place, as a whole or not at all. mode: what it had before, for one that isn't there now.
-fn put(from: &mut impl Read, folder: &Path, path: &Path, time: u64, mode: u32) -> io::Result<()> {
-    let here = way(folder, path)?;
+fn put(from: &mut impl Read, folder: &Path, path: &Path, passes: &dyn Fn(&Path) -> bool, time: u64, mode: u32) -> io::Result<()> {
+    if is_blocked(folder, path, passes) {
+        return Err(io::Error::other(in_the_way()));
+    }
+    let here = folder.join(path.parent().unwrap_or(Path::new("")));
+    fs::create_dir_all(&here)?;
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     let (to, part) = (here.join(name), here.join(format!(".tux-crew-{}.part", std::process::id())));
     if to.symlink_metadata().is_ok_and(|about| !about.is_file()) {
@@ -490,6 +496,7 @@ struct Way {
 /// What happens to one file of the archive.
 enum Fate {
     Goes {
+        root: String,
         folder: PathBuf,
         inside: PathBuf,
     },
@@ -539,8 +546,9 @@ impl Way {
         match () {
             () if !self.game.rules.allow(name, inside) => Fate::Stays(to, tr!("this game isn't known to keep saves there")),
             () if self.never.covers(&to) => Fate::Stays(to, keep::stays()),
+            () if is_blocked(folder, inside, &|way| self.game.rules.may_lead_away(name, way)) => Fate::Stays(to, in_the_way()),
             () if to.symlink_metadata().is_ok() && !copied.contains(&to) => Fate::Stays(to, tr!("what is there now has no copy")),
-            () => Fate::Goes { folder: folder.clone(), inside: inside.into() },
+            () => Fate::Goes { root: name.clone(), folder: folder.clone(), inside: inside.into() },
         }
     }
 
@@ -588,7 +596,7 @@ fn list_back(pc: &Pc, copy: &Copy, emit: &mut dyn Emit, stopper: &Stopper) -> i3
     let end = unpack(copy, &mut |path, entry| {
         let about = format!("{}, {}", human(entry.size()), date(entry.header().mtime().unwrap_or_default() as f64, "%Y-%m-%d %H:%M"));
         match way.fate(path, &copied) {
-            Fate::Goes { folder, inside } => {
+            Fate::Goes { folder, inside, .. } => {
                 let to = folder.join(inside);
                 let list = if copied.contains(&to) { &mut replaced } else { &mut new };
                 list.push(format!("{}  {about}", shown(pc, &to)));
@@ -670,9 +678,10 @@ pub fn back(pc: &Pc, place: &Path, copy: &Copy, emit: &mut dyn Emit, stopper: &S
                 left += 1;
                 emit.line(&tr!("{path} is left out: {why}.", path = shown(pc, &to), why));
             }
-            Fate::Goes { folder, inside } => {
+            Fate::Goes { root, folder, inside } => {
+                let passes = |folder: &Path| way.game.rules.may_lead_away(&root, folder);
                 let (time, mode) = (entry.header().mtime().unwrap_or_default(), entry.header().mode().unwrap_or(0o600));
-                match put(entry, &folder, &inside, time, mode) {
+                match put(entry, &folder, &inside, &passes, time, mode) {
                     Ok(()) => done += 1,
                     Err(e) => {
                         failed += 1;

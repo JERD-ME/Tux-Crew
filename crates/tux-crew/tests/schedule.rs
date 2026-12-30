@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use common::{PROGRAMS, Rig, rig_with};
 use crew::pc::Pc;
 use crew::schedule::{self, Often};
+use crew::step::ended;
 use crew::{names, schednote};
 
 /// What systemd says, and what it was asked.
@@ -301,6 +302,13 @@ fn admin_steps_ask_each_time_unless_the_user_wants_it_otherwise() {
     assert!(b.rig.sees("Saved."));
     assert_eq!(b.rig.helper.asked().last().unwrap(), "schedule-set 12:00 1 1 upgrade=weekly");
     assert!(schedule::my_plan(&b.rig.pc).often.is_empty() && schedule::whole_plan(&b.rig.pc).often.len() == 1);
+    // the admin part is saved, and the other one can't be
+    let units = b.rig.pc.config_home().join("systemd");
+    std::fs::remove_dir_all(&units).unwrap();
+    std::fs::write(&units, "x").unwrap();
+    b.save();
+    b.rig.idle();
+    assert!(b.rig.sees("The admin steps are on the schedule. Press \"Turn off…\" to remove them."), "{:?}", b.rig.lines());
 }
 
 #[test]
@@ -377,6 +385,19 @@ fn one_list_says_how_often_all_of_it_runs() {
 }
 
 #[test]
+fn no_run_in_the_system_that_was_kept() {
+    let mut b = bench();
+    b.ready();
+    b.rig.press("Security check");
+    b.save();
+    b.rig.idle();
+    b.rig.pc.put("/proc/self/mountinfo", "20 1 0:30 /root.before-20261226-013000 / rw - btrfs /dev/sda3 rw\n");
+    b.rig.press("Run now…");
+    assert!(b.rig.sees("Nothing was started: this system runs for this one time only"));
+    assert!(!b.rig.output().contains("Run everything on the saved schedule now?") && !b.did("start --no-block"));
+}
+
+#[test]
 fn a_run_starts_waits_and_ends() {
     let mut b = bench();
     b.ready();
@@ -443,6 +464,25 @@ fn turning_it_off_takes_all_of_it_away() {
     b.rig.idle();
     assert!(b.rig.sees("The schedule is off."));
     assert_eq!(b.rig.helper.asked(), ["schedule-remove"]);
+    assert!(b.did("disable --now tux-crew-schedule.timer") && schedule::my_plan(&b.rig.pc).often.is_empty());
+}
+
+/// The admin part is gone here, but a second system on the disk still has its own.
+#[test]
+fn turning_it_off_when_the_other_system_keeps_its_part() {
+    let mut b = bench();
+    b.ready();
+    b.rig.press("Security check");
+    b.save();
+    b.rig.idle();
+    put_root_plan(&b.rig.pc, "step clean weekly\n");
+    b.look_again();
+    b.rig.helper.say("schedule-remove", ended::PARTLY, &["This only holds for this system."]);
+    b.rig.press("Turn off…");
+    b.rig.asks("Turn the whole schedule off?");
+    b.rig.answer("y");
+    b.rig.idle();
+    assert!(b.rig.sees("The schedule is off. This only holds for this system."), "{:?}", b.rig.lines());
     assert!(b.did("disable --now tux-crew-schedule.timer") && schedule::my_plan(&b.rig.pc).often.is_empty());
 }
 

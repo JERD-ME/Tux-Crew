@@ -271,6 +271,8 @@ pub struct Pc {
     pub odd: Arc<Mutex<BTreeMap<String, Odd>>>,
     /// Hears about every command, and what came out of it.
     pub typist: Option<Arc<dyn Typist>>,
+    /// Commands speak the language of the user, and not English.
+    own_language: bool,
 }
 
 /// A clock for tests that only moves on when it is told to, or when somebody sleeps by it.
@@ -306,6 +308,7 @@ impl Pc {
             calendar: None,
             odd: Arc::default(),
             typist: None,
+            own_language: false,
         }
     }
 
@@ -326,6 +329,7 @@ impl Pc {
             calendar: None,
             odd: Arc::default(),
             typist: None,
+            own_language: false,
         }
     }
 
@@ -523,6 +527,11 @@ impl Pc {
         env
     }
 
+    /// The same PC for commands whose windows the user will work with. Nothing can be read from what they say.
+    pub fn in_own_language(&self) -> Pc {
+        Pc { own_language: true, ..self.clone() }
+    }
+
     fn search_path(&self) -> String {
         let path = self.env("PATH").unwrap_or_else(|| if self.answers.is_some() { String::new() } else { "/usr/bin:/bin".into() });
         let mut folders: Vec<&str> = path.split(':').collect();
@@ -631,7 +640,8 @@ impl Pc {
     pub fn command<S: AsRef<OsStr>>(&self, cmd: &[S]) -> Option<Command> {
         let program = self.which(cmd.first()?.as_ref().to_str()?)?;
         let mut command = Command::new(program);
-        command.arg0(cmd[0].as_ref()).args(&cmd[1..]).env_clear().envs(self.child_env());
+        let env = if self.own_language { self.env_of_user() } else { self.child_env() };
+        command.arg0(cmd[0].as_ref()).args(&cmd[1..]).env_clear().envs(env);
         Some(command)
     }
 

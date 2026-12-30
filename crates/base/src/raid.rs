@@ -92,9 +92,11 @@ impl Raid {
         !self.members.is_empty() && self.members.iter().all(|one| disk::one(pc, &one.name).is_some_and(|disk| disk.whole))
     }
 
-    /// Is there enough room on this one? bare: it goes in without a table of partitions, which takes some.
+    /// Is there enough room on this one? bare: it goes in without a table of partitions.
     pub fn has_room_on(&self, disk: &Disk, bare: bool) -> bool {
-        disk.size.saturating_sub(if disk.whole && !bare { 2 << 20 } else { 0 }) >= self.each + self.before
+        // sfdisk leaves the first MiB free, and has a copy of the table behind the last whole one
+        let part = || ((disk.size / 512).saturating_sub(40) / 2048).saturating_sub(1) << 20;
+        (if disk.whole && !bare { part() } else { disk.size }) >= self.each + self.before
     }
 }
 
@@ -239,6 +241,27 @@ mod tests {
         let whole = Raid { members: vec![member], doing: "idle".into(), ..raid("raid1", 2, 0) };
         assert!(whole.can_go("sdb1"));
         assert!(!Raid { doing: "resync".into(), ..whole.clone() }.can_go("sdb1") && !Raid { runs: false, ..whole }.can_go("sdb1"));
+    }
+
+    /// The parts are as large as sfdisk makes them on drives of the usual sizes.
+    #[test]
+    fn a_drive_of_the_same_size_fits() {
+        let (_top, pc) = pc();
+        for (drive, part) in [
+            (500_118_192, 500_115_456),
+            (976_773_168, 976_771_072),
+            (1_953_525_168, 1_953_521_664),
+            (3_907_029_168, 3_907_026_944),
+            (7_814_037_168, 7_814_033_408),
+            (20_971_520, 20_967_424_u64),
+        ] {
+            crate::stick::made_up::drive(&pc, "sdb", "ata2", drive, 1);
+            let disk = disk::one(&pc, "sdb").unwrap();
+            let raid = Raid { each: (part - 264_192) * 512, before: 264_192 * 512, ..Raid::default() };
+            assert!(raid.has_room_on(&disk, false), "{drive}");
+            assert!(!Raid { each: raid.each + 512, ..raid.clone() }.has_room_on(&disk, false), "{drive}");
+            assert!(Raid { each: raid.each + 512, ..raid }.has_room_on(&disk, true), "{drive}");
+        }
     }
 
     #[test]

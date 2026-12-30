@@ -412,10 +412,11 @@ fn work(plan: Plan, stopper: Stopper) -> Job {
             emit.line(&tr!("NetworkManager doesn't answer right now, so nothing was changed."));
             return ended::FAILED;
         };
-        // None: nobody knows
+        // None: nobody knows, also when one of them doesn't say what it is for
         let new_ones = |pc: &Pc| -> Option<Vec<Connection>> {
             let made = |c: &Connection| (c.kind == plan.kind && c.device() == plan.device) || c.get("connection.master") == plan.device;
-            Some(connections(pc)?.into_iter().filter(|c| !known.contains(&c.uuid) && made(c)).collect())
+            let all = connections(pc)?.into_iter().filter(|c| !known.contains(&c.uuid)).collect::<Vec<_>>();
+            all.iter().all(|c| !c.settings.is_empty()).then(|| all.into_iter().filter(made).collect())
         };
         let change = |pc: &Pc, emit: &mut dyn Emit, uuid: &str, set: &[[&str; 2]]| {
             let words: Vec<&str> = ["connection", "modify", "uuid", uuid].into_iter().chain(set.iter().flatten().copied()).collect();
@@ -508,6 +509,11 @@ fn work(plan: Plan, stopper: Stopper) -> Job {
             if !tries {
                 emit.line(&tr!("It isn't connected now, so this couldn't be tried out."));
             }
+            if !done {
+                emit.line(&tr!(
+                    "It is set up, but not all of the rest worked: it may not connect by itself, or an old connection is still in the list."
+                ));
+            }
             return if done { ended::DONE } else { ended::PARTLY };
         }
         // back to how it was
@@ -572,6 +578,11 @@ mod tests {
 
     /// A NetworkManager that remembers what was added and deleted. up: does it connect?
     fn made_up(home: &Home, up: impl Fn(&str) -> bool + Send + Sync + 'static) -> (Pc, Did) {
+        with_settings(home, up, true)
+    }
+
+    /// known: it can say what the new ones are.
+    fn with_settings(home: &Home, up: impl Fn(&str) -> bool + Send + Sync + 'static, known: bool) -> (Pc, Did) {
         let did: Did = Did::default();
         let log = did.clone();
         let pc = home.pc.clone().answers(move |cmd| {
@@ -588,6 +599,9 @@ mod tests {
                     let kind = |words: &[String]| if words[0] == "ethernet" { ETHERNET.to_string() } else { words[0].clone() };
                     let more = added.iter().enumerate().filter(|(n, _)| new(*n)).map(|(n, words)| format!("n{n}:{}:no:new {n}\n", kind(words)));
                     LIST.to_string() + &more.collect::<String>()
+                }
+                ["nmcli", "-t", _, _, _, _, "connection", "show", "uuid", ..] if !added.is_empty() && !known => {
+                    return Some((10, String::new()));
                 }
                 ["nmcli", "-t", _, _, _, _, "connection", "show", "uuid", ..] => {
                     let one = |(n, words): (usize, &Vec<String>)| {
@@ -698,6 +712,17 @@ mod tests {
         assert!(wrong(Vlan { number: 4095, ..new.clone() }).contains("between 1 and 4094"));
         assert!(wrong(Vlan { parent: String::new(), ..new.clone() }).contains("Choose the cable"));
         assert_eq!(vlan_device("enp0s31f6u1u2", 4094), "vlan4094");
+    }
+
+    /// The profile is there, but nobody can say what it is for.
+    #[test]
+    fn a_new_vlan_without_an_answer() {
+        let home = Home::new();
+        let (pc, did) = with_settings(&home, |_| true, false);
+        let net = read(&pc);
+        let new = Vlan { name: String::new(), parent: "enp5s0".into(), number: 30, ip: Ip::Auto };
+        let (code, _, out) = done(&pc, &did, set_vlan(&net, None, &new, Stopper::default()));
+        assert!(code == ended::FAILED && out.last().unwrap().contains("Not all of it could be put back"), "{out:?}");
     }
 
     #[test]

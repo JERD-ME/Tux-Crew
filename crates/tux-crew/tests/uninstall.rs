@@ -280,8 +280,7 @@ fn a_flatpak_app_goes_back_and_its_updates_are_held() {
     put(&rig, ".var/app/org.example.Draw/data/a");
     put(&rig, ".var/app/org.example.Draw/cache/b");
     rig.press("Rescan");
-    rig.until("it is measured", |app| app.pages.uninstall.found.is_some());
-    rig.until("it is measured", |app| app.pages.uninstall.measured_all());
+    rig.read("it is measured", |lines| lines.iter().any(|line| line.starts_with(DRAW) && line.ends_with("16 KB")));
     let line = of(&mut rig, "Draw");
     assert!(line.starts_with(DRAW) && line.ends_with("16 KB"), "{line}");
     assert!(rig.sees("The app takes 11.9 MB, its settings and data 16 KB, of that 8 KB cache."), "{:?}", rig.lines());
@@ -325,6 +324,18 @@ fn the_question_says_what_snap_deletes_as_well() {
     rig.answer("n");
     rig.idle();
     assert!(!rig.helper.asked().contains(&"uninstall-snap todo".to_string()));
+}
+
+#[test]
+fn the_question_names_the_games_of_a_snap() {
+    let (mut rig, _) = open();
+    rig.helper.say("preview-uninstall-snap todo", 0, &["todo  5.1"]);
+    put(&rig, "snap/todo/common/.local/share/Steam/steamapps/x.acf");
+    of(&mut rig, "todo");
+    rig.press("Uninstall…");
+    rig.asks("Uninstall todo?");
+    assert!(rig.warned("The installed games are in it, and what they have saved in Proton's folders"), "{}", rig.output());
+    rig.answer("n");
 }
 
 #[test]

@@ -34,6 +34,13 @@ pub struct Stores {
     shelf: Option<Shelf>,
 }
 
+impl Stores {
+    /// Another page wants to have this looked for.
+    pub fn find(&mut self, words: &str) {
+        (self.typed, self.wanted, self.shelf) = (words.into(), words.into(), None);
+    }
+}
+
 fn places() -> Field {
     let names = vec![(tr!("Everybody on this PC"), "all".into()), (tr!("Only me"), "mine".into())];
     Field::choice("place", tr!("For whom"), names)

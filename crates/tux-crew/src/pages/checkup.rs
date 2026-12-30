@@ -31,6 +31,8 @@ pub struct CheckUp {
     open: BTreeSet<String>,
     pub about: String,
     ran: bool,
+    /// When all of it was looked at.
+    at: f64,
     /// Disk health needs the password.
     needs_password: bool,
 }
@@ -66,7 +68,7 @@ impl CheckUp {
         } else {
             tr!("Press the button to start. The check-up only looks. It changes nothing.")
         };
-        CheckUp { panel, results: vec![], open: BTreeSet::new(), about, ran: false, needs_password: false }
+        CheckUp { panel, results: vec![], open: BTreeSet::new(), about, ran: false, at: 0.0, needs_password: false }
     }
 
     pub fn run(&mut self, bridge: &mut Bridge) {
@@ -118,8 +120,8 @@ impl CheckUp {
             None => {}
         }
         looks::worst_first(&mut self.results);
-        self.ran = true;
-        self.count(bridge);
+        (self.ran, self.at) = (true, bridge.pc.now());
+        self.count();
         self.panel.renew();
         // the head of the first group stands on the page
         let groups = vec![Group::new("main", "", ""), Group::new("slow", tr!("Slow checks"), "")];
@@ -131,8 +133,8 @@ impl CheckUp {
         }
     }
 
-    fn count(&mut self, bridge: &Bridge) {
-        let time = date(bridge.pc.now(), "%H:%M");
+    fn count(&mut self) {
+        let time = date(self.at, "%H:%M");
         self.about = tr!("Last check-up at {time}: {found}.", time, found = looks::count(&self.results));
     }
 
@@ -147,7 +149,7 @@ impl CheckUp {
                 Ok(report) => {
                     page.results.push(report);
                     looks::worst_first(&mut page.results);
-                    page.count(&app.bridge);
+                    page.count();
                     page.needs_password = false;
                 }
                 Err(error) => page.panel.outcome = error,

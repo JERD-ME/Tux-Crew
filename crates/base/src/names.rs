@@ -37,11 +37,11 @@ pub fn runtime(pc: &Pc) -> PathBuf {
 }
 
 /// The number of this version, as people see it.
-pub const VERSION: &str = "1.3.1";
+pub const VERSION: &str = "1.4.0";
 /// Meant for trying out. The user then hears of later pre-releases as well.
 pub const PRE_RELEASE: bool = false;
 
-/// "1.3.1", or "1.3.1 Pre-release"
+/// "1.4.0", or "1.4.0 Pre-release"
 pub fn version() -> String {
     if PRE_RELEASE { format!("{VERSION} Pre-release") } else { VERSION.into() }
 }

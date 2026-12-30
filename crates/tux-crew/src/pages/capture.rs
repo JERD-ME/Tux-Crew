@@ -285,6 +285,9 @@ impl Page for Capture {
         };
         self.again = Some(bridge.told_once(PAUSE, look, |app, (now, remembered, state)| {
             let page = page(app);
+            if page.again.is_none() {
+                return; // nobody is there any more
+            }
             page.now = now;
             page.remembered = remembered.or(page.remembered.take());
             if !page.busy {

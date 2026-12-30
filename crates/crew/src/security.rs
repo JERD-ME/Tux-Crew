@@ -112,7 +112,14 @@ pub fn check_firewall(pc: &Pc) -> Report {
 fn firewall(pc: &Pc) -> Result<Report, NoAnswer> {
     let report = |mark, summary: String, details: String| Report::new(tr!("Firewall"), mark, summary).details(details);
     if active(pc, "firewalld.service")? {
-        return Ok(firewalld(pc));
+        let found = firewalld(pc);
+        if found.status == Mark::Warn || pc.run_for(10.0, ["systemctl", "is-enabled", "firewalld.service"]).1 != "disabled" {
+            return Ok(found);
+        }
+        let details = tr!("It is on now, but nothing turns it on at the next start of the PC. To change that:\n  sudo systemctl enable firewalld");
+        // with settings of ufw here, the button would turn that one on
+        let fix = Some(()).filter(|()| !(pc.have("ufw") && pc.exists("/etc/ufw/ufw.conf"))).and_then(|()| repairs::firewall(pc));
+        return Ok(Report { fix, ..report(Mark::Warn, tr!("firewalld is on, but it doesn't start with the PC"), details) });
     }
     // the settings stay behind when ufw is removed
     if pc.have("ufw") && pc.read("/etc/ufw/ufw.conf").is_some_and(|text| text.lines().any(|line| line.starts_with("ENABLED=yes"))) {
@@ -396,7 +403,8 @@ pub fn check_updates(pc: &Pc, system: &System) -> Option<Report> {
     // the update step leaves these alone
     let comes: Option<Vec<String>> =
         (system.pm == Pm::Apt && !found.is_empty()).then(|| packages::pending_updates(pc, Pm::Apt)).flatten().map(|all| all.names);
-    let is_held = |name: &String| comes.as_ref().is_some_and(|all| !all.iter().any(|one| one.split(' ').next() == Some(name)));
+    // "wine32:i386 9.0" is wine32 in the list of apt
+    let is_held = |name: &String| comes.as_ref().is_some_and(|all| !all.iter().any(|one| one.split([' ', ':']).next() == Some(name)));
     let (held, found): (Vec<String>, Vec<String>) = found.into_iter().partition(is_held);
     if found.is_empty() && !held.is_empty() {
         let summary = trn!("{n} is held back", "{n} are held back", held.len());
@@ -974,6 +982,27 @@ mod tests {
     }
 
     #[test]
+    fn a_firewall_that_is_off_after_the_next_start() {
+        let look = |enabled: &str, target: &str| {
+            let rules = format!("home (default, active)\n  target: {target}\n  services: ssh");
+            let said = [
+                ("systemctl is-enabled", if enabled == "enabled" { 0 } else { 1 }, enabled),
+                ("systemctl", 0, "active"),
+                ("firewall-cmd --get-default-zone", 0, "home"),
+                ("firewall-cmd --list-all", 0, &rules),
+                ("firewall-cmd --list-all-zones", 0, &rules),
+                ("firewall-cmd", 0, ""),
+            ];
+            check_firewall(&with(&said).pc)
+        };
+        assert_eq!(look("enabled", "default").status, Mark::Ok);
+        let r = look("disabled", "default");
+        assert_eq!((r.status, &r.summary[..]), (Mark::Warn, "firewalld is on, but it doesn't start with the PC"));
+        assert_eq!(&r.fix.unwrap().id[..], "firewall-on");
+        assert!(look("disabled", "ACCEPT").summary.contains("everything may come in"));
+    }
+
+    #[test]
     fn a_wide_zone() {
         let look = |ports: &str| {
             let rules = format!("FedoraWorkstation (default, active)\n  services: dhcpv6-client ssh\n  ports: {ports}\n  forward: yes");
@@ -1175,6 +1204,9 @@ mod tests {
         let r = look("Inst x [1] (2 Ubuntu:24.04/noble-security [amd64])\n");
         assert_eq!((r.status, &r.details[..]), (Mark::Warn, "x\nHeld back, so the step leaves it as it is: firefox"));
         assert!(r.summary.starts_with("1 waiting"));
+        // only there for programs with 32 bits
+        let r = look("Inst x:i386 [1] (2 Ubuntu:24.04/noble-security [i386])\n");
+        assert_eq!((r.status, &r.details[..]), (Mark::Warn, "x\nHeld back, so the step leaves it as it is: firefox"));
         let r = look("");
         assert_eq!((r.status, &r.summary[..]), (Mark::Warn, "2 are held back"));
         assert!(r.details.contains("apt-mark showhold"), "{}", r.details);

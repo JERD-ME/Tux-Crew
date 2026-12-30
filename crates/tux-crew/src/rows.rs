@@ -38,7 +38,7 @@ pub fn result_with(ui: &mut Ui, report: &Report, open: &mut BTreeSet<String>, us
     ui.add_space(look.px(3.0));
     kit::two_ends(
         ui,
-        ("result", &report.title),
+        ("result", &report.title, report.fix.as_ref().map(|fix| &fix.id)),
         look.px(420.0),
         |ui| {
             let beside = ui.available_width() > look.px(480.0);
@@ -209,7 +209,7 @@ impl FixRow {
                     kit::mark(ui, mark);
                 }
                 if !options.is_empty() {
-                    ui.add_enabled_ui(usable, |ui| kit::choice(ui, &title, &mut picked, &options));
+                    kit::choice_if(ui, usable, &title, &mut picked, &options);
                 }
                 if let Some(more) = more {
                     ui.add_enabled_ui(usable, |ui| *pressed |= button(more).small().show(ui).clicked());

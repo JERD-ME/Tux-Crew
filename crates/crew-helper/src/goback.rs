@@ -4,18 +4,19 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, DirBuilder};
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use crew_base::goback::{self, Layout, MARK, Mark, Not, State, kept_name, this_boot, usual_name};
-use crew_base::{ended, files, text};
+use crew_base::{ended, files, fstab, text};
 
 use nix::errno::Errno;
 use nix::fcntl::{OFlag, openat};
 use nix::sys::stat::{Mode, fchmod, mkdirat};
 use nix::unistd::{Gid, Uid, UnlinkatFlags, fchown, unlinkat};
 
+use crate::accounts::{have_all, text_of};
 use crate::helper::{CHANGED, Helper, List, Step, WRONG};
 use crate::own::reach;
 use crate::points::{self, PLACES, Point, is_subvolume, point, points, when};
@@ -51,8 +52,8 @@ pub fn settled(h: &Helper, removes: bool) -> Step {
             "This is the system that was kept, and the next start of the PC takes the other one. Restart the PC first, or make this one the usual system first, under Restore points."
         }
         State::After(_) if removes => "The other system may still need the older kernels. Decide about that one first, under Restore points.",
-        // a new kernel takes its options from this start, where the system still had its other name
-        State::After(_) if !goback::is_started_by_its_name(&h.pc) => {
+        // a new kernel takes its options from this start, where the system still had its other name. Also when the other one is deleted already
+        State::After(_) | State::Plain if goback::has_a_new_name(&h.pc) => {
             "This system has just become the usual one. Restart the PC first, so that it also starts by that name."
         }
         State::After(_) | State::Plain => return Ok(()),
@@ -73,22 +74,77 @@ pub fn lasts(h: &Helper, what: &str) -> Step {
     }
 }
 
-/// A schedule that was changed before the restart into another system holds there, too. Or one that was just turned off would run after it.
-pub fn schedule_comes_along(h: &Helper) -> Step {
-    let State::Waiting(mark) = goback::state(&h.pc) else { return Ok(()) };
+/// Does something in the other system, too, if there is one. False: it isn't done there.
+fn in_the_other(h: &Helper, work: impl FnOnce(&Path) -> io::Result<()>) -> bool {
+    if goback::state(&h.pc) == State::Plain {
+        return true;
+    }
     let done = || {
-        let _lock = h.lock()?;
-        let Two { part, device, .. } = two(h).ok()?;
-        let disk = Disk::try_open(h, &device, &mark.kept)?;
-        let coming = disk.at(&part);
-        (is_subvolume(&coming) && !coming.is_symlink()).then(|| schedule::carry(h, &coming).ok()).flatten()
+        let Two { mark, part, device, aside, .. } = two(h).ok()?;
+        let (this, other) = if aside { (&mark.kept, &part) } else { (&part, &mark.kept) };
+        let disk = Disk::try_open(h, &device, this)?;
+        let other = disk.at(other);
+        if other.symlink_metadata().is_err() {
+            return Some(()); // somebody has deleted it
+        }
+        (is_subvolume(&other) && !other.is_symlink()).then(|| work(&other).ok()).flatten()
     };
-    if done().is_none() {
-        let text = "This only holds until the restart: the system that comes then still has its schedule from before. Look at the page Schedule once more after the restart.";
+    let done = done().is_some();
+    if done {
+        sync(h);
+    }
+    done
+}
+
+/// A schedule that was changed in one of the two systems holds in the other one, too. Or one that was turned off would run after a restart.
+pub fn schedule_comes_along(h: &Helper) -> Step {
+    // the kept system runs for one time, and what it knows of the other accounts is from another day
+    let only = if is_kept_one(h) { h.user } else { None };
+    // a step of a scheduled run has the lock until it has finished
+    let lock = || {
+        (0..20).find_map(|_| {
+            h.lock().or_else(|| {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+                None
+            })
+        })
+    };
+    if goback::state(&h.pc) == State::Plain || lock().is_some_and(|_lock| in_the_other(h, |other| schedule::carry(h, other, only))) {
+        return Ok(());
+    }
+    let text =
+        "This only holds for this system: the other one still has its schedule from before. Look at the page Schedule once more when that one runs.";
+    h.end(ended::PARTLY, text)
+}
+
+/// The same for the lists of disks: a line for a drive that is gone since would keep the other system from starting. before: what the list was here
+/// before this change.
+pub fn disks_come_along(h: &Helper, before: &[u8]) -> Step {
+    if is_kept_one(h) {
+        // for one time only. The list of today is that of the other system, which can have more on it by now
+        let one = |other: &Path| -> io::Result<()> {
+            let there = other.join(&fstab::FILE[1..]);
+            if there.is_symlink() || fs::read(&there)? != before {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            replace(&there, &fs::read(h.pc.path(fstab::FILE))?)
+        };
+        if in_the_other(h, one) {
+            return Ok(());
+        }
+        let text = "This only holds for this system, which runs for one time. The other system has a list of its own. Look at this page once more when that one runs.";
         return h.end(ended::FAILED, text);
     }
-    sync(h);
-    Ok(())
+    if in_the_other(h, |other| todays_disks(h, other)) {
+        return Ok(());
+    }
+    let text = "This only holds for this system. The other system still has its list from before, and may not start without a drive that is on it. Look at this page once more when that one runs.";
+    h.end(ended::FAILED, text)
+}
+
+/// Is this the system that is kept, started for one time?
+pub fn is_kept_one(h: &Helper) -> bool {
+    matches!(goback::state(&h.pc), State::Inside(_))
 }
 
 /// Before every step that changes something: the power may have gone while two systems were to change their places.
@@ -215,7 +271,7 @@ fn people(table: &str) -> BTreeSet<&str> {
 }
 
 fn accounts(h: &Helper, then: &Path) -> Result<Vec<String>, String> {
-    let read = |top: &Path, file: &str| fs::read_to_string(top.join(file)).unwrap_or_default();
+    let read = |top: &Path, file: &str| text_of(&top.join(file));
     let now = h.pc.path("/");
     let (old, new) = (read(then, "etc/passwd"), read(&now, "etc/passwd"));
     if row(&old, "root").is_none() {
@@ -232,28 +288,34 @@ fn accounts(h: &Helper, then: &Path) -> Result<Vec<String>, String> {
         if secret(then) != secret(&now) {
             facts.push("password".into());
         }
+        let is_admin = |top: &Path| leads(&read(top, "etc/group"), &have_all(top), me[0]);
+        if is_admin(&now) && !is_admin(then) {
+            facts.push("no-admin".into());
+        }
     }
     facts.extend(missing.iter().map(|name| format!("account {name}")));
     facts.extend(revived(h, then, me.as_ref().map(|me| me[0])).into_iter().map(|name| format!("again {name}")));
     Ok(facts)
 }
 
+/// Is this account an administrator? table: the groups. all: who has all rights there.
+fn leads(table: &str, all: &BTreeSet<String>, name: &str) -> bool {
+    let member = |group: &str| row(table, group).is_some_and(|r| r.get(3).is_some_and(|all| all.split(',').any(|one| one == name)));
+    all.iter().any(|who| who.strip_prefix('%').map_or(who == name, member))
+}
+
 /// Whoever could do something at that time that isn't possible any more: accounts that were deleted or locked since, got another password, or are no
 /// administrators any more. me: the user, whose own password is a fact for itself.
 fn revived(h: &Helper, then: &Path, me: Option<&str>) -> Vec<String> {
-    let read = |top: &Path, file: &str| fs::read_to_string(top.join(file)).unwrap_or_default();
+    let read = |top: &Path, file: &str| text_of(&top.join(file));
     let now = h.pc.path("/");
     let (shadow_then, shadow_now) = (read(then, "etc/shadow"), read(&now, "etc/shadow"));
     let (groups_then, groups_now) = (read(then, "etc/group"), read(&now, "etc/group"));
     let sign_in = |table: &str, name: &str| row(table, name).map(|r| [1, 7].map(|n| r.get(n).copied().unwrap_or_default().to_string()));
-    let admins = h.admin_groups();
-    let leads = |table: &str, name: &str| {
-        let member = |group: &&String| row(table, group).is_some_and(|r| r.get(3).is_some_and(|all| all.split(',').any(|one| one == name)));
-        admins.iter().filter(member).count()
-    };
+    let (all_then, all_now) = (have_all(then), have_all(&now));
     let changed = |name: &&str| {
         let other = Some(*name) != me && sign_in(&shadow_then, name) != sign_in(&shadow_now, name);
-        other || leads(&groups_then, name) > leads(&groups_now, name)
+        other || leads(&groups_then, &all_then, name) && !leads(&groups_now, &all_now, name)
     };
     let passwd = read(then, "etc/passwd");
     let keys = |top: &Path| -> BTreeSet<String> {
@@ -431,7 +493,7 @@ fn carry_new_points(h: &Helper, from: &Path, to: &Path, since: i64) -> io::Resul
 /// Makes a system out of the copy: with today's disks and schedules, all restore points, and no update that waits for a start.
 fn furnish(h: &Helper, new: &Path, others: &[PathBuf]) -> io::Result<()> {
     carry_points(h, new)?;
-    schedule::carry(h, new)?;
+    schedule::carry(h, new, None)?;
     for path in others {
         real_folder(new, path, &h.pc.path("/").join(path))?;
     }
@@ -442,6 +504,22 @@ fn furnish(h: &Helper, new: &Path, others: &[PathBuf]) -> io::Result<()> {
         }
     }
     todays_disks(h, new)
+}
+
+/// Puts another text into a file of the other system in one go: with a full disk or without power, that system would start without its disks.
+fn replace(file: &Path, text: &[u8]) -> io::Result<()> {
+    let (about, folder) = (file.symlink_metadata()?, file.parent().unwrap_or(Path::new("/")));
+    let new = folder.join(format!(".{}.tux-crew", file.file_name().unwrap_or_default().to_string_lossy()));
+    let _ = fs::remove_file(&new); // from an attempt that was cut off
+    let written = || {
+        let mut out = fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
+        out.write_all(text)?;
+        fchown(&out, Some(Uid::from_raw(about.uid())), Some(Gid::from_raw(about.gid())))?;
+        out.set_permissions(fs::Permissions::from_mode(about.mode() & 0o7777))?;
+        out.sync_all()?;
+        fs::rename(&new, file)
+    };
+    written().inspect_err(|_| drop(fs::remove_file(&new)))
 }
 
 /// The lists of the other system become those of this one.
@@ -458,7 +536,7 @@ fn todays_disks(h: &Helper, new: &Path) -> io::Result<()> {
         }
         match fs::read(&to) {
             Ok(then) if then == now => {}
-            Ok(_) => fs::write(&to, now)?, // into the same file, which keeps its rights
+            Ok(_) => replace(&to, &now)?,
             Err(_) if now.is_empty() => {}
             Err(_) => {
                 fs::copy(&from, &to)?;
@@ -529,6 +607,7 @@ pub fn goback(h: &mut Helper, words: &[&str]) -> Step {
         kept: kept.clone(),
         point: point.id.clone(),
         at: h.pc.now() as i64,
+        was: 0,
         boot: this_boot(&h.pc),
         fresh: true,
         back: true,
@@ -635,10 +714,13 @@ pub fn goback_return(h: &mut Helper, _: &[&str]) -> Step {
     let (this, last) = (disk.at(if aside { &mark.kept } else { &part }), menu.default());
     // which of the two comes, and which one is kept
     let (comes, stays) = if aside { (&this, &other) } else { (&other, &this) };
-    let new = Mark { at: h.pc.now() as i64, boot: this_boot(&h.pc), fresh: false, back: !mark.back, entry: last.clone(), ..mark.clone() };
+    // called off, or one more change
+    let (at, was) = if waiting && mark.was > 0 { (mark.was, 0) } else { (h.pc.now() as i64, mark.at) };
+    let new = Mark { at, was, boot: this_boot(&h.pc), fresh: false, back: !mark.back, entry: last.clone(), ..mark.clone() };
     // what was scheduled there can have been turned off here since, and a drive that it waits for can be gone
-    if !aside && schedule::carry(h, comes).and_then(|()| todays_disks(h, comes)).is_err()
-        || !unused && carry_new_points(h, stays, comes, mark.at).is_err()
+    if !aside && schedule::carry(h, comes, None).and_then(|()| todays_disks(h, comes)).is_err()
+        // both get what was made in the other one, or it goes when that is deleted one day
+        || !unused && carry_new_points(h, stays, comes, mark.at).and_then(|()| carry_new_points(h, comes, stays, mark.at)).is_err()
         || put_mark(comes, &new).is_err()
     {
         return h.end(ended::FAILED, "The other system can't be written to. Nothing was changed.");
@@ -897,11 +979,149 @@ mod tests {
         assert_eq!(h.act("schedule-remove"), Ok(()), "{}", b.said());
         assert!(!b.pc.exists(format!("/kept{link}")) && !b.pc.exists("/kept/var/lib/tux-crew/1000"));
         b.program("mount", "exit 1");
-        assert_eq!(h.act("schedule-remove"), Err(ended::FAILED));
-        assert!(b.said().contains("This only holds until the restart"));
+        assert_eq!(h.act("schedule-remove"), Err(ended::PARTLY));
+        assert!(b.said().contains("This only holds for this system"));
         for line in ["account lock alex", "group add friends", "restore-point hand"] {
             assert_eq!(h.act(line), Err(ended::HELD), "{line}");
         }
+    }
+
+    /// Either of the two can start next, whichever one a schedule or a drive is taken out of.
+    #[test]
+    fn what_is_turned_off_in_one_is_turned_off_in_both() {
+        let link = "/etc/systemd/system/timers.target.wants/tux-crew-1000.timer";
+        let line = "UUID=2 /data ext4 defaults 0 2";
+        let off = format!("fstab remove {}", crew_base::base64::encode(line.as_bytes()));
+        for (running, boot) in [("root", "b0"), (KEPT, "b0"), (KEPT, "b1")] {
+            let b = bench_with_two(running, boot);
+            for (file, text) in [("/var/lib/tux-crew/1000/plan", "x"), ("/etc/systemd/system/tux-crew-1000.timer", "x"), (link, "x")] {
+                b.pc.put(&format!("/kept{file}"), text);
+            }
+            for top in ["", "/kept"] {
+                b.pc.put(&format!("{top}/etc/fstab"), format!("{FSTAB}{line}\n"));
+            }
+            fs::create_dir_all(b.pc.path("/var/lib")).unwrap();
+            let mut h = b.helper();
+            h.user = Some(1000);
+            assert_eq!(h.act("schedule-remove"), Ok(()), "{running} {boot}: {}", b.said());
+            assert!(!b.pc.exists(format!("/kept{link}")) && !b.pc.exists("/kept/var/lib/tux-crew/1000"), "{running} {boot}");
+            assert_eq!(h.act(&off), Ok(()), "{running} {boot}: {}", b.said());
+            for top in ["", "/kept"] {
+                assert_eq!(b.pc.read(format!("{top}/etc/fstab")).unwrap(), FSTAB, "{running} {boot} {top}");
+            }
+            // and if the disk can't be opened as a whole, it is said
+            b.pc.put("/etc/fstab", format!("{FSTAB}{line}\n"));
+            b.program("mount", "exit 1");
+            assert_eq!(h.act(&off), Err(ended::FAILED));
+            let why = if (running, boot) == (KEPT, "b0") {
+                "The other system has a list of its own"
+            } else {
+                "The other system still has its list from before"
+            };
+            assert!(b.said().contains(why), "{running} {boot}");
+        }
+        // somebody else has deleted the other one: nothing to do there
+        let b = bench_with_two("root", "b0");
+        fs::remove_dir_all(b.pc.path("/kept")).unwrap();
+        fs::create_dir_all(b.pc.path("/var/lib")).unwrap();
+        let (top, disk) = (b.pc.path("/").display().to_string(), b.pc.path(DISK).display().to_string());
+        b.program("mount", &format!("/bin/ln -s '{top}' '{disk}/root'"));
+        b.program("umount", &format!("/bin/rm '{disk}/root'"));
+        b.pc.put("/etc/fstab", format!("{FSTAB}{line}\n"));
+        assert_eq!(b.helper().act(&off), Ok(()), "{}", b.said());
+    }
+
+    /// The kept system runs for one time, and its lists are from another day.
+    #[test]
+    fn what_the_usual_system_has_for_itself_stays() {
+        let line = "UUID=2 /data ext4 defaults 0 2";
+        let off = format!("fstab remove {}", crew_base::base64::encode(line.as_bytes()));
+        let b = bench_with_two(KEPT, "b0");
+        let newer = format!("{FSTAB}{line}\nUUID=3 /new ext4 defaults 0 2\n");
+        b.pc.put("/etc/fstab", format!("{FSTAB}{line}\n"));
+        b.pc.put("/kept/etc/fstab", &newer);
+        b.pc.put("/kept/etc/crypttab", "new UUID=4 none\n");
+        let timer = |uid: u32| format!("/etc/systemd/system/timers.target.wants/tux-crew-{uid}.timer");
+        for (file, text) in [(timer(1000), "x"), (timer(1001), "x"), ("/var/lib/tux-crew/1000/plan".into(), "x")] {
+            b.pc.put(&file, text);
+        }
+        b.pc.put(&format!("/kept{}", timer(1000)), "x");
+        let mut h = b.helper();
+        h.user = Some(1000);
+        assert_eq!(h.act(&off), Err(ended::FAILED));
+        assert!(b.said().contains("The other system has a list of its own"));
+        assert_eq!(b.pc.read("/etc/fstab").unwrap(), FSTAB);
+        assert_eq!(b.pc.read("/kept/etc/fstab").unwrap(), newer);
+        // the same list: only that one changes, and it keeps its rights
+        for top in ["", "/kept"] {
+            b.pc.put(&format!("{top}/etc/fstab"), format!("{FSTAB}{line}\n"));
+        }
+        fs::set_permissions(b.pc.path("/kept/etc/fstab"), fs::Permissions::from_mode(0o640)).unwrap();
+        assert_eq!(h.act(&off), Ok(()), "{}", b.said());
+        assert_eq!((b.pc.read("/kept/etc/fstab").unwrap().as_str(), b.pc.word("/kept/etc/crypttab").as_str()), (FSTAB, "new UUID=4 none"));
+        assert_eq!(b.pc.path("/kept/etc/fstab").metadata().unwrap().mode() & 0o777, 0o640);
+        assert_eq!(b.pc.list("/kept/etc").iter().filter(|file| file.is_file()).count(), 2);
+        // and only the schedule of whoever has asked
+        assert_eq!(h.act("schedule-remove"), Ok(()), "{}", b.said());
+        assert!(!b.pc.exists(format!("/kept{}", timer(1000))) && !b.pc.exists(format!("/kept{}", timer(1001))));
+    }
+
+    /// A step of a scheduled run holds the lock until it has finished.
+    #[test]
+    fn the_schedule_waits_a_moment_for_a_step_that_ends() {
+        let b = bench_with_two("root", "b0");
+        let link = "/etc/systemd/system/timers.target.wants/tux-crew-1000.timer";
+        b.pc.put(&format!("/kept{link}"), "x");
+        fs::create_dir_all(b.pc.path("/var/lib")).unwrap();
+        let mut h = b.helper();
+        h.user = Some(1000);
+        let held = b.helper().lock().unwrap();
+        let end = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(held);
+        });
+        assert_eq!(h.act("schedule-remove"), Ok(()), "{}", b.said());
+        end.join().unwrap();
+        assert!(!b.pc.exists(format!("/kept{link}")));
+    }
+
+    /// Both systems have all restore points before their places change once more.
+    #[test]
+    fn to_the_other_system_and_called_off() {
+        let b = bench_with_two("root", "b0");
+        let (top, disk) = (b.pc.path("/").display().to_string(), b.pc.path(DISK).display().to_string());
+        // which name the other one has changes with it
+        b.program(
+            "mount",
+            &format!(
+                "n=$(/bin/cat '{top}/name'); /bin/ln -s '{top}' \"{disk}/$n\"; [ $n = root ] && o={KEPT} || o=root; /bin/mv '{top}/kept' \"{disk}/$o\""
+            ),
+        );
+        b.program("umount", &format!("for n in root {KEPT}; do if [ -L \"{disk}/$n\" ]; then /bin/rm \"{disk}/$n\"; echo $n > '{top}/name'; else /bin/mv \"{disk}/$n\" '{top}/kept'; fi; done"));
+        b.pc.put("/name", "root\n");
+        b.pc.put("/kept/usr/lib/modules/7.2.11/modules.dep", "");
+        b.pc.put("/kept/usr/lib/systemd/systemd", "");
+        b.pc.put("/kept/etc/fstab", FSTAB);
+        let entry = b.pc.read(MARK).unwrap();
+        let mark = Mark { entry: "a-7.2.11".into(), ..Mark::of(&entry).unwrap() };
+        b.pc.put(MARK, mark.text());
+        let point = |top: &str, id: &str| format!("{top}{}/{id}/snapshot/isroot", PLACES[0]);
+        b.pc.put(&point("", "20261227-120000-hand"), "");
+        b.pc.put(&point("/kept", "20261228-120000-hand"), "");
+        assert_eq!(b.helper().act("goback-return"), Ok(()), "{}", b.said());
+        for top in ["", "/kept"] {
+            for id in ["20261227-120000-hand", "20261228-120000-hand"] {
+                assert!(b.pc.exists(point(top, id)), "{top} {id}");
+            }
+            let new = Mark::of(&b.pc.read(format!("{top}{MARK}")).unwrap()).unwrap();
+            assert!(new.at > mark.at && new.was == mark.at && !new.back, "{new:?}");
+        }
+        // called off: it is again that of the day before
+        let table = b.pc.read("/proc/self/mountinfo").unwrap();
+        b.pc.put("/proc/self/mountinfo", table.replace("/root /", &format!("/{KEPT} /")));
+        assert_eq!(b.helper().act("goback-return"), Ok(()), "{}", b.said());
+        let last = Mark::of(&b.pc.read(MARK).unwrap()).unwrap();
+        assert_eq!((last.at, last.back), (mark.at, true));
     }
 
     #[test]
@@ -1002,6 +1222,23 @@ mod tests {
         assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again max".into(), "again root".into()]));
         b.pc.put("/root/.ssh/authorized_keys", "ssh-ed25519 BBBB new\nssh-ed25519 AAAA old\n");
         assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again max".into()]));
+        // rights by a rule of their own, or by one for a group that has none today
+        then(&b, "/etc/sudoers.d/sam", "sam ALL=(ALL) NOPASSWD: ALL\n");
+        assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again max".into(), "again sam".into()]));
+        b.pc.put("/etc/sudoers.d/90-sam", "# x\nsam  ALL = (ALL:ALL) ALL\n");
+        assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again max".into()]));
+        let groups = "wheel:x:10:alex\nstaff:x:50:lou,alex\n";
+        b.pc.put("/etc/group", groups);
+        then(&b, "/etc/group", &groups.replace("alex\ns", "alex,max\ns"));
+        assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again max".into()]));
+        then(&b, "/etc/doas.conf", "permit persist :staff\npermit nopass lou cmd ls\n");
+        assert_eq!(accounts(&h, &top), Ok(vec!["again kim".into(), "again lou".into(), "again max".into()]));
+        // the user was no administrator at that time
+        then(&b, "/etc/group", "wheel:x:10:max\n");
+        assert_eq!(accounts(&h, &top).unwrap()[0], "no-admin");
+        // one letter in an old encoding doesn't hide the rest
+        b.pc.put("/etc/passwd", [format!("{PASSWD}late:x:1009:1009:J").as_bytes(), b"\xfcrgen", b":/home/late:/bin/sh\n"].concat());
+        assert!(accounts(&h, &top).unwrap().contains(&"account late".into()));
         b.pc.put("/etc/fstab", format!("# a remark\n{FSTAB}"));
         assert!(!disk_lists_differ(&h, &top));
         b.pc.put("/etc/fstab", format!("{FSTAB}UUID=2 /games ext4 defaults 0 0\n"));
@@ -1067,6 +1304,10 @@ mod tests {
         let mut h = b.helper();
         assert_eq!(h.act("upgrade"), Err(ended::HELD));
         assert!(b.said().contains("has just become the usual one. Restart the PC first"));
+        // that also holds when the other one is deleted right away
+        fs::remove_file(b.pc.path(MARK)).unwrap();
+        assert_eq!(b.helper().act("upgrade"), Err(ended::HELD));
+        assert!(b.said().contains("Restart the PC first"));
         assert!(!b.pc.path("/usr/bin/dnf.ran").exists());
     }
 }

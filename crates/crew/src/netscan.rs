@@ -155,10 +155,12 @@ impl Host {
         self.ports.iter().filter(|p| p.is_open()).count()
     }
 
+    /// TCP comes first, and both are in the order of their numbers.
     fn put(&mut self, port: Port) {
-        self.ports.retain(|p| (p.number, p.udp) != (port.number, port.udp));
-        self.ports.push(port);
-        self.ports.sort_by_key(|p| (p.udp, p.number));
+        match self.ports.binary_search_by_key(&(port.udp, port.number), |p| (p.udp, p.number)) {
+            Ok(n) => self.ports[n] = port,
+            Err(n) => self.ports.insert(n, port),
+        }
     }
 
     /// With another network card, it is another device: what was known of the old one goes. named: the name comes from the new one.
@@ -225,7 +227,24 @@ static REPORT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^Nmap scan report for (?:(\S+) \(([^()\s]+)\)|(\S+))(?: \[host down.*\])?$").expect("a good pattern"));
 static PORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+)/(tcp|udp)\s+(\S+)\s+(\S+)(?:\s+(.*))?$").expect("a good pattern"));
 static REST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+) (open\|filtered|closed|filtered|unfiltered)").expect("a good pattern"));
+/// How an older nmap says that all of them are alike, such as "All 1000 scanned ports on nas.lan (192.168.1.5) are closed (998) or filtered (2)".
+static ALIKE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:The|All) (\d+) scanned ports? on .+ (?:is|are) (.+)$").expect("a good pattern"));
+static STATE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(open\|filtered|closed|filtered|unfiltered)(?: \((\d+)\))?$").expect("a good pattern"));
 static DONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Nmap done: \d+ IP address(?:es)? \((\d+) hosts? up\)").expect("a good pattern"));
+
+/// How many ports aren't listed one by one, and how they are.
+fn unlisted(line: &str) -> Option<Vec<(u32, String)>> {
+    if let Some(rest) = line.strip_prefix("Not shown: ") {
+        return Some(REST.captures_iter(rest).filter_map(|one| Some((one[1].parse().ok()?, one[2].to_string()))).collect());
+    }
+    let found = ALIKE.captures(line)?;
+    let one = |part: &str| {
+        let state = STATE.captures(part)?;
+        Some((state.get(2).map_or(&found[1], |n| n.as_str()).parse().ok()?, state[1].to_string()))
+    };
+    found[2].split(" or ").map(one).collect()
+}
 
 /// Understands the output of nmap, line by line, and puts it with what is known.
 struct Reader {
@@ -289,7 +308,9 @@ impl Reader {
         self.held.push(line.to_string());
         let answers = |state: &str| ["open", "closed", "unfiltered"].contains(&state);
         let port = PORT.captures(line).is_some_and(|found| answers(&found[3]));
-        if port || line.strip_prefix("Not shown: ").is_some_and(|rest| REST.captures_iter(rest).any(|one| answers(&one[2]))) {
+        // even if every port keeps quiet, its network card has answered
+        let card = line.starts_with("MAC Address: ");
+        if port || card || unlisted(line).is_some_and(|all| all.iter().any(|(_, state)| answers(state))) {
             let held = std::mem::take(&mut self.held);
             self.reports -= 1; // it is counted there
             held.iter().for_each(|line| self.take(line));
@@ -330,8 +351,7 @@ impl Reader {
                 let (mac, maker) = card.split_once(" (").unwrap_or((card, ""));
                 host.wears(mac.to_uppercase(), named, looked);
                 host.maker = Some(printable(maker.trim_end_matches(')'), LONGEST)).filter(|maker| maker != "Unknown").unwrap_or_default();
-            } else if let Some(rest) = line.strip_prefix("Not shown: ") {
-                let rest = REST.captures_iter(rest).filter_map(|one| Some((one[1].parse().ok()?, one[2].to_string()))).collect();
+            } else if let Some(rest) = unlisted(line) {
                 if let Some(looked) = if looked == Some(true) { &mut host.udp } else { &mut host.tcp } {
                     looked.rest = rest;
                 }
@@ -555,6 +575,9 @@ fn add_neighbours(pc: &Pc, target: &Target, reader: &mut Reader, stopper: &Stopp
         tries += 1;
     }
     for address in new(&all, &reader.seen, &["REACHABLE", "STALE"]) {
+        if reader.silent {
+            reader.begin(address, "", None); // its ports were looked at, and none of them answered
+        }
         reader.seen.insert(address);
         reader.known.with(address, |host| (host.up, host.silent) = (true, true));
     }
@@ -609,7 +632,13 @@ fn warning_of_one(target: &Target) -> String {
 fn end_of(code: i32, reader: &Reader, target: &Target, stopper: &Stopper) -> Option<Ended> {
     Some(match () {
         () if stopper.stopped() => ended::STOPPED.into(),
-        () if reader.unknown_name => Ended::with(ended::FAILED, tr!("Nobody knows the name {name}", name = target.to_string())),
+        () if reader.unknown_name => {
+            let words = match target {
+                Target::Six(_, Some(card)) => tr!("This PC has no network card with the name {card} now", card),
+                _ => tr!("Nobody knows an IPv4 address for {name}", name = target.to_string()),
+            };
+            Ended::with(ended::FAILED, words)
+        }
         () if code != 0 => ended::FAILED.into(),
         () => return None,
     })
@@ -629,14 +658,26 @@ pub fn find(target: Target, known: &Known) -> Result<Fix, String> {
         if let Some(end) = end_of(code, &reader, &target, &stopper) {
             return end;
         }
-        add_neighbours(pc, &target, &mut reader, &stopper);
-        nobody_else(&target, &reader);
+        let place = by_address(pc, &target, &reader);
+        add_neighbours(pc, &place, &mut reader, &stopper);
+        nobody_else(&place, &reader);
         let words = match reader.seen.len() {
             0 => tr!("Nothing answered there"),
             n => trn!("{n} device found", "{n} devices found", n),
         };
         Ended::with(ended::DONE, words)
     }))
+}
+
+/// A device that was looked for by its name and didn't answer, by its address: only that one is in the lists.
+fn by_address(pc: &Pc, target: &Target, reader: &Reader) -> Target {
+    let Target::Name(name) = target else { return target.clone() };
+    if !reader.seen.is_empty() {
+        return target.clone();
+    }
+    let (code, said) = pc.run_for(10.0, ["getent", "ahostsv4", name]);
+    let first = said.split_whitespace().next().filter(|_| code == 0).and_then(|word| word.parse().ok());
+    first.map_or_else(|| target.clone(), Target::One)
 }
 
 /// Whoever was looked for and didn't answer isn't there now.
@@ -668,7 +709,7 @@ pub fn ports(scan: Scan, known: &Known) -> Result<Fix, String> {
         let heard = move |line: &str| hears.lock().unwrap_or_else(|e| e.into_inner()).line(line);
         let (id, stop) = (format!("{} {}", scan::ACTION, scan.words()), stopper.clone());
         let tells = move |pc: &Pc, code: i32| match code {
-            ended::DONE => scanned(pc, code, &reader.lock().unwrap_or_else(|e| e.into_inner()), &scan, &stopper),
+            ended::DONE => scanned(pc, code, &mut reader.lock().unwrap_or_else(|e| e.into_inner()), &scan, &stopper),
             _ => code.into(),
         };
         return Ok(Fix {
@@ -689,23 +730,35 @@ pub fn ports(scan: Scan, known: &Known) -> Result<Fix, String> {
     Ok(step(title, note, &stop, move |pc, emit| {
         let mut reader = Reader::of(&scan, &known);
         let code = nmap(pc, emit, &mut reader, &|names| scan.command(false, names), &stopper);
-        scanned(pc, code, &reader, &scan, &stopper)
+        scanned(pc, code, &mut reader, &scan, &stopper)
     }))
 }
 
 /// How a look at ports ended.
-fn scanned(pc: &Pc, code: i32, reader: &Reader, scan: &Scan, stopper: &Stopper) -> Ended {
+fn scanned(pc: &Pc, code: i32, reader: &mut Reader, scan: &Scan, stopper: &Stopper) -> Ended {
     note_odd(pc, reader);
     if let Some(end) = end_of(code, reader, &scan.target, stopper) {
         return end;
     }
-    add_cards(pc, neighbours(pc), reader);
-    nobody_else(&scan.target, reader);
-    let open: usize = reader.known.lock().iter().filter(|h| reader.seen.contains(&h.address)).map(Host::open).sum();
+    let answered = reader.seen.len();
+    let place = by_address(pc, &scan.target, reader);
+    if scan.needs_root() {
+        // it called by itself then, so the PC knows nothing new
+        add_cards(pc, neighbours(pc), reader);
+    } else {
+        add_neighbours(pc, &place, reader, stopper);
+    }
+    nobody_else(&place, reader);
+    let counts = |port: &&Port| port.udp == scan.udp && port.is_open();
+    let open: usize = reader.known.lock().iter().filter(|h| reader.seen.contains(&h.address)).map(|h| h.ports.iter().filter(counts).count()).sum();
     let words = match (reader.seen.len(), open) {
         (0, _) if scan.silent || scan.target.count() > 1 => tr!("Nothing answered there"),
         (0, _) => {
             tr!("Nothing answered there. The device is off, or it keeps quiet. The tick “Also what seems to be off” looks at its ports anyway")
+        }
+        // ports that are known from earlier don't count
+        _ if answered == 0 && !scan.silent => {
+            tr!("What is there keeps quiet, so its ports weren't looked at. The tick “Also what seems to be off” does that")
         }
         (_, 0) => tr!("No open port found"),
         (_, n) => trn!("{n} open port found", "{n} open ports found", n),
@@ -780,9 +833,12 @@ impl Emit for Talk<'_> {
         }
         let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
         self.in_use |= has(&["Address already in use"]);
+        // a name can have several addresses, and it tries one after the other. What says the most about the port counts
         self.way = match () {
             () if has(&["Connection refused"]) => Way::Refused,
+            () if self.way == Way::Refused => return,
             () if has(&["TIMEOUT", "timed out"]) => Way::Silent,
+            () if self.way == Way::Silent => return,
             () if has(&["No route to host", "unreachable"]) => Way::Unreachable,
             () if has(&["Could not resolve hostname"]) => Way::UnknownName,
             () => return,
@@ -900,12 +956,14 @@ pub fn listen(port: &str, udp: bool, from: &str) -> Result<Fix, String> {
         "{who}. What comes is shown here and goes nowhere else. The firewall of this PC may keep it out: open the port on the page Firewall for that time.",
         who
     );
+    // its -k, for one after the other, is only for TCP
+    let first = tr!("Over UDP, it stays with the first one who sends something.");
+    let note = if udp { format!("{note} {first}") } else { note };
     let (stopper, title) = (Stopper::default(), tr!("Wait for a connection to port {port}", port));
     let (stop, grave) = (stopper.clone(), from.is_none());
     let fix = step(title, note, &stop, move |pc, emit| {
         let (number, from) = (port.to_string(), from.as_ref().map(Target::to_string));
-        let mut cmd = vec!["ncat", "-v", "-k", "-l"];
-        cmd.extend(udp.then_some("-u"));
+        let mut cmd = vec!["ncat", "-v", "-l", if udp { "-u" } else { "-k" }];
         cmd.extend(from.iter().flat_map(|from| ["--allow", from]));
         cmd.push(&number);
         let mut talk = Talk::new(emit, "", udp);
@@ -962,6 +1020,7 @@ mod tests {
         home.pc = home.pc.clone().answers(move |cmd| match cmd {
             ["ip", "-j", "addr"] => Some((0, ADDRESSES.into())),
             ["ip", "-4", "neigh", "show"] => Some((0, NEIGHBOURS.into())),
+            ["getent", "ahostsv4", "nas.lan"] => Some((0, "192.168.1.40    STREAM nas.lan\n192.168.1.40    DGRAM\n".into())),
             ["nmap" | "ncat", ..] => {
                 log.lock().unwrap().push(cmd.join(" "));
                 Some(say(cmd))
@@ -1053,6 +1112,63 @@ mod tests {
         assert!(!fix.free && fix.grave && fix.note.starts_with("This isn't in your own network."));
     }
 
+    /// A firewall there keeps quiet, but its network card has to answer.
+    #[test]
+    fn a_quiet_device() {
+        let down = "Note: Host seems down. If it is really up, but blocking our ping probes, try -Pn\nNmap done: 1 IP address (0 hosts up) scanned in 3.04 seconds";
+        let filtered = "Nmap scan report for 192.168.1.9\nHost is up.\nAll 1000 scanned ports on 192.168.1.9 are in ignored states.\nNot shown: 1000 filtered tcp ports (no-response)\n";
+        let card = "MAC Address: 02:1A:2B:3C:4D:5E (Unknown)\n";
+        let done = "\nNmap done: 1 IP address (1 host up) scanned in 201.33 seconds";
+        for (silent, udp, out, words, ports) in [
+            (false, false, down.to_string(), "What is there keeps quiet, so its ports weren't looked at", 1),
+            (true, false, format!("{filtered}{done}"), "No open port found", 0),
+            // as administrator, only nmap itself knows it
+            (true, true, format!("{filtered}{card}{done}"), "No open port found", 1),
+        ] {
+            let (home, _) = home(move |_| (0, out.clone()));
+            let known = Known::default();
+            known.with(ip("192.168.1.9"), |host| host.put(Port { number: 21, state: "open".into(), ..Port::default() }));
+            let scan = Scan { silent, udp, ..scan_of("192.168.1.9") };
+            let mut reader = Reader::of(&scan, &known);
+            let code = 0;
+            home.pc.run(["nmap"]).1.lines().for_each(|line| reader.line(line));
+            let end = scanned(&home.pc, code, &mut reader, &scan, &Stopper::default());
+            assert!(end.words.as_deref().unwrap_or_default().starts_with(words), "{silent} {udp}: {end:?}");
+            let host = &known.all()[0];
+            assert_eq!((host.up, host.ports.len()), (true, ports), "{silent} {udp}");
+        }
+    }
+
+    /// nmap before 7.92 says it in another way.
+    #[test]
+    fn ports_that_are_all_alike() {
+        let some = |all: &[(u32, &str)]| Some(all.iter().map(|(n, state)| (*n, state.to_string())).collect::<Vec<_>>());
+        for (line, right) in [
+            ("All 1000 scanned ports on 192.168.1.5 are closed", some(&[(1000, "closed")])),
+            ("All 1000 scanned ports on nas.lan (192.168.1.5) are closed (998) or filtered (2)", some(&[(998, "closed"), (2, "filtered")])),
+            ("The 1 scanned port on 192.168.1.5 is open|filtered", some(&[(1, "open|filtered")])),
+            ("Not shown: 997 closed tcp ports (conn-refused), 3 filtered tcp ports (no-response)", some(&[(997, "closed"), (3, "filtered")])),
+            ("All 1000 scanned ports on 192.168.1.5 are in ignored states.", None),
+            ("Host is up (0.0010s latency).", None),
+        ] {
+            assert_eq!(unlisted(line), right, "{line}");
+        }
+        let known = Known::default();
+        let mut reader = Reader::of(&Scan { silent: true, ..scan_of("192.168.1.5") }, &known);
+        let _ = ["Nmap scan report for 192.168.1.5", "Host is up.", "All 1000 scanned ports on 192.168.1.5 are closed"].map(|line| reader.line(line));
+        assert!(known.all()[0].up && reader.seen.len() == 1);
+    }
+
+    #[test]
+    fn many_open_ports() {
+        let mut host = Host::new(ip("192.168.1.5"));
+        for number in (1..=2000).rev().chain(500..=600) {
+            host.put(Port { number, udp: number % 2 == 0, state: format!("open {number}"), ..Port::default() });
+        }
+        assert_eq!(host.ports.len(), 2000);
+        assert!(host.ports.is_sorted_by_key(|p| (p.udp, p.number)));
+    }
+
     #[test]
     fn makers_with_a_part_of_a_block() {
         let (home, _) = home(|_| (0, String::new()));
@@ -1068,7 +1184,7 @@ mod tests {
         known.with(ip("192.168.1.5"), |host| host.put(Port { number: 21, state: "open".into(), ..Port::default() }));
         let fix = ports(Scan { versions: true, ..scan_of("192.168.1.5") }, &known).unwrap();
         assert_eq!(fix.title, "Scan the ports of 192.168.1.5");
-        assert_eq!(does(&home, &fix).1, "3 open ports found");
+        assert_eq!(does(&home, &fix).1, "2 open ports found");
         assert_eq!(*did.lock().unwrap(), ["nmap -T4 --stats-every 5s -sT -sV 192.168.1.5"]);
         let host = &known.all()[0];
         assert_eq!((host.title().as_str(), host.system.as_str()), ("nas.lan, 192.168.1.5", "Linux"));
@@ -1111,15 +1227,18 @@ mod tests {
     fn nothing_there() {
         let none = "Note: Host seems down. If it is really up, but blocking our ping probes, try -Pn\nNmap done: 1 IP address (0 hosts up) scanned in 3.04 seconds";
         let (home, _) = self::home(move |cmd| match cmd.last() {
-            Some(&"nosuch") => (0, "Failed to resolve \"nosuch\".\nNmap done: 0 IP addresses (0 hosts up) scanned in 0.02 seconds".into()),
+            Some(name @ (&"nosuch" | &"fe80::5%eth9")) => {
+                (0, format!("Failed to resolve \"{name}\".\nNmap done: 0 IP addresses (0 hosts up) scanned in 0.02 seconds"))
+            }
             Some(&"192.168.1.8") => (1, "nmap: something".into()),
             _ => (0, none.into()),
         });
         let known = Known::default();
         let end = |text: &str| does(&home, &ports(scan_of(text), &known).unwrap());
         assert!(end("192.168.1.7").1.contains("The device is off, or it keeps quiet"));
-        assert_eq!((end("nosuch").0, end("nosuch").1.as_str()), (1, "Nobody knows the name nosuch"));
+        assert_eq!((end("nosuch").0, end("nosuch").1.as_str()), (1, "Nobody knows an IPv4 address for nosuch"));
         assert_eq!((end("192.168.1.8").0, end("192.168.1.8").1.as_str()), (1, ""));
+        assert_eq!(end("fe80::5%eth9").1, "This PC has no network card with the name eth9 now");
         assert!(known.all().is_empty());
     }
 
@@ -1150,6 +1269,11 @@ mod tests {
             "83" => (1, "Ncat: No route to host.".into()),
             "84" => (2, "Ncat: Could not resolve hostname \"nas.lan\": Name or service not known. QUITTING.".into()),
             "85" => (1, "Ncat: something else".into()),
+            // one address of the name after the other
+            "86" => {
+                (1, "Ncat: Connection to 192.168.1.5 failed: Connection refused.\nNcat: Trying next address...\nNcat: Network is unreachable.".into())
+            }
+            "87" => (1, "Ncat: Connection to 192.168.1.5 failed: TIMEOUT.\nNcat: Trying next address...\nNcat: No route to host.".into()),
             _ => (0, "Ncat: Connected to 192.168.1.5:53.\nNcat: UDP packet sent successfully".into()),
         });
         let known = Known::default();
@@ -1166,6 +1290,7 @@ mod tests {
         assert!(end("83", How::Tcp).contains("can't be reached"));
         assert_eq!(end("84", How::Tcp), "1 Nobody knows the name nas.lan");
         assert_eq!(end("85", How::Tcp), "1 ");
+        assert!(end("86", How::Tcp).contains("is closed") && end("87", How::Tcp).contains("doesn't answer"));
         assert!(end("53", How::Udp).starts_with("0 UDP port 53 of nas.lan didn't refuse"));
         assert_eq!(did.lock().unwrap().last().unwrap(), "ncat -v -z -w 5 -u nas.lan 53");
         assert_eq!(known.all()[0].ports.len(), 1);
@@ -1286,10 +1411,14 @@ mod tests {
             _ => (0, "Nmap done: 1 IP address (0 hosts up) scanned in 3.04 seconds".into()),
         });
         let known = Known::default();
-        known.with(ip("192.168.1.5"), |host| host.put(Port { number: 80, state: "open".into(), ..Port::default() }));
-        does(&home, &check("192.168.1.5", "80", How::Tcp, &known).unwrap());
+        known.with(ip("192.168.1.40"), |host| host.put(Port { number: 80, state: "open".into(), ..Port::default() }));
+        does(&home, &check("192.168.1.40", "80", How::Tcp, &known).unwrap());
         assert_eq!((known.all()[0].up, known.all()[0].ports[0].state.as_str()), (true, "closed"));
-        does(&home, &ports(scan_of("192.168.1.5"), &known).unwrap());
+        does(&home, &ports(scan_of("192.168.1.40"), &known).unwrap());
+        assert!(!known.all()[0].up);
+        // the same when it is looked for by its name
+        known.with(ip("192.168.1.40"), |host| host.up = true);
+        does(&home, &ports(scan_of("nas.lan"), &known).unwrap());
         assert!(!known.all()[0].up);
     }
 
@@ -1342,9 +1471,9 @@ mod tests {
         assert!(!fix.free && fix.grave && fix.note.starts_with("Everybody who reaches this PC"));
         assert_eq!(does(&home, &fix).1, "Another program on this PC uses port 5000 already");
         let fix = listen(" 5000 ", true, "192.168.1.0/24").unwrap();
-        assert!(!fix.free && !fix.grave && fix.note.starts_with("Only 192.168.1.0/24 may connect"));
+        assert!(!fix.free && !fix.grave && fix.note.starts_with("Only 192.168.1.0/24 may connect") && fix.note.contains("the first one"));
         does(&home, &fix);
-        assert_eq!(*did.lock().unwrap(), ["ncat -v -k -l 5000", "ncat -v -k -l -u --allow 192.168.1.0/24 5000"]);
+        assert_eq!(*did.lock().unwrap(), ["ncat -v -l -k 5000", "ncat -v -l -u --allow 192.168.1.0/24 5000"]);
         for (port, from) in [("80", ""), ("0", ""), ("", ""), ("5000", "nas"), ("5000", "-e")] {
             assert!(listen(port, false, from).is_err(), "{port} {from}");
         }

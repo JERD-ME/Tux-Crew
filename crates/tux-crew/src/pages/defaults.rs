@@ -13,6 +13,8 @@ pub type Defaults = ListPage<Openers>;
 
 /// Letters of a name.
 const LONG: usize = 200;
+/// Stands for what is in use already, where that is no app.
+const SAME: &str = "=";
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Act {
@@ -126,7 +128,17 @@ impl Tool for Openers {
                 };
                 let mut names: Vec<(String, String)> = one.can.iter().map(|app| (name(app), app.id.clone())).collect();
                 names.push((tr!("Leave it to the system"), String::new()));
-                let now = if one.by == By::User || one.can.iter().any(|app| app.id == one.id) { one.id.clone() } else { String::new() };
+                let command = one.by == By::User && one.id.is_empty();
+                if command {
+                    names.insert(0, (one.now.join(", "), SAME.into())); // Plasma can have a command there, which is no app
+                }
+                let now = if command {
+                    SAME.to_string()
+                } else if one.by == By::User || one.can.iter().any(|app| app.id == one.id) {
+                    one.id.clone()
+                } else {
+                    String::new()
+                };
                 let fields = vec![Field::choice("app", tr!("Open with"), names).value(&now)];
                 Next::Fill(Form::new(defaults::kind_words(one.key), tr!("Save"), fields))
             }
@@ -138,6 +150,9 @@ impl Tool for Openers {
 
     fn filled(&mut self, _: Act, item: Option<&Item>, form: &Form) -> Next {
         let Some(Item::Choice(one)) = item else { return Next::Nothing };
+        if form.value("app") == SAME {
+            return Next::Say(tr!("This one is in use already."));
+        }
         let app = one.can.iter().find(|app| app.id == form.value("app"));
         defaults::choose_step(one, app).into()
     }

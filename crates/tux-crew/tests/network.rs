@@ -103,6 +103,7 @@ fn encrypted_names_and_a_made_up_address() {
     rig.take("Who looks names up", "Quad9");
     rig.press("Use it");
     rig.asks("Change the DNS of Home?");
+    assert!(rig.output().contains("Who looks names up now: The one of the network. Then: Quad9."), "{}", rig.output());
     rig.answer("y");
     let all = last(&mut rig, &did);
     assert!(all.starts_with("nmcli connection modify uuid u1 connection.dns-over-tls yes ipv4.dns 9.9.9.9#dns.quad9.net 149"), "{all}");

@@ -105,7 +105,10 @@ pub fn system_pages(pc: &Pc, facts: &Facts) -> Vec<Page> {
     let systemd = pc.run_for(5.0, ["systemctl", "--version"]).1;
     s.add("systemd", systemd.strip_prefix("systemd ").and_then(|rest| rest.split_whitespace().next()));
     static MESA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"Mesa ([0-9.]+)").expect("a good pattern"));
-    s.add("Mesa", MESA.captures(&pc.run_for(10.0, ["glxinfo", "-B"]).1).map(|m| m[1].to_string()));
+    // the question would wake up a graphics card that is turned off
+    if !super::graphics::has_sleeping_card(pc) {
+        s.add("Mesa", MESA.captures(&pc.run_for(10.0, ["glxinfo", "-B"]).1).map(|m| m[1].to_string()));
+    }
     s.add("Packages", installed_packages(pc, system.pm));
     if pc.have("flatpak") {
         let (code, out) = pc.run_for(20.0, ["flatpak", "list", "--app", "--columns=application"]);

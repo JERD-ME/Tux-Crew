@@ -90,7 +90,7 @@ pub fn environment() -> Vec<(OsString, OsString)> {
 }
 
 /// A word that no program can guess.
-fn secret(pc: &Pc) -> Option<String> {
+pub fn secret(pc: &Pc) -> Option<String> {
     let mut word = [0; 16];
     File::open(pc.path("/dev/urandom")).and_then(|mut from| from.read_exact(&mut word)).ok()?;
     Some(word.iter().map(|b| format!("{b:02x}")).collect())

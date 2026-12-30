@@ -310,7 +310,9 @@ pub fn usual(look: &Look, all: &[(Way, Verdict)], log: &str) -> Option<String> {
     let mut words = vec![];
     for (way, verdict) in all {
         let is = |one: &&super::Usual| one.way == *way;
-        if look.usual.iter().filter(is).any(|one| one.verdict != *verdict) || (look.usual.iter().find(is).is_none() && *verdict != Verdict::Allow) {
+        let other = look.usual.iter().filter(is).any(|one| one.verdict != *verdict);
+        let missing = look.usual.iter().find(is).is_none() || *way == Way::In && look.kind == Kind::Nft && look.open_for.is_some();
+        if other || missing && *verdict != Verdict::Allow {
             let way = match way {
                 Way::In => "in",
                 Way::Out => "out",
@@ -419,6 +421,14 @@ pub fn back(kind: Kind, copy: &str) -> String {
     format!("firewall {} back {copy}", kind.list().unwrap_or("nft"))
 }
 
+/// Rules that this page knows nothing about are at work, while its own firewall is off.
+pub fn strangers(names: &str) -> String {
+    tr!(
+        "Rules of nftables are at work that nothing on this page has loaded, and they keep things out: {names}. A firewall that you turn on here comes on top of them.",
+        names
+    )
+}
+
 /// name: "IPv4" or "IPv6".
 pub fn open_for(name: &str) -> String {
     tr!("No rule keeps out what comes in over {name}, so there everything still gets through.", name)
@@ -466,6 +476,17 @@ pub fn changes(kind: Kind, lines: &[String]) -> (String, bool) {
                 text.push(tr!(
                     "These rules name {name} with \"iif\" or \"oif\". That only works while the network card is there, and the rules are loaded before the network is: if it is missing then, none of them are. Write \"iifname\" or \"oifname\" in its place.",
                     name = &rest[6..]
+                ));
+            }
+            "!" if rest.starts_with("strangers ") => {
+                careful = true;
+                text.push(strangers(&rest[10..]));
+            }
+            "!" if rest.starts_with("left ") => {
+                careful = true;
+                text.push(tr!(
+                    "The table {name} is in your file, but iptables or another program uses it, too. So this page leaves it as it is at work, and what it keeps out stays out.",
+                    name = &rest[5..]
                 ));
             }
             "!" if rest.starts_with("sets ") => {

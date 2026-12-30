@@ -5,7 +5,7 @@ use crew::links::{self, BACKUP, Bond, Ip, Vlan};
 use crew::network::{self, Connection, Device, Dns, ETHERNET, Net, PROVIDERS, Spot, Tls};
 use crew::pc::Stopper;
 use crew::secret::Secret;
-use crew::step::{Fix, Job};
+use crew::step::{self, Fix, Job};
 use crew::system::Pm;
 use crew::text::capital;
 use crew::tr;
@@ -115,8 +115,18 @@ fn spot(s: &Spot) -> Thing<Wires> {
         .can(Item::Spot(s.clone()), can)
 }
 
+/// The provider, or the addresses.
+fn servers_of(dns: &Dns) -> String {
+    let addresses = || dns.servers.iter().map(|s| s.split('#').next().unwrap_or(s)).collect::<Vec<_>>().join(", ");
+    match network::provider(dns) {
+        _ if dns.servers.is_empty() => tr!("The one of the network"),
+        Some(name) => name.into(),
+        None => addresses(),
+    }
+}
+
 fn dns_words(dns: &Dns) -> String {
-    let who = network::provider(dns).map(String::from).or_else(|| dns.servers.first().map(|s| s.split('#').next().unwrap_or(s).to_string()));
+    let who = (!dns.servers.is_empty()).then(|| servers_of(dns));
     match (dns.ask, who) {
         (Tls::Always, Some(who)) => tr!("DNS encrypted, {who}", who),
         (Tls::Always, None) => tr!("DNS encrypted"),
@@ -326,7 +336,7 @@ fn set_bond(net: &Net, was: Option<&Connection>, form: &Form) -> Next {
 fn step(title: String, note: impl Into<Part>, work: Job, stop: Option<Stopper>) -> Fix {
     let note = note.into();
     let grave = matches!(note, Part::Warn(_));
-    Fix { record: "tool".into(), group: String::new(), grave, stop, ..Fix::own("network", title, note.text(), work) }
+    Fix { record: "tool".into(), group: String::new(), grave, stop, partly: step::in_part(), ..Fix::own("network", title, note.text(), work) }
 }
 
 fn run(words: &[&str], title: String, note: impl Into<Part>) -> Next {
@@ -484,7 +494,10 @@ impl Tool for Wires {
                 let hint = tr!("Such as {example}", example = "9.9.9.9#dns.quad9.net");
                 let fields = vec![
                     Field::choice("who", tr!("Who looks names up"), names).value(who),
-                    Field::text("own", tr!("Its address")).value(if who == "own" { &dns.servers[0] } else { "" }).hint(hint).only_if("who", "own"),
+                    Field::text("own", tr!("Its address"))
+                        .value(&if who == "own" { dns.servers.join(" ") } else { String::new() })
+                        .hint(hint)
+                        .only_if("who", "own"),
                     Field::choice("how", tr!("Encrypted"), how).value(now),
                 ];
                 Next::Fill(Form::new(tr!("Encrypted DNS for {name}", name = c.name), tr!("Use it"), fields))
@@ -515,7 +528,7 @@ impl Tool for Wires {
                 vec![Field::text("name", tr!("Name of the network")), password()],
             )),
             (Act::Import, _) => {
-                let start = bridge.pc.home.join(crew::cleanup::user_folder(&bridge.pc, "DOWNLOAD", "Downloads"));
+                let start = crew::cleanup::user_place(&bridge.pc, "DOWNLOAD", "Downloads");
                 bridge.pick(&tr!("Add this VPN"), Wanted::File(&["conf", "ovpn"]), &start, |app, path| {
                     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                     let note = tr!("All your traffic can go through its server while it is connected. Only add a VPN that you trust.");
@@ -578,6 +591,8 @@ impl Tool for Wires {
                 if dns == c.dns() {
                     return Next::Say(tr!("It is set like this already."));
                 }
+                let servers = (dns.servers != c.dns().servers)
+                    .then(|| tr!("Who looks names up now: {old}. Then: {new}.", old = servers_of(&c.dns()), new = servers_of(&dns)) + " ");
                 let mut note = match (ask, dns.servers.is_empty()) {
                     (Tls::No, _) => tr!("Your provider and the network can read which websites you open."),
                     (_, true) => tr!("Few networks can do this by themselves."),
@@ -594,6 +609,7 @@ impl Tool for Wires {
                         "This connection isn't in use, so this can't be tried now. If no website opens the next time you connect, choose the DNS here again."
                     )
                 };
+                note = servers.unwrap_or_default() + &note;
                 step(tr!("Change the DNS of {name}", name = c.name), note, network::set_dns(c.clone(), dns), None).into()
             }
             _ => Next::Nothing,

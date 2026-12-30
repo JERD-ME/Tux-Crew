@@ -12,6 +12,10 @@ const PRINT: &str = "1703854710.1 audit[91]: AVC avc:  denied  { write } for  pi
 
 /// mine: is the file with the wrong label the user's own? Works the same whoever runs the tests.
 fn selinux(mode: &'static str, mine: bool) -> Rig {
+    selinux_with(mode, mine, "dnf")
+}
+
+fn selinux_with(mode: &'static str, mine: bool, manager: &'static str) -> Rig {
     let mut rig = rig_with(
         |mut pc| {
             let me = if pc.uid == 0 { 1000 } else { pc.uid };
@@ -22,12 +26,12 @@ fn selinux(mode: &'static str, mine: bool) -> Rig {
             std::os::unix::fs::chown(pc.put("/srv/web/index.html", ""), Some(me), None).unwrap();
             pc.put("/etc/group", "wheel:x:10:me\n");
             pc.put("/proc/self/status", "Gid:\t10\t10\n");
-            pc.answers(|cmd| match cmd {
+            pc.answers(move |cmd| match cmd {
                 ["journalctl", ..] => Some((0, format!("{PRINT}\n{WEB}\n{HEAP}\n"))),
                 ["restorecon", "-n", ..] => {
                     Some((0, "Would relabel /srv/web/index.html from u:object_r:user_home_t:s0 to u:object_r:httpd_sys_content_t:s0\n".into()))
                 }
-                ["dnf", ..] => Some((0, "dnf5 version 5.2.0".into())),
+                ["dnf", ..] if manager == "dnf" => Some((0, "dnf5 version 5.2.0".into())),
                 _ => None,
             })
         },
@@ -83,6 +87,22 @@ fn each_line_says_why_and_offers_the_smallest_change() {
     rig.idle();
     assert_eq!(rig.helper.asked().last().unwrap(), &crew::confine::loosen("httpd_t", true));
     rig.picture("confine-selinux");
+}
+
+/// A system that is an image has no package manager that the app can use.
+#[test]
+fn what_is_missing_has_a_name() {
+    for (manager, words) in
+        [("dnf", "this is needed: sudo dnf install policycoreutils-python-utils"), ("", "this is needed: the package “policycore")]
+    {
+        let mut rig = selinux_with("1", false, manager);
+        rig.helper.say("look-confine", 0, &[]);
+        rig.press(REST);
+        rig.read("the rest", |_| true);
+        rig.idle();
+        rig.frames(3);
+        assert!(rig.sees(words), "{manager}: {:?}", rig.lines());
+    }
 }
 
 #[test]

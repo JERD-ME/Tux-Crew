@@ -90,6 +90,9 @@ pub fn back_to(bridge: &mut Bridge, point: &Point, apart: Vec<PathBuf>) {
         if facts.password {
             ask = ask.warn(tr!("Your password was another one at that time. You need that one to sign in afterwards, so only go on if you know it."));
         }
+        if facts.no_admin {
+            ask = ask.warn(tr!("Your account had no admin rights at that time, so this app can't bring you back from there. The way back is then \"System kept by Tux Crew\" in the menu at the start."));
+        }
         (ask, format!("goback {id}"), tr!("Set the system back to {when}", when))
     });
 }

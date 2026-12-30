@@ -313,7 +313,7 @@ pub fn sums(pc: &Pc, address: &str) -> Result<String, String> {
 }
 
 /// The same address at a made-up place, for a made-up PC.
-fn real(pc: &Pc, address: &str) -> String {
+pub(crate) fn real(pc: &Pc, address: &str) -> String {
     let own = pc.env(PAGES).filter(|_| pc.made_up());
     own.map_or_else(|| address.to_string(), |base| format!("{base}/{}", address.splitn(4, '/').nth(3).unwrap_or_default()))
 }

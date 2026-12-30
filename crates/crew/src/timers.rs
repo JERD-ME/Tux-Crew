@@ -9,6 +9,7 @@ use std::time::Duration;
 use nix::time::{ClockId, clock_gettime};
 
 use crate::files::write_whole;
+use crate::keep;
 use crate::pc::{Emit, Pc, in_folder};
 use crate::security;
 use crate::step::{Job, ended, job};
@@ -452,6 +453,14 @@ fn unit_folder(pc: &Pc) -> PathBuf {
     pc.config_home().join("systemd/user")
 }
 
+/// Forgets when a timer ran the last time. A new one with the same name would run at once, to make up for what it missed since then.
+fn forget_last_run(pc: &Pc, unit: &str) -> std::io::Result<()> {
+    match fs::remove_file(pc.data_home().join("systemd/timers").join(format!("stamp-{unit}"))) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// Removes one that was made here, or a line of the user's own table.
 pub fn remove(timer: &Timer) -> Job {
     let timer = timer.clone();
@@ -465,6 +474,17 @@ pub fn remove(timer: &Timer) -> Job {
             emit.line(&tr!("This one wasn't made here, or was changed since then. Nothing was done."));
             return ended::FAILED;
         }
+        match keep::guard(pc) {
+            Ok(never) if !files.iter().any(|file| never.near(file)) => {}
+            Ok(_) => {
+                emit.line(&tr!("It is on your list of what is never touched."));
+                return ended::KEPT;
+            }
+            Err(why) => {
+                emit.line(&why.to_string());
+                return ended::FAILED;
+            }
+        }
         if !user_systemd(pc, emit, &["disable", "--now", "--", &timer.unit]) {
             return ended::FAILED;
         }
@@ -474,6 +494,7 @@ pub fn remove(timer: &Timer) -> Job {
                 return ended::FAILED;
             }
         }
+        let _ = forget_last_run(pc, &timer.unit); // tried again before a new one gets this name
         if user_systemd(pc, emit, &["daemon-reload"]) { ended::DONE } else { ended::FAILED }
     })
 }
@@ -580,8 +601,10 @@ pub fn add(new: New) -> Job {
         let Some(name) = std::iter::once(base.clone()).chain((2..1000).map(|n| format!("{base}-{n}"))).find(free) else { return ended::FAILED };
         let (service, timer) = units(&new);
         let files = [(folder.join(format!("{name}.service")), service), (folder.join(format!("{name}.timer")), timer)];
-        let written = fs::create_dir_all(&folder).and_then(|()| files.iter().try_for_each(|(file, text)| write_whole(file, text)));
         let unit = format!("{name}.timer");
+        let written = fs::create_dir_all(&folder)
+            .and_then(|()| forget_last_run(pc, &unit))
+            .and_then(|()| files.iter().try_for_each(|(file, text)| write_whole(file, text)));
         let done = match written {
             Ok(()) => user_systemd(pc, emit, &["daemon-reload"]) && user_systemd(pc, emit, &["enable", "--now", "--", &unit]),
             Err(e) => {
@@ -716,12 +739,27 @@ FragmentPath=/usr/lib/systemd/system/fstrim.timer
         assert_eq!(runs(&add(new(Often::Day, false)), &pc).0, ended::DONE);
         let folder = pc.config_home().join("systemd/user");
         assert!(folder.join("own-tidy-up-100.timer").exists() && folder.join("own-tidy-up-100-2.service").exists());
+        // with the time of the last run of one with the same name, a new one would make up for what it "missed"
+        let stamp = pc.data_home().join("systemd/timers/stamp-own-tidy-up-100.timer");
+        fs::create_dir_all(stamp.parent().unwrap()).unwrap();
+        fs::write(&stamp, "").unwrap();
         *fails.lock().unwrap() = true;
         assert_eq!(runs(&add(new(Often::Day, false)), &pc).0, ended::FAILED);
         assert_eq!(in_folder(&folder).len(), 4); // nothing is left of one that didn't work
+        *fails.lock().unwrap() = false;
         let timer = Timer { unit: "own-tidy-up-100.timer".into(), ..Timer::default() };
+        keep::save(&pc, &[keep::folder(&folder)]).unwrap();
+        assert_eq!(runs(&remove(&timer), &pc), (ended::KEPT, "It is on your list of what is never touched.".into()));
+        assert_eq!(in_folder(&folder).len(), 4);
+        keep::save(&pc, &[]).unwrap();
+        assert!(stamp.exists());
         assert_eq!(runs(&remove(&timer), &pc).0, ended::DONE);
+        assert!(!stamp.exists());
         assert_eq!(in_folder(&folder).len(), 2);
+        fs::write(&stamp, "").unwrap();
+        assert_eq!(runs(&add(new(Often::Day, false)), &pc).0, ended::DONE);
+        assert!(folder.join("own-tidy-up-100.timer").exists() && !stamp.exists());
+        assert_eq!(runs(&remove(&timer), &pc).0, ended::DONE);
         let foreign = folder.join("other.timer");
         fs::write(&foreign, "[Timer]\n").unwrap();
         assert_eq!(runs(&remove(&Timer { unit: "other.timer".into(), ..Timer::default() }), &pc).0, ended::FAILED);

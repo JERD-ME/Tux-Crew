@@ -301,16 +301,49 @@ fn doas_rule(file: &str, line: &str) -> Option<Rule> {
     })
 }
 
-/// files: each with its name.
-pub fn sudo_rules(files: &[(String, String)]) -> Vec<Rule> {
+/// Aliases can stand for names, and those for others again. What is behind a "!" is meant the other way round.
+fn spelled_out(mut list: Vec<String>, aliases: &HashMap<String, Vec<String>>) -> Vec<String> {
+    let one = |word: String| match (word.strip_prefix('!').map(str::trim), &word[..]) {
+        (Some(name), _) if aliases.contains_key(name) => {
+            aliases[name].iter().map(|who| who.strip_prefix('!').map_or_else(|| format!("!{who}"), |who| who.trim().into())).collect()
+        }
+        (_, name) => aliases.get(name).cloned().unwrap_or_else(|| vec![word]),
+    };
+    for _ in 0..5 {
+        list = list.into_iter().flat_map(one).take(LONGEST).collect();
+    }
+    list
+}
+
+/// Is this the PC that a rule is for? host: its name.
+fn is_here(places: &[String], host: &str) -> bool {
+    let short = host.split('.').next().unwrap_or_default();
+    let fits = |place: &str| {
+        // a pattern, an address or a group of PCs: that can't be told from here, and a right that is there is better named than missed
+        let unknown = place.contains(['*', '?', '[', '/', ':', '+']) || place.split('.').all(|part| part.parse::<u8>().is_ok());
+        place == "ALL" || unknown || place.eq_ignore_ascii_case(host) || place.eq_ignore_ascii_case(short)
+    };
+    // the last one that fits counts
+    let last = places.iter().rev().find_map(|place| match place.strip_prefix('!') {
+        Some(place) => fits(place.trim()).then_some(false),
+        None => fits(place).then_some(true),
+    });
+    last.unwrap_or(false)
+}
+
+/// host: the name of this PC. files: each with its name.
+pub fn sudo_rules(host: &str, files: &[(String, String)]) -> Vec<Rule> {
     let mut found: Vec<Rule> = vec![];
     // who never needs a password. "": nobody does
     let mut free_for: HashSet<String> = HashSet::new();
-    let mut names: HashMap<String, Vec<String>> = HashMap::new();
+    let (mut names, mut hosts): (HashMap<String, Vec<String>>, HashMap<String, Vec<String>>) = Default::default();
+    // where each of them counts. The names of PCs can be explained further down
+    let mut places: Vec<Vec<String>> = vec![];
     let mut of_root: Vec<(String, bool)> = vec![];
     for (file, text) in files {
         if file.ends_with("doas.conf") {
             found.extend(text.lines().filter_map(|line| doas_rule(file, line)));
+            places.resize(found.len(), vec!["ALL".into()]);
             continue;
         }
         for line in pattern!(r"\\\n\s*").replace_all(text, " ").lines().map(|line| without_remark(line.trim())) {
@@ -332,9 +365,12 @@ pub fn sudo_rules(files: &[(String, String)]) -> Vec<Rule> {
                     }
                 }
             } else if let Some(m) = pattern!(r"^(User|Host|Cmnd|Cmd|Runas)_Alias\s+(.*)").captures(line) {
-                for (name, who) in m[2].split(':').filter(|_| &m[1] == "User").filter_map(|one| one.split_once('=')) {
-                    names.insert(name.trim().into(), each(who));
-                }
+                let aliases = match &m[1] {
+                    "User" => &mut names,
+                    "Host" => &mut hosts,
+                    _ => continue,
+                };
+                aliases.extend(m[2].split(':').filter_map(|one| one.split_once('=')).map(|(name, all)| (name.trim().into(), each(all))));
             } else if !line.starts_with("@include")
                 && let Some((who, rest)) = who_and_what(line)
                 && let Some((place, rest)) = rest.split_once('=')
@@ -348,18 +384,17 @@ pub fn sudo_rules(files: &[(String, String)]) -> Vec<Rule> {
                     file: file.clone(),
                     line: printable(line, LONGEST),
                     names,
-                    here: place.trim() == "ALL",
+                    here: true,
                     of_root: vec![],
                 });
+                places.push(each(place));
             }
         }
     }
-    let all_of = |mut who: Vec<String>| {
-        for _ in 0..5 {
-            who = who.iter().flat_map(|who| names.get(who).cloned().unwrap_or_else(|| vec![who.clone()])).take(LONGEST).collect();
-        }
-        who
-    };
+    for (rule, place) in found.iter_mut().zip(places) {
+        rule.here = is_here(&spelled_out(place, &hosts), host);
+    }
+    let all_of = |who: Vec<String>| spelled_out(who, &names);
     let of_root: Vec<(String, bool)> =
         of_root.into_iter().flat_map(|(who, root)| all_of(vec![who]).into_iter().map(move |who| (who, root))).collect();
     // doas knows nothing of what is set for sudo
@@ -610,7 +645,7 @@ fn see_all(pc: &Pc, lines: &[String], look: &mut Look) {
             _ => {}
         }
     }
-    look.rules = Some(sudo_rules(&files));
+    look.rules = Some(sudo_rules(&crate::hwinfo::node(pc), &files));
 }
 
 // ---------- changing something ----------------------------------------------------
@@ -806,7 +841,7 @@ audio:x:63:
         let wanted = [("docker", both(), false), ("empty", set(&[]), true), ("family", both(), true), ("wheel", set(&["ann"]), false)];
         assert_eq!(found, wanted.map(|(name, members, own)| (name.to_string(), members, own)));
         assert!(powerful("docker") && !powerful("family"));
-        let written = |text: &str| sudo_rules(&[("/etc/sudoers".to_string(), text.to_string())]);
+        let written = |text: &str| sudo_rules("thispc.home", &[("/etc/sudoers".to_string(), text.to_string())]);
         let mut look = Look { admins: Some("ops".into()), ..Look::default() };
         assert!(look.is_powerful("ops") && look.is_powerful("docker") && !look.is_powerful("night"));
         look.rules = Some(written("%night ALL=(ALL) NOPASSWD: ALL\n%day ALL=(ALL) /usr/bin/dnf\n"));
@@ -817,7 +852,7 @@ audio:x:63:
 
     #[test]
     fn who_administers() {
-        let named = |group: &str, rules: &str| admin_group(group, Some(&sudo_rules(&[("/etc/sudoers".into(), rules.into())])));
+        let named = |group: &str, rules: &str| admin_group(group, Some(&sudo_rules("thispc.home", &[("/etc/sudoers".into(), rules.into())])));
         assert_eq!(named(GROUP, "%wheel ALL=(ALL) ALL").as_deref(), Some("wheel"));
         let both = "sudo:x:27:\nwheel:x:10:\n";
         assert_eq!(named(both, "%sudo ALL=(ALL:ALL) ALL").as_deref(), Some("sudo"));
@@ -833,14 +868,14 @@ audio:x:63:
         assert_eq!(named("wheel:x:10:\n", suse), None);
         assert_eq!(named("wheel:x:10:\n", &format!("{suse}%wheel ALL=(ALL) ALL\n")), None);
         assert_eq!(named("wheel:x:10:\n", &format!("{suse}Defaults:%wheel !targetpw\n%wheel ALL=(root) ALL\n")).as_deref(), Some("wheel"));
-        let doas = sudo_rules(&[("/etc/doas.conf".into(), "permit persist :staff\n".into())]);
+        let doas = sudo_rules("thispc.home", &[("/etc/doas.conf".into(), "permit persist :staff\n".into())]);
         assert_eq!(admin_group("staff:x:50:\nwheel:x:10:\n", Some(&doas)).as_deref(), Some("staff"));
     }
 
     // ---- rights ----
 
     fn rules_in(name: &str, text: &str) -> Vec<(String, bool, String)> {
-        sudo_rules(&[(name.into(), text.into())]).into_iter().map(|r| (r.who, r.free, r.what)).collect()
+        sudo_rules("thispc.home", &[(name.into(), text.into())]).into_iter().map(|r| (r.who, r.free, r.what)).collect()
     }
 
     fn is(text: &str, wanted: &[(&str, bool, &str)]) {
@@ -888,6 +923,19 @@ audio:x:63:
             ("User_Alias ALL_OF_US = TWO, cid\nUser_Alias TWO = ann, bob\nALL_OF_US ALL=(ALL) ALL", true),
             ("\"%domain admins\", %staff ALL=(ALL) ALL", true),
             ("ALL, !ann ALL=(ALL) ALL", false),
+            ("User_Alias STAFF = ann, bob\nALL, !STAFF ALL=(ALL) ALL", false),
+            ("User_Alias STAFF = ALL, !ann\nSTAFF ALL=(ALL) ALL", false),
+            ("User_Alias STAFF = ALL, !ann\nSTAFF, ann ALL=(ALL) ALL", true),
+            // for this PC, by its name
+            ("ann thispc=(ALL) ALL", true),
+            ("ann other, ThisPC.home=(ALL) ALL", true),
+            ("ann ALL, !thispc=(ALL) ALL", false),
+            ("ann thispc.other=(ALL) ALL", false),
+            ("Host_Alias MINE = other, thispc\nann MINE=(ALL) ALL", true),
+            ("Host_Alias MINE = other, thispc\nann ALL, !MINE=(ALL) ALL", false),
+            // whether that is this one can't be told, so it is better to name it
+            ("ann 192.168.1.0/24=(ALL) ALL", true),
+            ("ann this*=(ALL) ALL", true),
             // openSUSE: everybody may, but only with the password of root
             ("Defaults targetpw\nALL ALL=(ALL) ALL", false),
             ("Defaults targetpw\nDefaults !targetpw\nALL ALL=(ALL) ALL", true),
@@ -900,7 +948,7 @@ audio:x:63:
             ("Defaults:ann rootpw\nALL ALL=(ALL) ALL", false),
             ("Defaults>bob targetpw\nALL ALL=(ALL) ALL", true),
         ] {
-            assert_eq!(may_do_everything(&ann, &sudo_rules(&[("/etc/sudoers".into(), text.into())])), all, "{text}");
+            assert_eq!(may_do_everything(&ann, &sudo_rules("thispc.home", &[("/etc/sudoers".into(), text.into())])), all, "{text}");
         }
     }
 
@@ -932,7 +980,7 @@ audio:x:63:
         for (line, what) in [("permit persist ann as root", "ALL"), ("permit ann as root cmd id", "cmd id"), ("permit ann as rooter", "as rooter")] {
             assert_eq!(rules_in("/etc/doas.conf", line)[0].2, what, "{line}");
         }
-        let all = sudo_rules(&[("/etc/sudoers".into(), "Defaults !authenticate".into()), ("/etc/doas.conf".into(), text.into())]);
+        let all = sudo_rules("thispc.home", &[("/etc/sudoers".into(), "Defaults !authenticate".into()), ("/etc/doas.conf".into(), text.into())]);
         assert!(!all[0].free);
     }
 

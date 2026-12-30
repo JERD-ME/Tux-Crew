@@ -545,7 +545,7 @@ pub fn entry_file(pc: &Pc) -> PathBuf {
 fn entry(pc: &Pc) -> String {
     let app = menu_target(pc).unwrap_or_default();
     format!(
-        "[Desktop Entry]\nType=Application\nName={name} alerts\nComment=Watches what was chosen on the pages Alerts, Security and System info\n\
+        "[Desktop Entry]\nType=Application\nName={name} alerts\nComment=Watches what was chosen in Alerts, Camera and mic, and System info\n\
          TryExec={app}\n{exec} {OPTION}\nIcon={id}\nTerminal=false\nNoDisplay=true\nX-GNOME-Autostart-Delay=20\n",
         name = names::NAME,
         app = app.to_string_lossy().replace('\\', r"\\"),
@@ -672,7 +672,7 @@ fn start(pc: &Pc) {
     // in a unit of its own: a window that systemd started takes everything with it when it closes
     let _ = tasks::start(
         pc,
-        &tasks::Start { command: vec![app.into(), OPTION.into()], env: pc.env_of_user(), folder: pc.home.clone(), unit: String::new() },
+        &tasks::Start { command: vec![app.into(), OPTION.into()], env: pc.env_of_user(), folder: pc.home.clone(), unit: String::new(), bare: false },
     );
 }
 

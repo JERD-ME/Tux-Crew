@@ -429,7 +429,8 @@ fn fedora(pc: Pc, part: &str) -> Pc {
 }
 
 fn mark(pc: &Pc, point: &str, back: bool) {
-    let mark = Mark { kept: KEPT.into(), point: point.into(), at: pc.now() as i64, boot: "b1".into(), fresh: back, back, entry: String::new() };
+    let mark =
+        Mark { kept: KEPT.into(), point: point.into(), at: pc.now() as i64, was: 0, boot: "b1".into(), fresh: back, back, entry: String::new() };
     pc.put(goback::MARK, mark.text());
 }
 

@@ -87,12 +87,13 @@ fn appimage(processor: &str, when: u32) -> Result<Vec<u8>> {
     fs::create_dir_all(&work)?;
     // the folders of this PC are nobody's business, and would make every build another one
     let cargo_home = std::env::var("CARGO_HOME").or_else(|_| std::env::var("HOME").map(|home| home + "/.cargo"))?;
-    let flags = format!("--remap-path-prefix={}=/src --remap-path-prefix={cargo_home}=/cargo", root.display());
+    // with this sign between them, the folders can have blanks in their names
+    let flags = format!("--remap-path-prefix={}=/src\x1f--remap-path-prefix={cargo_home}=/cargo", root.display());
     let cargo = |words: &[&str]| {
         let mut command = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
         command.args(words).arg("--locked");
         command
-            .env("RUSTFLAGS", &flags)
+            .env("CARGO_ENCODED_RUSTFLAGS", &flags)
             .env("SOURCE_DATE_EPOCH", when.to_string())
             .env("CREW_BUILD", day_and_time(when))
             .env("CARGO_INCREMENTAL", "0");

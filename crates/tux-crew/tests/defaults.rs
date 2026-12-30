@@ -57,3 +57,27 @@ fn another_app_opens_the_links_and_dead_choices_go() {
          text/html=bird.desktop;\napplication/xhtml+xml=bird.desktop;\n"
     );
 }
+
+#[test]
+fn a_command_of_plasma_stays_until_something_else_is_taken() {
+    let set = "[General]\nBrowserApplication=!fox --private\n";
+    let with = |pc: Pc| {
+        let pc = made(pc).with_env("XDG_CURRENT_DESKTOP", "KDE");
+        pc.put("/home/alex/.config/kdeglobals", set);
+        pc
+    };
+    let mut rig = rig_with(with, 1120.0, 800.0);
+    rig.app().go_to("DEFAULT APPS");
+    rig.read("what opens what", |lines| lines.iter().any(|l| l.starts_with("Web links and pages, fox --private, You")));
+    rig.choose("Web links and pages, fox");
+    rig.press("Change…");
+    rig.frames(2);
+    rig.press("Save");
+    rig.idle();
+    assert!(rig.sees("This one is in use already."), "{:?}", rig.lines());
+    assert_eq!(std::fs::read_to_string(rig.pc.path("/home/alex/.config/kdeglobals")).unwrap(), set);
+    rig.take("Open with", "Bird");
+    rig.press("Save");
+    rig.idle();
+    rig.read("the new one", |lines| lines.iter().any(|l| l.contains("Web links and pages, Bird, You")));
+}

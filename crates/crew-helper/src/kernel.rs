@@ -42,14 +42,14 @@ fn direct(h: &Helper, place: &Path, value: &str) -> io::Result<()> {
 fn put_back(h: &Helper, was: &Ours, quick: bool) -> bool {
     let mut all = vec![(was.place.as_path(), was.before.as_str())];
     all.extend(sysctl::along(&was.place).zip(was.along.as_deref()));
-    // when the other one of a pair counted, it sets this one to 0 again
-    let from = matches!(all[..], [(place, "0"), (_, other)] if other != "0" && sysctl::pair(place).is_some()) as usize;
+    // the one of a pair that counted sets the other one to 0 again. Whoever writes a 0 into that one can do the same to the first
+    let is_pair = sysctl::pair(&was.place).is_some() && all.iter().any(|(_, value)| *value != "0");
     let are_back = || all.iter().all(|(place, value)| sysctl::now(&h.pc, place).as_deref() == Some(*value));
     for quick in [quick, !quick] {
         if are_back() {
             break;
         }
-        for (place, value) in &all[from..] {
+        for (place, value) in all.iter().filter(|(_, value)| !is_pair || *value != "0") {
             let _ = if quick || value.is_empty() { direct(h, place, value).is_ok() } else { write(h, place, value).is_ok() };
         }
     }
@@ -188,7 +188,13 @@ fn back(h: &mut Helper, name: &str) -> Step {
     let file = |place: &Path| chosen.get(place).map(|(value, _)| value.clone());
     let other = sysctl::along(place).and_then(file);
     match (file(place), other) {
-        (Some(value), _) if sysctl::pair(place).is_some() => (was.before, was.along) = (value, None),
+        // a 0 says nothing: the other one counts then
+        (Some(value), _) if sysctl::pair(place).is_some() && value != "0" => (was.before, was.along) = (value, None),
+        (Some(_), other) if sysctl::pair(place).is_some() => {
+            if other.is_some() {
+                (was.before, was.along) = ("0".into(), other);
+            }
+        }
         (None, Some(other)) if sysctl::pair(place).is_some() => (was.before, was.along) = ("0".into(), Some(other)),
         (value, other) => {
             was.before = value.unwrap_or(was.before);
@@ -320,6 +326,42 @@ mod tests {
         b.says("no");
         assert_eq!(h.act(&line("vm.dirty_bytes", "5000000", "now")), Err(ended::STOPPED));
         assert_eq!(now(), is("20", "0"));
+    }
+
+    /// A file that says 0 for the one that doesn't count.
+    #[test]
+    fn a_pair_in_another_file() {
+        let b = bench();
+        with_a_pair(&b);
+        b.pc.put("/usr/lib/sysctl.d/50-x.conf", "vm.dirty_ratio = 10\nvm.dirty_bytes = 0\n");
+        let mut h = b.helper();
+        b.says("stay");
+        assert_eq!(h.act(&line("vm.dirty_bytes", "5000000", "kept")), Ok(()));
+        b.said();
+        assert_eq!(h.act("kernel back vm.dirty_bytes"), Ok(()));
+        assert_eq!((b.pc.word("/proc/sys/vm/dirty_ratio"), b.said()), ("10".into(), "RAN vm.dirty_ratio=10\nvm.dirty_bytes is 0 again.\n".into()));
+    }
+
+    /// Here, the kernel takes a 0 for the amount, and then nothing counts.
+    #[test]
+    fn a_pair_that_takes_a_zero() {
+        let b = bench();
+        let vm = b.pc.path("/proc/sys/vm");
+        let ratio = "vm.overcommit_ratio=*) echo $v > overcommit_ratio; echo 0 > overcommit_kbytes;;";
+        let amount = "vm.overcommit_kbytes=*) echo $v > overcommit_kbytes; echo 0 > overcommit_ratio;;";
+        b.program("sysctl", &format!("cd '{}'; echo \"RAN $2\"; v=${{2#*=}}\ncase $2 in\n{ratio}\n{amount}\nesac", vm.display()));
+        b.pc.put("/proc/sys/vm/overcommit_ratio", "50\n");
+        b.pc.put("/proc/sys/vm/overcommit_kbytes", "0\n");
+        let mut h = b.helper();
+        let now = || (b.pc.word("/proc/sys/vm/overcommit_ratio"), b.pc.word("/proc/sys/vm/overcommit_kbytes"));
+        b.says("stay");
+        assert_eq!(h.act(&line("vm.overcommit_ratio", "80", "kept")), Ok(()));
+        b.said();
+        assert_eq!(h.act("kernel back vm.overcommit_ratio"), Ok(()));
+        assert_eq!((now(), b.said()), (("50".into(), "0".into()), "RAN vm.overcommit_ratio=50\nvm.overcommit_ratio is 50 again.\n".into()));
+        b.says("no");
+        assert_eq!(h.act(&line("vm.overcommit_kbytes", "5000000", "now")), Err(ended::STOPPED));
+        assert_eq!(now(), ("50".into(), "0".into()));
     }
 
     /// The kernel hands some settings on to all network cards, which can have had other values.

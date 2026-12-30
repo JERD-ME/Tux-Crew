@@ -41,13 +41,14 @@ pub fn read(look: &mut Look, lines: &[&str], ours: &[&str]) {
     let mut shut: Vec<&str> = vec![]; // for these addresses, all is kept out that no rule lets in
     for table in tables(lines) {
         let name = format!("{} {}", table.family, table.name);
+        let only = only(&table);
+        // no matter whose it is
+        if table.filters("input").any(|chain| nft::shuts(&table, chain)) {
+            shut.extend(if table.family == "inet" { &["IPv4", "IPv6"][..] } else { only.as_slice() });
+        }
         if !ours.contains(&name.as_str()) {
             look.others.push(other(table));
             continue;
-        }
-        let only = only(&table);
-        if table.filters("input").any(|chain| nft::shuts(&table, chain)) {
-            shut.extend(if only.is_none() { &["IPv4", "IPv6"][..] } else { only.as_slice() });
         }
         for chain in &table.chains {
             let place = format!("{name} {}", chain.name);

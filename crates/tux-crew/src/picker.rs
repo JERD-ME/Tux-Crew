@@ -377,6 +377,11 @@ impl Picker {
             self.sort_out();
         }
         match target {
+            // a folder that was typed, but not opened: first it has to be seen
+            Some(_) if enter && self.typed != self.at.to_string_lossy() => {
+                self.go_to_typed(bridge);
+                close
+            }
             Some(target) if enter => self.take(bridge, target),
             _ => close,
         }

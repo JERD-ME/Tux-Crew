@@ -77,7 +77,7 @@ pub fn awake(pc: &Pc) -> Option<Vec<Awake>> {
             })
             .collect();
         // the others only ask for a moment to get ready
-        (word(3) == "block" && !what.is_empty()).then(|| Awake {
+        (["block", "block-weak"].contains(&&word(3)[..]) && !what.is_empty()).then(|| Awake {
             who: word(1),
             why: word(2),
             what: what.join(", "),
@@ -136,16 +136,19 @@ mod tests {
     fn what_keeps_it_awake() {
         let home = Home::new();
         home.pc.put("/run/systemd/system/x", "");
-        let said = r#"{"type":"a(ssssuu)","data":[[["sleep","NetworkManager","turns off networks","delay",0,131],["sleep:idle","Player","plays a film","block",1000,55],["handle-power-key","Desk","handles it","block",1000,9]]]}"#;
+        let said = r#"{"type":"a(ssssuu)","data":[[["sleep","NetworkManager","turns off networks","delay",0,131],["sleep:idle","Player","plays a film","block",1000,55],["handle-power-key","Desk","handles it","block",1000,9],["sleep","Copier","copies","block-weak",1000,77]]]}"#;
         let pc = home.pc.clone().programs(&[("busctl", 0, said)]);
         assert_eq!(
             awake(&pc),
-            Some(vec![Awake {
-                who: "Player".into(),
-                why: "plays a film".into(),
-                what: "sleep, sleep and the screen turning off by themselves".into(),
-                pid: 55
-            }])
+            Some(vec![
+                Awake {
+                    who: "Player".into(),
+                    why: "plays a film".into(),
+                    what: "sleep, sleep and the screen turning off by themselves".into(),
+                    pid: 55
+                },
+                Awake { who: "Copier".into(), why: "copies".into(), what: "sleep".into(), pid: 77 }
+            ])
         );
         assert_eq!(awake(&home.pc.clone().programs(&[("busctl", 1, "")])), None);
     }

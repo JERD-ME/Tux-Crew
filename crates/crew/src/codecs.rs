@@ -158,6 +158,11 @@ pub fn collection_of(source: &sources::Source) -> Option<Collection> {
     }
 }
 
+/// The one to use where the same collection is set up twice.
+fn best(found: &[sources::Source]) -> Option<&sources::Source> {
+    found.iter().max_by_key(|s| (s.on, is_remote(&s.id)))
+}
+
 /// The packages of the system.
 fn system_codecs(pc: &Pc, system: &System) -> Report {
     let title = tr!("Video codecs");
@@ -192,17 +197,17 @@ fn system_codecs(pc: &Pc, system: &System) -> Report {
     });
     let fix = match &source {
         None => Some(install(&all, None, title_of(), restart)),
-        Some((collection, found)) => match (found.iter().find(|s| s.on), found.first()) {
+        Some((collection, found)) => match best(found) {
             // the admin helper has no word for a name such as "Packman Repository"
-            (Some(on), _) if *collection == Collection::Packman && !is_remote(&on.id) => None,
-            (Some(on), _) => {
+            Some(on) if on.on && *collection == Collection::Packman && !is_remote(&on.id) => None,
+            Some(on) if on.on => {
                 let from = (*collection == Collection::Packman).then_some(&on.id[..]);
                 let about = tr!("They come from {name}.", name = name_of(*collection));
                 // all in one go, unless only a part of them is there
                 let names = if from.is_some() { &lacks.main } else { &all };
                 Some(install(names, from, title_of(), format!("{about} {restart}")))
             }
-            (None, Some(off)) => off.switch.as_ref().map(|switch| Fix {
+            Some(off) => off.switch.as_ref().map(|switch| Fix {
                 record: "tool".into(),
                 ..Fix::admin(
                     switch,
@@ -210,15 +215,28 @@ fn system_codecs(pc: &Pc, system: &System) -> Report {
                     tr!("The codecs come from there. It is set up, but turned off."),
                 )
             }),
-            (None, None) => set_up(pc, *collection),
+            None => set_up(pc, *collection),
         },
     };
-    let by_hand = source.as_ref().filter(|_| fix.is_none()).map(|(collection, _)| {
-        tr!(
-            "They come from {name}, which has to be set up by hand on this system. How that is done: {address}",
-            name = name_of(*collection),
-            address = "https://rpmfusion.org/Configuration"
-        )
+    let by_hand = source.as_ref().filter(|_| fix.is_none()).map(|(collection, found)| match (collection, best(found)) {
+        (Collection::Packman, Some(odd)) => {
+            tr!(
+                "They come from {name}. It is set up here with the name \"{id}\", which this app can't use. Give it another one: {command}",
+                name = name_of(*collection),
+                id = odd.id,
+                command = format!("sudo zypper renamerepo \"{}\" packman", odd.id)
+            )
+        }
+        _ => {
+            tr!(
+                "They come from {name}, which has to be set up by hand on this system. How that is done: {address}",
+                name = name_of(*collection),
+                address = match collection {
+                    Collection::Packman => "https://en.opensuse.org/Additional_package_repositories",
+                    Collection::FusionFree | Collection::FusionNonfree => "https://rpmfusion.org/Configuration",
+                }
+            )
+        }
     });
     lines.extend(by_hand);
     let missing = trn!("{n} package is missing", "{n} packages are missing", all.len() - empty);
@@ -415,6 +433,40 @@ mod tests {
         pc.put("/etc/zypp/repos.d/p.repo", repo);
         let fix = system_codecs(&pc, &on(Pm::Zypper)).fix.unwrap();
         assert_eq!(verbless(&fix.id), "from=Packman_1 ffmpeg libavcodec62");
+        // under a name that the app can't use, on or off
+        let odd = repo.replace("Packman_1", "Packman Repository");
+        for text in [odd.clone(), odd.replace("enabled=1", "enabled=0")] {
+            pc.put("/etc/zypp/repos.d/p.repo", text);
+            let report = system_codecs(&pc, &on(Pm::Zypper));
+            assert!(report.fix.is_none());
+            assert!(
+                report.details.ends_with(
+                    "They come from Packman. It is set up here with the name \"Packman Repository\", which this app can't use. Give it another one: sudo zypper renamerepo \"Packman Repository\" packman"
+                ),
+                "{}",
+                report.details
+            );
+        }
+        // a second one with a name that works
+        pc.put("/etc/zypp/repos.d/q.repo", repo);
+        assert_eq!(verbless(&system_codecs(&pc, &on(Pm::Zypper)).fix.unwrap().id), "from=Packman_1 ffmpeg libavcodec62");
+        // which is off, like the other one
+        pc.put("/etc/zypp/repos.d/q.repo", repo.replace("enabled=1", "enabled=0"));
+        assert_eq!(system_codecs(&pc, &on(Pm::Zypper)).fix.unwrap().id, "source zypper on Packman_1");
+        // the hint is about the one that is on
+        pc.put("/etc/zypp/repos.d/p.repo", repo.replace("enabled=1", "enabled=0"));
+        pc.put("/etc/zypp/repos.d/q.repo", &odd);
+        let report = system_codecs(&pc, &on(Pm::Zypper));
+        assert!(report.fix.is_none() && report.details.contains("with the name \"Packman Repository\""), "{}", report.details);
+        pc.put("/etc/zypp/repos.d/p.repo", &odd);
+        pc.put("/etc/zypp/repos.d/q.repo", repo);
+        // SLES, where the app knows no way
+        for name in ["p", "q"] {
+            std::fs::remove_file(pc.path(format!("/etc/zypp/repos.d/{name}.repo"))).unwrap();
+        }
+        pc.put("/etc/os-release", "ID=\"sles\"\nVERSION_ID=\"16.0\"\n");
+        let report = system_codecs(&pc, &on(Pm::Zypper));
+        assert!(report.fix.is_none() && report.details.ends_with("https://en.opensuse.org/Additional_package_repositories"), "{}", report.details);
     }
 
     #[test]

@@ -12,7 +12,7 @@ use crate::odd;
 use crate::pc::Pc;
 use crate::text::clean_line;
 use crate::tr;
-use crate::units::{is_vital, never_start};
+use crate::units::{is_vital, never_enable, never_start};
 use crate::{names, units};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -128,7 +128,7 @@ pub fn harmless(pc: &Pc, name: &str) -> Option<String> {
 }
 
 /// Units that this app makes itself: they are changed on the Schedule page.
-fn ours(unit: &str) -> bool {
+pub(crate) fn ours(unit: &str) -> bool {
     [names::ID, names::OTHER_ID].iter().any(|id| unit.strip_prefix(id).is_some_and(|rest| rest.starts_with('-')))
 }
 
@@ -451,7 +451,7 @@ pub fn refuse(pc: &Pc, service: &Service, what: Do) -> Option<String> {
     if any(is_vital) || service.mine && what == Do::Restart && is_desktop(name) {
         return Some(tr!("{name} holds the system or your session together. Changing it can sign you out or stop the PC from working.", name));
     }
-    if matches!(what, Do::Start | Do::Enable) && any(never_start) {
+    if what == Do::Start && any(never_start) || what == Do::Enable && any(never_enable) {
         return Some(tr!("{name} can end your session, or open the PC for others. It isn't meant to be started by hand.", name));
     }
     let inside = || pc.read("/proc/self/cgroup").is_some_and(|text| text.contains(&format!("/{}", service.unit)));
@@ -497,6 +497,11 @@ pub fn is_desktop(name: &str) -> bool {
 pub fn warning(service: &Service, what: Do) -> Option<String> {
     let (name, mut found) = (service.name(), vec![]);
     if matches!(what, Do::Start | Do::Enable) {
+        if FIREWALL.contains(&name) {
+            found.push(tr!(
+                "Two firewalls get in each other's way, and one can take away the rules of the other. The page Firewall shows which one is at work."
+            ));
+        }
         if REMOTE.is_match(name) {
             found.push(tr!("With this running, others in the same network can try to sign in to this PC or reach its files."));
         }
@@ -541,7 +546,11 @@ pub fn settle(pc: &Pc, unit: &str, mine: bool, name: &str, what: Do) -> String {
             return tr!("{name} {done}, but it failed at once. {why}", name, done, why = now.why(pc).unwrap_or_default());
         }
         if !waits && !now.moving() {
-            return if now.active == "inactive" { tr!("{name} {done}, and it has ended by itself.", name, done) } else { format!("{name} {done}.") };
+            if now.active != "inactive" {
+                return format!("{name} {done}.");
+            }
+            // one that never began, because of a condition or of another service, looks the same
+            return tr!("{name} isn't running now: it was done at once, or something that it needs isn't there.", name);
         }
         if pc.steady() >= end {
             return tr!("{name} is at work now. The list shows when it is done.", name);
@@ -917,7 +926,12 @@ mod tests {
             "nvidia-suspend.service",
         ] {
             assert!(refuse(&pc, &service(unit, "inactive", &[]), Do::Start).is_some(), "{unit}");
-            assert!(refuse(&pc, &service(unit, "inactive", &[OFF]), Do::Enable).is_some(), "{unit}");
+        }
+        for (unit, refused) in [("emergency.service", true), ("debug-shell.service", true), ("nvidia-suspend.service", false)] {
+            assert_eq!(refuse(&pc, &service(unit, "inactive", &[OFF]), Do::Enable).is_some(), refused, "{unit}");
+        }
+        for unit in ["debug-shell.service", "nvidia-suspend.service"] {
+            assert_eq!(refuse(&pc, &service(unit, "active", &[]), Do::Disable), None, "{unit}");
         }
         assert!(
             warning(&service("update.service", "inactive", &[("SuccessAction", "reboot")]), Do::Start).unwrap().contains("turns off or restarts")
@@ -969,6 +983,9 @@ mod tests {
         }
         assert_eq!(warning(&service("cups.service", "active", &[]), Do::Stop), None);
         assert!(warning(&service("sshd.service", "inactive", &[]), Do::Start).unwrap().contains("network"));
+        for what in [Do::Start, Do::Enable] {
+            assert!(warning(&service("nftables.service", "inactive", &[]), what).unwrap().contains("Two firewalls"));
+        }
         assert!(warning(&service("x.service", "active", &[("TriggeredBy", "x.socket")]), Do::Stop).unwrap().contains("x.socket"));
     }
 
@@ -1019,9 +1036,11 @@ mod tests {
 
     #[test]
     fn one_that_fails_right_after_its_start() {
-        for (active, sub, words) in
-            [("failed", "failed", "failed at once. It ended with error code 7"), ("inactive", "dead", "ended"), ("active", "running", "was started.")]
-        {
+        for (active, sub, words) in [
+            ("failed", "failed", "failed at once. It ended with error code 7"),
+            ("inactive", "dead", "isn't running now: it was done at once, or"),
+            ("active", "running", "was started."),
+        ] {
             let (pc, ..) = answering(move |_| (0, block("x.service", active, sub, &[("Result", "exit-code"), ("ExecMainStatus", "7")])));
             let said = acted(&pc, Do::Start, &service("x.service", "inactive", &[])).0;
             assert!(said.contains(words), "{said}");

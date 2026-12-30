@@ -141,3 +141,26 @@ fn a_file_that_is_something_else() {
     rig.press("Open");
     rig.until_sees("The list couldn't be opened: this isn't a list of apps that this app has saved");
 }
+
+/// Whoever says yes to a source says yes to its address. And ten apps from one source need the same warning only once.
+#[test]
+fn what_is_asked_before_the_steps() {
+    use crew::step::Fix;
+    use std::collections::BTreeMap;
+    use tux_crew::output::Part;
+    let folder = tempfile::tempdir().unwrap();
+    let pc = Pc::pretend(folder.path());
+    let step =
+        |id: &str, note: &str, confirm: &str| Fix { confirm: confirm.into(), lost: "Gone.".into(), ..Fix::admin(id, format!("Title of {id}"), note) };
+    let fixes = [
+        step("flatpak-remote one", "https://example.org/one.flatpakrepo", ""),
+        step("flatpak-install one a", "a note", "Nobody has checked it."),
+        Fix { lost: "Gone for good.".into(), ..step("flatpak-install two b", "", "Another one.") },
+        step("flatpak-install one c", "", "Nobody has checked it."),
+    ];
+    let ask = tux_crew::run::what_happens(&pc, &fixes.iter().collect::<Vec<_>>(), &BTreeMap::new());
+    let warned: Vec<&str> = ask.parts.iter().filter_map(|part| if let Part::Warn(text) = part { Some(&text[..]) } else { None }).collect();
+    assert_eq!(warned, ["Nobody has checked it.", "Another one.", "Gone.", "Gone for good."]);
+    let all = format!("{:?}", ask.parts);
+    assert!(all.contains("https://example.org/one.flatpakrepo") && !all.contains("a note"), "{all}");
+}

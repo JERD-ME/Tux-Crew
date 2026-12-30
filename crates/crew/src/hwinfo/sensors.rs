@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::*;
+use crate::loads::STALE;
 use crate::{nvml, tr};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -93,10 +94,12 @@ impl Sensors {
         self.cards.close();
     }
 
-    /// How much a counter grew each second. None the first time, and when it began again.
-    fn rate(&mut self, key: String, total: f64, now: f64) -> Option<f64> {
+    /// How much a counter grew each second. None the first time, after a break, and when it began again. Each has its own time, as in the Task
+    /// Manager: what comes before it can take long.
+    fn rate(&mut self, pc: &Pc, key: String, total: f64) -> Option<f64> {
+        let now = pc.steady();
         let (when, last) = self.counted.insert(key, (now, total))?;
-        (now > when && total >= last).then(|| (total - last) / (now - when))
+        (now > when && now - when <= STALE && total >= last).then(|| (total - last) / (now - when))
     }
 
     /// A hard disk that is asked every two seconds never rests.
@@ -112,12 +115,11 @@ impl Sensors {
 
     /// power asks the admin helper for the processor's energy meter, which only root may read.
     pub fn read(&mut self, pc: &Pc, power: Option<&mut dyn FnMut() -> Vec<String>>) -> Vec<Sensor> {
-        let now = pc.steady();
         let mut found = self.processor(pc);
         found.extend(self.chips(pc));
         found.extend(self.nvidia(pc));
-        found.extend(self.traffic(pc, now));
-        found.extend(self.energy(&power.map(|ask| ask()).unwrap_or_default(), now));
+        found.extend(self.traffic(pc));
+        found.extend(self.energy(pc, &power.map(|ask| ask()).unwrap_or_default()));
 
         // Two chips can use the same name for different things
         let mut names: HashMap<(String, String), usize> = HashMap::new();
@@ -139,7 +141,7 @@ impl Sensors {
         found
     }
 
-    fn energy(&mut self, lines: &[String], now: f64) -> Vec<Sensor> {
+    fn energy(&mut self, pc: &Pc, lines: &[String]) -> Vec<Sensor> {
         let mut out = vec![];
         let mut used: BTreeMap<&str, usize> = BTreeMap::new();
         for line in lines {
@@ -147,7 +149,7 @@ impl Sensors {
             let n = used.entry(name).or_default(); // with two processors, "dram" is there twice
             let key = format!("energy {name} {n}");
             *n += 1;
-            let Some(watts) = joules.parse::<u64>().ok().and_then(|j| self.rate(key, j as f64 / 1e6, now)) else { continue };
+            let Some(watts) = joules.parse::<u64>().ok().and_then(|j| self.rate(pc, key, j as f64 / 1e6)) else { continue };
             let title = if name.starts_with("package") { word!("Power (whole chip)").into() } else { format!("Power ({name})") };
             out.push(Sensor::new("Processor", title, watts, "W"));
         }
@@ -287,13 +289,13 @@ impl Sensors {
         out
     }
 
-    fn traffic(&mut self, pc: &Pc, now: f64) -> Vec<Sensor> {
+    fn traffic(&mut self, pc: &Pc) -> Vec<Sensor> {
         let mut out = vec![];
         for (disk, name) in drive_names(pc) {
             let stat = text(&pc.path("/sys/block").join(&disk).join("stat"));
             let t: Vec<f64> = stat.split_whitespace().map_while(|n| n.parse().ok()).collect();
             for (title, at) in [("Reading", 2), ("Writing", 6)] {
-                let rate = t.get(at).and_then(|n| self.rate(format!("{disk} {at}"), n * 512.0 / 1e6, now));
+                let rate = t.get(at).and_then(|n| self.rate(pc, format!("{disk} {at}"), n * 512.0 / 1e6));
                 out.extend(rate.map(|r| Sensor::new(&name, title, r, "MB/s")));
             }
         }
@@ -305,7 +307,7 @@ impl Sensors {
             let card = name_of(&n);
             for (title, key) in [("Receiving", "rx_bytes"), ("Sending", "tx_bytes")] {
                 let total = number(&n.join("statistics").join(key)).unwrap_or(0) as f64 / 1e6;
-                let rate = self.rate(format!("{card} {key}"), total, now);
+                let rate = self.rate(pc, format!("{card} {key}"), total);
                 out.extend(rate.map(|r| Sensor::new(format!("Network ({card})"), title, r, "MB/s")));
             }
         }

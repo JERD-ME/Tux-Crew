@@ -1518,9 +1518,13 @@ impl Look<'_> {
         if all.len() > 1 {
             tool = tool.note(tr!("Of your {n} backups, this is about the one that needs it most: {name}.", n = all.len(), name = worst.name));
         }
+        let ended = |how: fn(&copies::Last) -> bool| all.iter().any(|b| b.last.as_ref().is_some_and(how));
+        if ended(|last| last.partly) {
+            tool = tool.note(tr!("Some files couldn't be saved in its last run. Run the backup on the page Backups to see which."));
+        }
         Some(Tool {
             last: worst.good.map_or(Last::Never, Last::At),
-            failed: all.iter().any(|b| b.last.as_ref().is_some_and(|last| !last.worked)),
+            failed: ended(|last| !last.worked && !last.partly),
             near: self.all_near(all.iter().map(place)),
             home: Some(all.iter().any(|b| home.starts_with(self.pc.shown(&b.from)) || self.pc.shown(&b.from).starts_with(home))),
             ..tool
@@ -2696,11 +2700,13 @@ mod tests {
         put(&pc, one.clone()).unwrap();
         made.expect(Mark::Info, &["Tux Crew is set up, but has never finished a backup"]);
         let now = pc.now();
-        let done = Backup { good: Some(now), last: Some(Run { at: now, worked: true }), ..one.clone() };
+        let done = Backup { good: Some(now), last: Some(Run { at: now, worked: true, partly: false }), ..one.clone() };
         put(&pc, done.clone()).unwrap();
         made.expect(Mark::Ok, &["Tux Crew is set up, last run today"]);
-        put(&pc, Backup { last: Some(Run { at: now, worked: false }), ..done.clone() }).unwrap();
+        put(&pc, Backup { last: Some(Run { at: now, worked: false, partly: false }), ..done.clone() }).unwrap();
         made.expect(Mark::Info, &["The last run of Tux Crew ended with an error"]);
+        put(&pc, Backup { last: Some(Run { at: now, worked: false, partly: true }), ..done.clone() }).unwrap();
+        made.expect(Mark::Ok, &["Tux Crew is set up, last run today", "Some files couldn't be saved in its last run."]);
         put(&pc, Backup { to: Place::Folder(pc.path("/srv")), ..done.clone() }).unwrap();
         made.expect(Mark::Info, &["seems to keep its copies on the same disk"]);
         // a list that can't be read isn't the same as no backup

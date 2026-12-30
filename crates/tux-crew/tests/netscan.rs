@@ -184,7 +184,7 @@ fn a_port_and_waiting_for_others() {
     assert!(rig.warned("Everybody who reaches this PC can connect while this runs."));
     rig.picture("netscan6");
     rig.answer("y");
-    assert_eq!(last(&mut rig, &did), "ncat -v -k -l 5000");
+    assert_eq!(last(&mut rig, &did), "ncat -v -l -k 5000");
     assert!(rig.output().contains("Ncat: Connection from 192.168.1.5:40112.\nhello"), "{}", rig.output());
 }
 

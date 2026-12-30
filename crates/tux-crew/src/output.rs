@@ -15,6 +15,8 @@ use crate::look::{Look, worn};
 
 /// Lines that are kept. The oldest go.
 pub const MOST: usize = 20_000;
+/// And of their bytes, for lines that are very long.
+const BYTES: usize = 20_000_000;
 
 /// Lines that stand out, or belong to a summary.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -196,12 +198,17 @@ impl Output {
         self.lines.push(Line { text, kind });
     }
 
-    fn cut(&mut self, most: usize) {
-        if self.lines.len() > most {
-            let too_many = self.lines.len() - most;
-            self.lines.drain(..too_many);
-            self.gone += too_many;
-        }
+    /// last: so many lines stay in any case.
+    fn cut(&mut self, last: usize) {
+        let mut bytes = 0;
+        let fits = |line: &&Line| {
+            bytes += line.text.len();
+            bytes <= BYTES
+        };
+        let stay = self.lines.iter().rev().take(MOST).take_while(fits).count().max(last);
+        let too_many = self.lines.len().saturating_sub(stay);
+        self.lines.drain(..too_many);
+        self.gone += too_many;
     }
 
     /// A line from the app, about the running job if there is one.
@@ -217,7 +224,7 @@ impl Output {
                 for line in lines_of(text) {
                     self.put(line, Kind::Plain);
                 }
-                self.cut(MOST);
+                self.cut(1);
             }
         }
     }
@@ -234,7 +241,7 @@ impl Output {
             }
             self.put(text, if kind == Kind::Mark { Kind::Plain } else { kind });
         }
-        self.cut(MOST);
+        self.cut(1);
     }
 
     /// Shows what changed on the steps' screen.
@@ -250,7 +257,7 @@ impl Output {
             };
             self.put(line, kind);
         }
-        self.cut(MOST);
+        self.cut(1);
     }
 
     pub fn open_screen(&mut self) -> Arc<Screen> {
@@ -309,7 +316,7 @@ impl Output {
         self.go_to = Some(first);
         let count = rows.len();
         self.lines.extend(rows);
-        self.cut(MOST.max(count + 1000)); // a list has to be there from its first line
+        self.cut(count + 1000); // a list has to be there from its first line
         self.asked = Some(Asked { title: title.into(), parts: parts.to_vec(), first, end: self.end(), wide });
     }
 
@@ -348,7 +355,7 @@ impl Output {
                     };
                     self.put(text, kind);
                 }
-                self.cut(MOST);
+                self.cut(1);
                 self.summary = Some((run.clone(), first, self.end()));
                 first
             }
@@ -704,6 +711,8 @@ mod tests {
             out.append(&n.to_string());
         }
         assert_eq!((out.lines().len(), out.lines()[0].text.as_str(), out.gone), (MOST, "5", 5));
+        (0..30).for_each(|_| out.append(&"x".repeat(1_000_000)));
+        assert_eq!((out.lines().len(), out.gone), (20, MOST + 5 + 30 - 20));
         let list = "  x\n".repeat(MOST + 10);
         out.print("LIST", &[list.into()]);
         assert!(out.lines().iter().any(|l| l.text == "LIST")); // however long it is

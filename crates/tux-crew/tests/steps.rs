@@ -520,7 +520,7 @@ fn closing_during_a_step_is_asked_about() {
     assert!(rig.app().left && rig.app().may_close());
     let runs = history::runs(&rig.pc);
     assert_eq!(runs.len(), 1);
-    assert_eq!(runs[0].headline, "The window was closed during this run.");
+    assert_eq!((&runs[0].headline[..], &runs[0].attention[..]), ("The window was closed during this run.", &[runs[0].headline.clone()][..]));
     assert!(runs[0].text.contains("CLOSED   Trim: it finishes in the background."), "{}", runs[0].text);
     rig.helper.go_on();
 }
@@ -564,6 +564,31 @@ fn a_question_that_cant_wait_takes_no_answer_for_a_while() {
     rig.frames(25);
     rig.answer("y");
     assert!(rig.output().contains("heard false") && rig.output().contains("the other heard true"), "{}", rig.output());
+}
+
+/// The list of the packages is long, and the size stands behind it.
+#[test]
+fn a_long_list_before_the_size_of_the_download() {
+    let mut rig = rig();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = Mutex::new(wait);
+    let work = job(move |_, emit| {
+        let _ = wait.lock().unwrap().recv();
+        (0..5000).for_each(|n| emit.line(&format!(" demo-{n} x86_64 1.0-1 updates 1.0 MiB")));
+        emit.line("Total size of inbound packages is 1 GiB. Need to download 1 GiB.");
+        let _ = wait.lock().unwrap().recv();
+        0
+    });
+    fill(&mut rig, vec![Fix::own("upgrade", "Install updates", "", work)]);
+    rig.press("Apply…");
+    rig.asks("Apply these changes?");
+    rig.answer("y");
+    rig.until("the step runs", |app| app.bridge.job.as_ref().is_some_and(|job| job.changing));
+    rig.app().bridge.set_phase("download");
+    go.send(()).unwrap();
+    rig.until("the size is known", |app| app.bridge.job.as_ref().is_some_and(|job| job.download.as_ref().is_some_and(|d| d.total == 1 << 30)));
+    go.send(()).unwrap();
+    rig.idle();
 }
 
 #[test]
@@ -669,7 +694,8 @@ fn what_the_window_takes_along_is_written_down() {
     let words = "If you close now, it is stopped. Start it again later, and it goes on from there.";
     assert!(rig.output().contains(words), "{}", rig.output());
     rig.answer("y");
-    assert_eq!(history::runs(&rig.pc)[0].headline, "Copy the drive: the window was closed, and it was stopped.");
+    let run = history::runs(&rig.pc).remove(0);
+    assert_eq!((&run.headline[..], run.attention.len()), ("Copy the drive: the window was closed, and it was stopped.", 1));
     rig.helper.go_on();
 }
 

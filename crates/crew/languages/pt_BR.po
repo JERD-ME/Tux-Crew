@@ -410,6 +410,10 @@ msgid "Of your {n} backups, this is about the one that needs it most: {name}."
 msgstr "Dos seus {n} backups, este é o que mais precisa de atenção: {name}."
 
 #: backups.rs
+msgid "Some files couldn't be saved in its last run. Run the backup on the page Backups to see which."
+msgstr "Alguns arquivos não puderam ser salvos na última execução. Execute o backup na página Backups para ver quais."
+
+#: backups.rs
 msgid "today"
 msgstr "hoje"
 
@@ -632,6 +636,10 @@ msgstr "O dispositivo recusou ou não respondeu. Coloque-o de novo em modo de pa
 #: bluetooth.rs
 msgid "The device didn't answer in time."
 msgstr "O dispositivo não respondeu a tempo."
+
+#: bluetooth.rs
+msgid "{name} is paired, but this PC may ask each time before it connects."
+msgstr "{name} está pareado, mas este PC pode perguntar toda vez antes de ele se conectar."
 
 #: bluetooth.rs
 msgid "{name} is paired. From now on it connects by itself when it is on."
@@ -1506,12 +1514,12 @@ msgid "Couldn't change {path}, so it stays as it was: {e}"
 msgstr "Não foi possível alterar {path}, por isso ficou como estava: {e}"
 
 #: clipboard.rs
-msgid "{name} isn't running."
-msgstr "{name} não está em execução."
-
-#: clipboard.rs
 msgid "{name} doesn't answer any more, so it isn't known whether its history is empty."
 msgstr "{name} não responde mais, então não se sabe se o histórico dele está vazio."
+
+#: clipboard.rs
+msgid "{name} isn't running."
+msgstr "{name} não está em execução."
 
 #: clipboard.rs
 msgid "{name} couldn't be cleared."
@@ -1544,6 +1552,10 @@ msgstr "Isto é sobre a primeira aba de {name}. O que está nas outras abas fica
 #: clipboard.rs
 msgid "The history has changed since you looked, so nothing was deleted. Show it again, and choose the entry there."
 msgstr "O histórico mudou desde que você olhou, então nada foi excluído. Mostre-o de novo e escolha a entrada ali."
+
+#: clipboard.rs
+msgid "{name} doesn't answer, so nothing was deleted."
+msgstr "{name} não responde, então nada foi apagado."
 
 #: clipboard.rs
 msgid "The entry is gone."
@@ -1636,6 +1648,10 @@ msgstr "Ativar {name}"
 #: codecs.rs
 msgid "The codecs come from there. It is set up, but turned off."
 msgstr "Os codecs vêm de lá. Está configurado, mas desativado."
+
+#: codecs.rs
+msgid "They come from {name}. It is set up here with the name \"{id}\", which this app can't use. Give it another one: {command}"
+msgstr "Eles vêm de {name}. Aqui ele está configurado com o nome \"{id}\", que este app não consegue usar. Dê outro nome: {command}"
 
 #: codecs.rs
 msgid "They come from {name}, which has to be set up by hand on this system. How that is done: {address}"
@@ -2246,6 +2262,10 @@ msgid "The drive that belongs into {places} isn't mounted, so its files only see
 msgstr "A unidade que fica em {places} não está montada, então os arquivos dela só parecem excluídos."
 
 #: copies.rs
+msgid "Nothing of this backup is there any more. Is the drive of the other computer connected?"
+msgstr "Não há mais nada deste backup. A unidade do outro computador está conectada?"
+
+#: copies.rs
 msgid "That is more than half of the backup. Look whether the folder is still what you think it is."
 msgstr "Isso é mais da metade do backup. Confira se a pasta ainda é o que você pensa."
 
@@ -2288,12 +2308,20 @@ msgid "That is more than half of the backup, so it waits for you. Start it on th
 msgstr "Isso é mais da metade do backup, então ele espera por você. Inicie-o na página Backups se estiver certo."
 
 #: copies.rs
-msgid "More files are gone here than the question said, so some of them are still in the copy. Start it again to see them."
-msgstr "Faltam aqui mais arquivos do que a pergunta dizia, então alguns ainda estão na cópia. Inicie-a de novo para vê-los."
+msgid "More files are gone here than at the comparison, so some of them are still in the copy. Start it again to see them."
+msgstr "Aqui sumiram mais arquivos do que na comparação, então alguns deles ainda estão na cópia. Inicie-a de novo para vê-los."
 
 #: copies.rs
 msgid "Some files couldn't be saved. The output says which."
 msgstr "Alguns arquivos não puderam ser salvos. A saída diz quais."
+
+#: copies.rs
+msgid "The drive that belongs into {places} isn't mounted any more, so nothing was copied. Start it again when it is there."
+msgstr "A unidade que fica em {places} não está mais montada, então nada foi copiado. Comece de novo quando ela estiver lá."
+
+#: copies.rs
+msgid "Files couldn't be written there. The output says why."
+msgstr "Não foi possível gravar arquivos ali. A saída diz por quê."
 
 #: copies.rs
 msgid "It couldn't be compared before the question, so it waits for you."
@@ -3436,6 +3464,14 @@ msgid "This folder belongs to a program, which needs each of its files where it 
 msgstr "Esta pasta é de um programa, que precisa de cada um dos seus arquivos onde está. Não há nada para procurar aqui."
 
 #: duplicates.rs
+msgid "It isn't known which files are copies of your backups, so nothing is looked for: {why}"
+msgstr "Não se sabe quais arquivos são cópias dos seus backups, então nada é procurado: {why}"
+
+#: duplicates.rs
+msgid "This is the copy of a backup. Each file in it is wanted, so nothing is looked for."
+msgstr "Esta é a cópia de um backup. Cada arquivo nela está ali de propósito, então nada é procurado."
+
+#: duplicates.rs
 msgid "it isn't what it was in the list any more"
 msgstr "não é mais o que era na lista"
 
@@ -3822,6 +3858,10 @@ msgid "Write one rule as nft knows it, for example: {example}"
 msgstr "Escreva uma regra do jeito que o nft conhece, por exemplo: {example}"
 
 #: change.rs
+msgid "Rules of nftables are at work that nothing on this page has loaded, and they keep things out: {names}. A firewall that you turn on here comes on top of them."
+msgstr "Há regras do nftables em vigor que nada nesta página carregou, e elas bloqueiam coisas: {names}. Um firewall que você ligar aqui se soma a elas."
+
+#: change.rs
 msgid "No rule keeps out what comes in over {name}, so there everything still gets through."
 msgstr "Nenhuma regra barra o que chega por {name}, então por ali tudo continua passando."
 
@@ -3856,6 +3896,10 @@ msgstr "Neste PC nada carrega regras para {name} na inicialização, então elas
 #: change.rs
 msgid "These rules name {name} with \"iif\" or \"oif\". That only works while the network card is there, and the rules are loaded before the network is: if it is missing then, none of them are. Write \"iifname\" or \"oifname\" in its place."
 msgstr "Estas regras citam {name} com \"iif\" ou \"oif\". Isso só funciona enquanto a placa de rede está lá, e as regras são carregadas antes da rede: se ela faltar nesse momento, nenhuma é carregada. Escreva \"iifname\" ou \"oifname\" no lugar."
+
+#: change.rs
+msgid "The table {name} is in your file, but iptables or another program uses it, too. So this page leaves it as it is at work, and what it keeps out stays out."
+msgstr "A tabela {name} está no seu arquivo, mas o iptables ou outro programa também a usa. Por isso esta página a deixa como está em vigor, e o que ela bloqueia continua bloqueado."
 
 #: change.rs
 msgid "One of your rules looks into the set {name}. iptables doesn't save sets: if nothing else makes this one at the start of the PC, none of the rules in the file are loaded."
@@ -4110,8 +4154,8 @@ msgid "Clear the package download cache"
 msgstr "Limpar o cache de pacotes baixados"
 
 #: fixes.rs
-msgid "{size}This can't be undone"
-msgstr "{size}Não dá para desfazer"
+msgid "{size}They go in whole files, so some newer messages can go with them. This can't be undone"
+msgstr "{size}Elas vão em arquivos inteiros, então algumas mensagens mais novas podem ir junto. Não dá para desfazer"
 
 #: fixes.rs
 msgid "Delete system logs older than 4 weeks"
@@ -6498,8 +6542,8 @@ msgid "Type the new value first: numbers or words, without special letters."
 msgstr "Digite primeiro o novo valor: números ou palavras, sem caracteres especiais."
 
 #: kernelset.rs
-msgid "The kernel doesn't take 0 for this one. Change {name} instead, and this one becomes 0 by itself."
-msgstr "O kernel não aceita 0 para esta configuração. Altere {name} em vez dela, e esta passa a 0 sozinha."
+msgid "0 means that {name} counts. Change that one instead, and this one becomes 0 by itself."
+msgstr "0 significa que vale {name}. Mude esse no lugar deste, e este vira 0 sozinho."
 
 #: kernelset.rs
 msgid "It is {value} now."
@@ -6548,18 +6592,6 @@ msgstr "Este kernel não tem isso, então só a linha dela é tirada do arquivo.
 #: kernelset.rs
 msgid "It is {now} now, and was {before} before it was changed here."
 msgstr "Agora é {now}, e era {before} antes de ser alterado aqui."
-
-#: leaks.rs
-msgid "The service answered with the error {code}. Try again later."
-msgstr "O serviço respondeu com o erro {code}. Tente mais tarde."
-
-#: leaks.rs
-msgid "The service couldn't be reached. Is this PC online?"
-msgstr "Não foi possível acessar o serviço. Este PC está conectado à internet?"
-
-#: leaks.rs
-msgid "The service gave an answer that makes no sense. Try again later."
-msgstr "O serviço deu uma resposta que não faz sentido. Tente mais tarde."
 
 #: leftovers.rs
 msgid "{file} couldn't be read"
@@ -6744,6 +6776,10 @@ msgstr "Não foi possível verificar se a saída, {address}, responde, porque o 
 #: links.rs
 msgid "It isn't connected now, so this couldn't be tried out."
 msgstr "Não está conectado agora, então não foi possível testar isto."
+
+#: links.rs
+msgid "It is set up, but not all of the rest worked: it may not connect by itself, or an old connection is still in the list."
+msgstr "Está configurado, mas nem todo o resto funcionou: talvez não se conecte sozinho, ou uma conexão antiga ainda está na lista."
 
 #: links.rs
 msgid "Everything is again as it was."
@@ -6978,7 +7014,7 @@ msgid "Fastest thread"
 msgstr "Thread mais rápido"
 
 #: loads.rs
-msgid "needs the password, see System Info"
+msgid "needs the password, see System info"
 msgstr "precisa da senha, veja Info do sistema"
 
 #: loads.rs
@@ -7314,6 +7350,10 @@ msgid "The system log takes {space} now."
 msgstr "O registro do sistema ocupa {space} agora."
 
 #: logs.rs
+msgid "The log goes in whole files: newer messages that are in one file with old ones go, too. The file that is written to now stays."
+msgstr "O registro vai em arquivos inteiros: mensagens mais novas que estão no mesmo arquivo que as antigas também vão. O arquivo em que se grava agora fica."
+
+#: logs.rs
 msgid "Old text logs in /var/log that the system has put away go, too. The ones that are still written to stay, and so do wtmp and btmp, the lists of who signed in."
 msgstr "Os registros de texto antigos em /var/log que o sistema já arquivou também são excluídos. Os que ainda estão sendo gravados ficam, assim como wtmp e btmp, as listas de quem fez login."
 
@@ -7462,6 +7502,10 @@ msgstr "O chip está desbloqueado."
 #: modem.rs
 msgid "Mobile internet"
 msgstr "Internet móvel"
+
+#: modem.rs
+msgid "It is connected, but the old connection is still in the list, too, or the new one doesn't connect by itself."
+msgstr "Está conectado, mas a conexão antiga também continua na lista, ou a nova não se conecta sozinha."
 
 #: modem.rs
 msgid "The new connection couldn't be taken away again. Look at the list on the page “Connections”."
@@ -7686,6 +7730,10 @@ msgstr "Ele não responde"
 #: netcheck.rs
 msgid "Internet connection"
 msgstr "Conexão com a internet"
+
+#: netcheck.rs
+msgid "Only IPv6 works here."
+msgstr "Aqui só o IPv6 funciona."
 
 #: netcheck.rs
 msgid "It works: {words}"
@@ -7928,8 +7976,12 @@ msgid "This isn't in your own network. Only connect to what is meant for you or 
 msgstr "Isto não está na sua própria rede. Conecte-se só ao que é para você ou para todos, ou cujo dono concordou: outros podem ver isso como um ataque."
 
 #: netscan.rs
-msgid "Nobody knows the name {name}"
-msgstr "Ninguém conhece o nome {name}"
+msgid "This PC has no network card with the name {card} now"
+msgstr "Este PC não tem agora nenhuma placa de rede com o nome {card}"
+
+#: netscan.rs
+msgid "Nobody knows an IPv4 address for {name}"
+msgstr "Ninguém conhece um endereço IPv4 para {name}"
 
 #: netscan.rs
 msgid "That is too much for one go. Take a part of it, such as {example}"
@@ -7956,6 +8008,10 @@ msgstr "Verificar as portas de {device}"
 #: netscan.rs
 msgid "Nothing answered there. The device is off, or it keeps quiet. The tick “Also what seems to be off” looks at its ports anyway"
 msgstr "Nada respondeu ali. O dispositivo está desligado ou fica calado. Com a opção “Também o que parece desligado”, as portas dele são olhadas mesmo assim"
+
+#: netscan.rs
+msgid "What is there keeps quiet, so its ports weren't looked at. The tick “Also what seems to be off” does that"
+msgstr "O que está lá fica quieto, então as portas não foram verificadas. A caixa “Também o que parece desligado” faz isso"
 
 #: netscan.rs
 msgid "No open port found"
@@ -7990,6 +8046,10 @@ msgstr "A porta {port} de {device} não responde: um firewall fica calado ou o d
 #: netscan.rs
 msgid "{device} can't be reached from here: it is off, or in another network"
 msgstr "Não dá para chegar a {device} daqui: está desligado ou em outra rede"
+
+#: netscan.rs
+msgid "Nobody knows the name {name}"
+msgstr "Ninguém conhece o nome {name}"
 
 #: netscan.rs
 msgid "Check port {port} of {device}"
@@ -8032,6 +8092,10 @@ msgstr "Qualquer um que alcance este PC pode se conectar enquanto isto estiver e
 #: netscan.rs
 msgid "{who}. What comes is shown here and goes nowhere else. The firewall of this PC may keep it out: open the port on the page Firewall for that time."
 msgstr "{who}. O que chega é mostrado aqui e não vai para nenhum outro lugar. O firewall deste PC pode barrar: abra a porta durante esse tempo na página Firewall."
+
+#: netscan.rs
+msgid "Over UDP, it stays with the first one who sends something."
+msgstr "Por UDP, fica com o primeiro que enviar algo."
 
 #: netscan.rs
 msgid "Wait for a connection to port {port}"
@@ -8302,6 +8366,10 @@ msgid "Snap doesn't say what is installed: {error}"
 msgstr "O Snap não diz o que está instalado: {error}"
 
 #: mod.rs
+msgid "this app couldn't read the list again"
+msgstr "este app não conseguiu ler a lista de novo"
+
+#: mod.rs
 msgid "this isn't a list of apps that this app has saved"
 msgstr "esta não é uma lista de apps salva por este app"
 
@@ -8318,8 +8386,16 @@ msgstr[0] "{n} fonte"
 msgstr[1] "{n} fontes"
 
 #: mod.rs
+msgid "Only the administrator can read these files, so what is in them isn't in the list: {names}"
+msgstr "Só o administrador pode ler estes arquivos, então o que está neles não está na lista: {names}"
+
+#: mod.rs
 msgid "{system}, saved on {day}"
 msgstr "{system}, salva em {day}"
+
+#: mod.rs
+msgid "Set up by hand what stood in {name}: only the administrator could read it."
+msgstr "Configure à mão o que estava em {name}: só o administrador podia ler."
 
 #: mod.rs
 msgid "The source {name} is turned off. Turn it on by hand if you need it."
@@ -8402,6 +8478,10 @@ msgid "The whole list"
 msgstr "A lista completa"
 
 #: mod.rs
+msgid "The packages of {name} aren't checked. Whoever controls that server, or the way to it, controls this PC."
+msgstr "Os pacotes de {name} não são verificados. Quem controla esse servidor, ou o caminho até ele, controla este PC."
+
+#: mod.rs
 msgid "It is set up here, but turned off."
 msgstr "Está configurada aqui, mas desativada."
 
@@ -8440,8 +8520,12 @@ msgid "its address is for another version of the system"
 msgstr "o endereço dela é para outra versão do sistema"
 
 #: places.rs
-msgid "its file says which packages may come from there, or before which others, and this list doesn't keep that"
-msgstr "o arquivo dela diz quais pacotes podem vir de lá, ou antes de quais outros, e esta lista não guarda isso"
+msgid "its settings say which packages may come from there, or before which others, and this list doesn't keep that"
+msgstr "as configurações dela dizem quais pacotes podem vir de lá, ou antes de quais outros, e esta lista não guarda isso"
+
+#: places.rs
+msgid "only the administrator could read it"
+msgstr "só o administrador podia ler"
 
 #: places.rs
 msgid "the app doesn't know how"
@@ -10890,6 +10974,18 @@ msgid "Disk encryption"
 msgstr "Criptografia do disco"
 
 #: security.rs
+msgid ""
+"It is on now, but nothing turns it on at the next start of the PC. To change that:\n"
+"  sudo systemctl enable firewalld"
+msgstr ""
+"Ele está ligado agora, mas nada o liga na próxima inicialização do PC. Para mudar isso:\n"
+"  sudo systemctl enable firewalld"
+
+#: security.rs
+msgid "firewalld is on, but it doesn't start with the PC"
+msgstr "O firewalld está ligado, mas não inicia com o PC"
+
+#: security.rs
 msgid "To see its rules: sudo ufw status verbose"
 msgstr "Para ver as regras: sudo ufw status verbose"
 
@@ -11658,6 +11754,10 @@ msgid "Nobody can sign in to this PC over SSH until this runs again. If you are 
 msgstr "Ninguém consegue entrar neste PC por SSH até isto rodar de novo. Se você está conectado assim agora, pode ficar trancado do lado de fora."
 
 #: services.rs
+msgid "Two firewalls get in each other's way, and one can take away the rules of the other. The page Firewall shows which one is at work."
+msgstr "Dois firewalls atrapalham um ao outro, e um pode apagar as regras do outro. A página Firewall mostra qual está funcionando."
+
+#: services.rs
 msgid "With this running, others in the same network can try to sign in to this PC or reach its files."
 msgstr "Com isto em execução, outros na mesma rede podem tentar entrar neste PC ou acessar os arquivos dele."
 
@@ -11690,8 +11790,8 @@ msgid "{name} {done}, but it failed at once. {why}"
 msgstr "{name} {done}, mas falhou logo em seguida. {why}"
 
 #: services.rs
-msgid "{name} {done}, and it has ended by itself."
-msgstr "{name} {done} e já terminou sozinho."
+msgid "{name} isn't running now: it was done at once, or something that it needs isn't there."
+msgstr "{name} não está em execução agora: terminou na hora, ou falta algo de que precisa."
 
 #: services.rs
 msgid "{name} is at work now. The list shows when it is done."
@@ -12152,12 +12252,32 @@ msgid "The ticked games have that already, so there is nothing to change."
 msgstr "Os jogos marcados já têm isso, então não há nada para mudar."
 
 #: change.rs
+msgid "the file with its launch options can't be read"
+msgstr "não dá para ler o arquivo com as opções de inicialização dele"
+
+#: change.rs
+msgid "its launch options would be too long"
+msgstr "suas opções de inicialização ficariam longas demais"
+
+#: change.rs
 msgid "Type the launch options first."
 msgstr "Digite primeiro as opções de inicialização."
 
 #: change.rs
-msgid "the file with its launch options can't be read"
-msgstr "não dá para ler o arquivo com as opções de inicialização dele"
+msgid "With Wayland, gamescope does nothing for: {vain}. That needs X11, or --backend sdl under “Other options”."
+msgstr "Com Wayland, o gamescope não faz nada com: {vain}. Para isso é preciso X11, ou --backend sdl em “Outras opções”."
+
+#: change.rs
+msgid "With X11 or --backend sdl, gamescope does nothing for: {vain}. That needs a session with Wayland."
+msgstr "Com X11 ou --backend sdl, o gamescope não faz nada com: {vain}. Para isso é preciso uma sessão com Wayland."
+
+#: change.rs
+msgid "HDR and a variable refresh rate also have to be on in the display settings of the desktop."
+msgstr "O HDR e a taxa variável também precisam estar ativados nas configurações de tela do ambiente."
+
+#: change.rs
+msgid "None of the ticked games starts with gamescope."
+msgstr "Nenhum dos jogos marcados inicia com o gamescope."
 
 #: change.rs
 msgid "Steam's file with the versions of Proton can't be read, so nothing is changed in it."
@@ -12313,6 +12433,70 @@ msgid_plural "{n} games were changed."
 msgstr[0] "{n} jogo foi mudado."
 msgstr[1] "{n} jogos foram mudados."
 
+#: gamescope.rs
+msgid "Sizes are written as width x height, such as {example}."
+msgstr "Os tamanhos são escritos como largura x altura, por exemplo {example}."
+
+#: gamescope.rs
+msgid "Frames per second are a whole number, such as {example}."
+msgstr "Quadros por segundo são um número inteiro, por exemplo {example}."
+
+#: gamescope.rs
+msgid "The sharpness is a number from {most} (sharp) to {least} (soft)."
+msgstr "A nitidez é um número de {most} (nítido) a {least} (suave)."
+
+#: gamescope.rs
+msgid "Only options of gamescope belong there, such as {example}."
+msgstr "Ali só cabem opções do gamescope, por exemplo {example}."
+
+#: gamescope.rs
+msgid "{option} needs a value behind it."
+msgstr "{option} precisa de um valor depois dela."
+
+#: gamescope.rs
+msgid "“{word}” is no option of gamescope. What starts with the game or before it belongs to “Launch options…”."
+msgstr "“{word}” não é uma opção do gamescope. O que inicia com o jogo ou antes dele vai em “Opções de inicialização…”."
+
+#: gamescope.rs
+msgid "With {option}, gamescope only says something and ends, without the game."
+msgstr "Com {option}, o gamescope só diz algo e termina, sem o jogo."
+
+#: gamescope.rs
+msgid "What {option} says is already said in the other fields."
+msgstr "O que {option} diz já está nos outros campos."
+
+#: gamescope.rs
+msgid "{option} also needs {other}, or gamescope doesn't start."
+msgstr "{option} também precisa de {other}, senão o gamescope não inicia."
+
+#: gamescope.rs
+msgid "The gamescope on this PC doesn't know {option}, and wouldn't start a game with it."
+msgstr "O gamescope deste PC não conhece {option} e não iniciaria nenhum jogo com isso."
+
+#: gamescope.rs
+msgid "The numbers of MangoHud need an add-on for Steam as a Flatpak, and it isn't installed. How to get it: {how}"
+msgstr "Os números do MangoHud precisam de um complemento quando o Steam é um Flatpak, e ele não está instalado. Como obtê-lo: {how}"
+
+#: gamescope.rs
+msgid "The numbers of MangoHud need the program {program}, and it isn't installed. It often comes with the package {package}."
+msgstr "Os números do MangoHud precisam do programa {program}, e ele não está instalado. Costuma vir com o pacote {package}."
+
+#: gamescope.rs
+msgid "At most in the background"
+msgstr "Máximo em segundo plano"
+
+#: gamescope.rs
+msgid "The game gets all keys, also Super"
+msgstr "O jogo recebe todas as teclas, também Super"
+
+#: gamescope.rs
+msgid "Variable refresh rate"
+msgstr "Taxa variável"
+
+#: gamescope.rs
+msgid "it isn't clear what belongs to {option} in its launch options, so only you can change them"
+msgstr "não está claro o que pertence a {option} nas opções de inicialização dele, então só você pode mudá-las"
+
 #: left.rs
 msgid "the library {path} isn't there. Connect its drive, or remove it from Steam's settings, Storage"
 msgstr "a biblioteca {path} não está lá. Conecte a unidade dela ou remova-a nas configurações do Steam, Armazenamento"
@@ -12342,12 +12526,12 @@ msgid "Whether they have a copy isn't known: {why}"
 msgstr "Não se sabe se eles têm uma cópia: {why}"
 
 #: left.rs
-msgid "Their copy of {day} isn't complete, because some files couldn't be read."
-msgstr "A cópia deles de {day} não está completa, porque alguns arquivos não puderam ser lidos."
-
-#: left.rs
 msgid "They have a copy on the page Game saves, of {day}."
 msgstr "Há uma cópia deles na página Jogos salvos, de {day}."
+
+#: left.rs
+msgid "Their copy of {day} isn't complete, because some files couldn't be read."
+msgstr "A cópia deles de {day} não está completa, porque alguns arquivos não puderam ser lidos."
 
 #: left.rs
 msgid "They have changed since their copy of {day}."
@@ -12398,6 +12582,10 @@ msgid "In {steam}:"
 msgstr "Em {steam}:"
 
 #: options.rs
+msgid "it has a command line of its own, which can only be replaced"
+msgstr "ele tem uma linha de comando própria, que só pode ser substituída"
+
+#: options.rs
 msgid "Launch options are one line of text."
 msgstr "As opções de inicialização são uma única linha de texto."
 
@@ -12422,12 +12610,296 @@ msgid "“{word}” only works before the game. Write %command% where the game b
 msgstr "“{word}” só funciona antes do jogo. Escreva %command% onde o jogo deve ficar, por exemplo: {example}"
 
 #: options.rs
-msgid "it has a command line of its own, which can only be replaced"
-msgstr "ele tem uma linha de comando própria, que só pode ser substituída"
-
-#: options.rs
 msgid "{program} is in there already, with other settings"
 msgstr "{program} já está lá, com outras configurações"
+
+#: ratings.rs
+msgid "Platinum"
+msgstr "Platina"
+
+#: ratings.rs
+msgid "Gold"
+msgstr "Ouro"
+
+#: ratings.rs
+msgid "Silver"
+msgstr "Prata"
+
+#: ratings.rs
+msgid "Bronze"
+msgstr "Bronze"
+
+#: ratings.rs
+msgid "Borked"
+msgstr "Quebrado"
+
+#: ratings.rs
+msgid "Not rated yet"
+msgstr "Ainda sem nota"
+
+#: ratings.rs
+msgid "No reports"
+msgstr "Sem relatos"
+
+#: ratings.rs
+msgid "Runs well without any changes."
+msgstr "Funciona bem sem mudar nada."
+
+#: ratings.rs
+msgid "Runs well after some changes."
+msgstr "Funciona bem depois de algumas mudanças."
+
+#: ratings.rs
+msgid "Runs, but with small faults."
+msgstr "Funciona, mas com pequenas falhas."
+
+#: ratings.rs
+msgid "Runs, but often crashes or has faults that disturb."
+msgstr "Funciona, mas trava com frequência ou tem falhas que incomodam."
+
+#: ratings.rs
+msgid "Doesn't start, or can't be played."
+msgstr "Não inicia ou não dá para jogar."
+
+#: ratings.rs
+msgid "There are too few reports for a rating."
+msgstr "Há poucos relatos para uma nota."
+
+#: ratings.rs
+msgid "Nobody has written about this game yet."
+msgstr "Ninguém escreveu sobre este jogo ainda."
+
+#: tinker.rs
+msgid "Version of Proton"
+msgstr "Versão do Proton"
+
+#: tinker.rs
+msgid "Options for the game"
+msgstr "Opções para o jogo"
+
+#: tinker.rs
+msgid "Start it with GameMode"
+msgstr "Iniciar com o GameMode"
+
+#: tinker.rs
+msgid "Show the numbers of MangoHud"
+msgstr "Mostrar os números do MangoHud"
+
+#: tinker.rs
+msgid "Frames per second at most, by DXVK"
+msgstr "Máximo de quadros por segundo, pelo DXVK"
+
+#: tinker.rs
+msgid "Effects on the picture, for games with Vulkan"
+msgstr "Efeitos na imagem, para jogos com Vulkan"
+
+#: tinker.rs
+msgid "ReShade, downloaded before the start"
+msgstr "ReShade, baixado antes do início"
+
+#: tinker.rs
+msgid "Special K, downloaded before the start"
+msgstr "Special K, baixado antes do início"
+
+#: tinker.rs
+msgid "Mods by Vortex"
+msgstr "Mods pelo Vortex"
+
+#: tinker.rs
+msgid "Mods by Mod Organizer 2"
+msgstr "Mods pelo Mod Organizer 2"
+
+#: tinker.rs
+msgid "Use the NVIDIA card of a laptop with two graphics cards"
+msgstr "Usar a placa NVIDIA de um notebook com duas placas de vídeo"
+
+#: tinker.rs
+msgid "All that DLSS needs"
+msgstr "Tudo o que o DLSS precisa"
+
+#: tinker.rs
+msgid "Ray tracing"
+msgstr "Ray tracing"
+
+#: tinker.rs
+msgid "HDR by DXVK"
+msgstr "HDR pelo DXVK"
+
+#: tinker.rs
+msgid "Size of the display while it runs"
+msgstr "Resolução da tela enquanto ele roda"
+
+#: tinker.rs
+msgid "Hide all other windows while it runs"
+msgstr "Ocultar todas as outras janelas enquanto ele roda"
+
+#: tinker.rs
+msgid "Without internet"
+msgstr "Sem internet"
+
+#: tinker.rs
+msgid "Copy the saved games in its Windows data after playing"
+msgstr "Copiar os jogos salvos dos dados do Windows dele depois de jogar"
+
+#: tinker.rs
+msgid "Always take the newest GE-Proton"
+msgstr "Sempre usar o GE-Proton mais novo"
+
+#: tinker.rs
+msgid "Run this program before the game"
+msgstr "Executar este programa antes do jogo"
+
+#: tinker.rs
+msgid "Run this program after the game"
+msgstr "Executar este programa depois do jogo"
+
+#: tinker.rs
+msgid "Seconds that its window waits before the start (0: no window)"
+msgstr "Segundos que a janela dele espera antes do início (0: sem janela)"
+
+#: tinker.rs
+msgid "Careful with {name}: the Windows data of the game are deleted before each start, with all saved games that are in there."
+msgstr "Cuidado com {name}: os dados do Windows do jogo são excluídos antes de cada início, com todos os jogos salvos que estiverem ali."
+
+#: tinker.rs
+msgid "Careful with {name}: the game gets other Windows data, and doesn't find the saved games in the old ones."
+msgstr "Cuidado com {name}: o jogo recebe outros dados do Windows e não encontra os jogos salvos dos antigos."
+
+#: tinker.rs
+msgid "Careful with {name}: the folder with the saved games moves to {program}, and the game may not find them there. Make a copy of them first on the page Game saves."
+msgstr "Cuidado com {name}: a pasta com os jogos salvos vai para {program}, e o jogo pode não encontrá-los ali. Faça antes uma cópia deles na página Jogos salvos."
+
+#: tinker.rs
+msgid "Careful with {name}: before the game starts, the copy of {program} replaces its saved games, also when they are newer than the copy."
+msgstr "Cuidado com {name}: antes de o jogo iniciar, a cópia de {program} substitui os jogos salvos dele, mesmo quando são mais novos que a cópia."
+
+#: tinker.rs
+msgid "Without internet, many games that need an account don't start."
+msgstr "Sem internet, muitos jogos que precisam de uma conta não iniciam."
+
+#: tinker.rs
+msgid "{setting}: {program} can't store quotation marks (\"), or more than one line."
+msgstr "{setting}: o {program} não consegue guardar aspas (\") nem mais de uma linha."
+
+#: tinker.rs
+msgid "{setting}: {program} does something else with every command that has “{word}” in it. Set this one in its own menu."
+msgstr "{setting}: {program} faz outra coisa com todo comando que tem \"{word}\". Mude esta opção no menu dele."
+
+#: tinker.rs
+msgid "{program} still has no newer yad. The output says why."
+msgstr "{program} ainda não tem um yad mais novo. A saída diz por quê."
+
+#: tinker.rs
+msgid "Let {program} download a newer yad"
+msgstr "Deixar {program} baixar um yad mais novo"
+
+#: tinker.rs
+msgid "It downloads an AppImage of yad from GitHub into {folder} and uses only that one. The yad of your system stays as it is."
+msgstr "Ele baixa um AppImage do yad do GitHub em {folder} e usa só esse. O yad do seu sistema fica como está."
+
+#: tinker.rs
+msgid "{program} has made no settings. The output says why."
+msgstr "O {program} não criou as configurações. A saída diz por quê."
+
+#: tinker.rs
+msgid "It runs once without a game, and puts its settings into {folder}."
+msgstr "Ele roda uma vez sem jogo e coloca as configurações em {folder}."
+
+#: tinker.rs
+msgid "Let {program} make its settings"
+msgstr "Deixar o {program} criar as configurações"
+
+#: tinker.rs
+msgid "Nothing is different from what it has already."
+msgstr "Nada está diferente do que ele já tem."
+
+#: tinker.rs
+msgid "{n} other game that {program} has settings for gets the same."
+msgid_plural "{n} other games that {program} has settings for get the same."
+msgstr[0] "{n} outro jogo para o qual o {program} tem configurações recebe o mesmo."
+msgstr[1] "{n} outros jogos para os quais o {program} tem configurações recebem o mesmo."
+
+#: tinker.rs
+msgid "{game} doesn't start with {program} yet. Until it does, this changes nothing for it."
+msgstr "{game} ainda não inicia com o {program}. Até lá, isto não muda nada para ele."
+
+#: tinker.rs
+msgid "Change {n} setting of {program}"
+msgid_plural "Change {n} settings of {program}"
+msgstr[0] "Mudar {n} configuração do {program}"
+msgstr[1] "Mudar {n} configurações do {program}"
+
+#: tinker.rs
+msgid "Change {n} setting of {program} for {name}"
+msgid_plural "Change {n} settings of {program} for {name}"
+msgstr[0] "Mudar {n} configuração do {program} para {name}"
+msgstr[1] "Mudar {n} configurações do {program} para {name}"
+
+#: tinker.rs
+msgid "{name} is running. Close it first, then try again."
+msgstr "{name} está em execução. Feche-o primeiro e tente de novo."
+
+#: tinker.rs
+msgid "Its settings for this game can't be made: {error}"
+msgstr "Não foi possível criar as configurações dele para este jogo: {error}"
+
+#: tinker.rs
+msgid "{n} of {all} is changed. The output says why the rest isn't."
+msgid_plural "{n} of {all} are changed. The output says why the rest isn't."
+msgstr[0] "{n} de {all} foi mudada. A saída diz por que o resto não."
+msgstr[1] "{n} de {all} foram mudadas. A saída diz por que o resto não."
+
+#: tinker.rs
+msgid "With its usual settings, {program} asks www.protondb.com and Steam's store about each game that starts with it, by the number of the game."
+msgstr "Com as configurações normais, {program} consulta www.protondb.com e a loja da Steam sobre cada jogo que inicia com ele, pelo número do jogo."
+
+#: tinker.rs
+msgid "Steam doesn't know {program} as a compatibility tool yet."
+msgstr "O Steam ainda não conhece o {program} como ferramenta de compatibilidade."
+
+#: tinker.rs
+msgid "From then on, the version of Proton for it is one of the settings of {program}."
+msgstr "A partir daí, a versão do Proton para ele é uma das configurações do {program}."
+
+#: tinker.rs
+msgid "Protontricks can't work with the game then."
+msgstr "O Protontricks não consegue trabalhar com o jogo nesse caso."
+
+#: tinker.rs
+msgid "It isn't on that list yet. The output says why."
+msgstr "Ele ainda não está nessa lista. A saída diz por quê."
+
+#: tinker.rs
+msgid "It puts a small folder of its own beside the other compatibility tools. Steam sees it the next time it starts."
+msgstr "Ele coloca uma pequena pasta própria ao lado das outras ferramentas de compatibilidade. O Steam a vê na próxima vez que iniciar."
+
+#: tinker.rs
+msgid "Put {program} on Steam's list of compatibility tools"
+msgstr "Colocar o {program} na lista de ferramentas de compatibilidade do Steam"
+
+#: tinker.rs
+msgid "{program} starts it. If it isn't here yet, {program} downloads and installs it first, which takes some minutes."
+msgstr "O {program} o inicia. Se ele ainda não estiver aqui, o {program} primeiro o baixa e instala, o que leva alguns minutos."
+
+#: tinker.rs
+msgid "Menu of {program} for {name}"
+msgstr "Menu do {program} para {name}"
+
+#: tinker.rs
+msgid "Open {name}"
+msgstr "Abrir {name}"
+
+#: tinker.rs
+msgid "This ends when you close its window."
+msgstr "Isto termina quando você fecha a janela dele."
+
+#: tinker.rs
+msgid "The folder of {program} has a sign in its name that launch options can't have."
+msgstr "A pasta do {program} tem no nome um sinal que as opções de inicialização não podem ter."
+
+#: tinker.rs
+msgid "{program} has two settings for that: WINETRICKSPAKS names what Winetricks installs before the game starts, and RUN_WINETRICKS opens the window of Winetricks."
+msgstr "{program} tem duas opções para isso: WINETRICKSPAKS diz o que o Winetricks instala antes de o jogo iniciar, e RUN_WINETRICKS abre a janela do Winetricks."
 
 #: step.rs
 msgid "Done in part. The output says what is missing."
@@ -12508,6 +12980,10 @@ msgstr "Essa não é a imagem de uma unidade pela qual um PC possa iniciar."
 #: sticks.rs
 msgid "With {size}, it is larger than most sticks. Is it a drive with your files?"
 msgstr "Com {size}, é maior que a maioria dos pen drives. É uma unidade com seus arquivos?"
+
+#: sticks.rs
+msgid "It belongs to {what}, maybe together with other drives. Then the files on those are lost, too."
+msgstr "Ela pertence a {what}, talvez junto com outras unidades. Nesse caso, os arquivos delas também são perdidos."
 
 #: sticks.rs
 msgid "The image has {image}, and the drive only {drive}."
@@ -12756,6 +13232,10 @@ msgid "This one wasn't made here, or was changed since then. Nothing was done."
 msgstr "Este não foi criado aqui, ou foi alterado desde então. Nada foi feito."
 
 #: timers.rs
+msgid "It is on your list of what is never touched."
+msgstr "Está na sua lista \"Nunca tocar\"."
+
+#: timers.rs
 msgid "Give it a name of up to 80 letters."
 msgstr "Dê um nome de até 80 letras."
 
@@ -12914,6 +13394,186 @@ msgstr "Esvaziar a Lixeira"
 #: trash.rs
 msgid "Frees {size}. This can't be undone"
 msgstr "Libera {size}. Não dá para desfazer"
+
+#: tricks.rs
+msgid "Components (DLLs)"
+msgstr "Componentes (DLLs)"
+
+#: tricks.rs
+msgid "Fonts"
+msgstr "Fontes"
+
+#: tricks.rs
+msgid "Windows settings"
+msgstr "Configurações do Windows"
+
+#: tricks.rs
+msgid "Benchmarks"
+msgstr "Testes de desempenho"
+
+#: tricks.rs
+msgid "There are no data of Wine in {folder}. They are where a folder drive_c is."
+msgstr "Não há dados do Wine em {folder}. Eles ficam onde há uma pasta drive_c."
+
+#: tricks.rs
+msgid "These data belong to Proton, and to none of the installed games of Steam. The Wine of the system could damage them, so nothing is done there."
+msgstr "Estes dados são do Proton e não pertencem a nenhum dos jogos instalados do Steam. O Wine do sistema poderia danificá-los, então nada é feito ali."
+
+#: tricks.rs
+msgid "Your files stay where they are, but the programs in there don't find what they have saved in your own folders."
+msgstr "Seus arquivos ficam onde estão, mas os programas dali não encontram o que salvaram nas suas próprias pastas."
+
+#: tricks.rs
+msgid "Careful with {name}: installed components stop working, and Winetricks still takes them for installed, so it doesn't put them back."
+msgstr "Cuidado com {name}: os componentes instalados param de funcionar, e o Winetricks continua achando que estão instalados, então não os coloca de volta."
+
+#: tricks.rs
+msgid "Careful with {name}: programs that need .NET stop working, and Winetricks can't put Mono back."
+msgstr "Cuidado com {name}: os programas que precisam do .NET param de funcionar, e o Winetricks não consegue colocar o Mono de volta."
+
+#: tricks.rs
+msgid "Careful with {name}: the links to Documents and other folders of yours become empty folders."
+msgstr "Cuidado com {name}: os links para Documentos e outras pastas suas viram pastas vazias."
+
+#: tricks.rs
+msgid "Careful with {name}: the links to Documents and other folders of yours become empty folders, and drive Z: goes."
+msgstr "Cuidado com {name}: os links para Documentos e outras pastas suas viram pastas vazias, e a unidade Z: some."
+
+#: tricks.rs
+msgid "{name} starts with {tool}, and Protontricks can only work with a version of Proton. You can choose one for it on the page Games."
+msgstr "{name} inicia com {tool}, e o Protontricks só trabalha com uma versão do Proton. Você pode escolher uma para ele na página Jogos."
+
+#: tricks.rs
+msgid "Stopped: a file isn't the one that Winetricks knows. The output names it. Its installer can have started already."
+msgstr "Parado: um arquivo não é o que o Winetricks conhece. A saída diz qual. O instalador dele pode já ter começado."
+
+#: tricks.rs
+msgid "{n} of {all} is there now. The output says why the rest isn't."
+msgid_plural "{n} of {all} are there now. The output says why the rest isn't."
+msgstr[0] "{n} de {all} já está aí. A saída diz por que o resto não."
+msgstr[1] "{n} de {all} já estão aí. A saída diz por que o resto não."
+
+#: tricks.rs
+msgid "Done. {n} of them was there already, and Winetricks leaves those alone."
+msgid_plural "Done. {n} of them were there already, and Winetricks leaves those alone."
+msgstr[0] "Pronto. {n} deles já estava lá, e o Winetricks não mexe nele."
+msgstr[1] "Pronto. {n} deles já estavam lá, e o Winetricks não mexe neles."
+
+#: tricks.rs
+msgid "It has ended, with the number {code}. If nothing opened, the output says why."
+msgstr "Terminou, com o número {code}. Se nada abriu, a saída diz por quê."
+
+#: tricks.rs
+msgid "All of them are there, but Winetricks ended with an error. The output says more."
+msgstr "Todos estão lá, mas o Winetricks terminou com um erro. A saída diz mais."
+
+#: tricks.rs
+msgid "Change {n} Windows setting for {name}"
+msgid_plural "Change {n} Windows settings for {name}"
+msgstr[0] "Mudar {n} configuração do Windows para {name}"
+msgstr[1] "Mudar {n} configurações do Windows para {name}"
+
+#: tricks.rs
+msgid "Install {n} Windows component for {name}"
+msgid_plural "Install {n} Windows components for {name}"
+msgstr[0] "Instalar {n} componente do Windows para {name}"
+msgstr[1] "Instalar {n} componentes do Windows para {name}"
+
+#: tricks.rs
+msgid "Winetricks downloads them from their makers or from archives. If a file isn't the one that it knows, the step is stopped, but its installer can have started by then. For some, Winetricks knows no checksum at all, and the output says so."
+msgstr "O Winetricks os baixa dos fabricantes ou de arquivos na internet. Se um arquivo não for o que ele conhece, a etapa é parada, mas o instalador dele pode já ter começado. Para alguns, o Winetricks não conhece nenhuma soma de verificação, e a saída diz isso."
+
+#: tricks.rs
+msgid "Winetricks can't download these: {names}. It opens a folder and a website, and ends with an error. Put the file from there into that folder, then install it again."
+msgstr "O Winetricks não consegue baixar estes: {names}. Ele abre uma pasta e um site, e termina com um erro. Coloque o arquivo do site nessa pasta e instale de novo."
+
+#: tricks.rs
+msgid "The installers open their own windows. Go through them, and the step goes on after the last one."
+msgstr "Os instaladores abrem as próprias janelas. Passe por elas, e a etapa continua depois da última."
+
+#: tricks.rs
+msgid "The installers ask nothing, so with “y” you accept the terms of their makers. Some take many minutes without a word."
+msgstr "Os instaladores não perguntam nada, então com \"y\" você aceita os termos dos fabricantes. Alguns levam muitos minutos sem dizer nada."
+
+#: tricks.rs
+msgid "Winetricks can't take them out again. If you have no copy of the saved games, make one first on the page Game saves."
+msgstr "O Winetricks não consegue removê-los depois. Se você não tem uma cópia dos jogos salvos, faça uma antes na página Jogos salvos."
+
+#: tricks.rs
+msgid "Winetricks can't take them out again. If something in there matters to you, copy the folder first."
+msgstr "O Winetricks não consegue removê-los depois. Se algo ali é importante para você, copie a pasta antes."
+
+#: tricks.rs
+msgid "Close the programs that use these data first."
+msgstr "Feche antes os programas que usam esses dados."
+
+#: tricks.rs
+msgid "Type the name of a DLL, such as dinput8 or winhttp."
+msgstr "Digite o nome de uma DLL, como dinput8 ou winhttp."
+
+#: tricks.rs
+msgid "The game loads the file {dll}.dll that is beside it, and Wine's own is left out. Mods need that. Without such a file, the game may not start."
+msgstr "O jogo carrega o arquivo {dll}.dll que está ao lado dele, e o do Wine fica de fora. Os mods precisam disso. Sem esse arquivo, o jogo pode não iniciar."
+
+#: tricks.rs
+msgid "The game gets Wine's own {dll}.dll, also when there is another one beside it."
+msgstr "O jogo recebe a {dll}.dll do Wine, mesmo quando há outra ao lado dele."
+
+#: tricks.rs
+msgid "The game gets no {dll}.dll at all. Many games don't start like that."
+msgstr "O jogo não recebe nenhuma {dll}.dll. Muitos jogos não iniciam assim."
+
+#: tricks.rs
+msgid "Wine decides again which {dll}.dll it takes."
+msgstr "O Wine volta a decidir qual {dll}.dll usa."
+
+#: tricks.rs
+msgid "Change which {dll}.dll {name} uses"
+msgstr "Mudar qual {dll}.dll {name} usa"
+
+#: tricks.rs
+msgid "Wine's settings for {name}"
+msgstr "Configurações do Wine para {name}"
+
+#: tricks.rs
+msgid "Registry of {name}"
+msgstr "Registro de {name}"
+
+#: tricks.rs
+msgid "Programs of {name}"
+msgstr "Programas de {name}"
+
+#: tricks.rs
+msgid "There are no Windows data in there yet, so Wine makes them first."
+msgstr "Ainda não há dados do Windows ali, então o Wine os cria primeiro."
+
+#: tricks.rs
+msgid "{file} runs with the data of {name}. A program for Windows can reach everything here that you can, also your own files. So only start what you trust."
+msgstr "{file} roda com os dados de {name}. Um programa do Windows alcança aqui tudo o que você alcança, inclusive os seus arquivos. Então só inicie aquilo em que você confia."
+
+#: tricks.rs
+msgid "Run {file} for {name}"
+msgstr "Executar {file} para {name}"
+
+#: tricks.rs
+msgid "Give it a name of letters and digits."
+msgstr "Dê um nome com letras e dígitos."
+
+#: tricks.rs
+msgid "{folder} is there already."
+msgstr "{folder} já existe."
+
+#: tricks.rs
+msgid "Make new Windows data called {name}"
+msgstr "Criar novos dados do Windows chamados {name}"
+
+#: tricks.rs
+msgid "The folder is {folder}. Programs in there know nothing of the others, so nothing can go wrong for those."
+msgstr "A pasta é {folder}. Os programas ali não sabem nada dos outros, então nada pode dar errado para esses."
+
+#: tricks.rs
+msgid "The folder can't be made: {error}"
+msgstr "Não foi possível criar a pasta: {error}"
 
 #: trim.rs
 msgid "Trim tells an SSD which space is free. That keeps it fast and makes it last longer."
@@ -13210,6 +13870,22 @@ msgid "The {kind} checksum is the one that you have pasted."
 msgstr "A soma de verificação {kind} é a que você colou."
 
 #: verify.rs
+msgid "The checksum that you have pasted couldn't be compared"
+msgstr "Não foi possível comparar a soma de verificação que você colou"
+
+#: verify.rs
+msgid "What you have pasted doesn't fit as one checksum. If it is more than one, paste only the one of {file}."
+msgstr "O que você colou não serve como uma única soma de verificação. Se forem várias, cole só a de {file}."
+
+#: verify.rs
+msgid "The checksum that you have pasted is for another file"
+msgstr "A soma de verificação que você colou é de outro arquivo"
+
+#: verify.rs
+msgid "What you have pasted doesn't fit. It is about {name}, and this file is called {file}. Look for the line of this file."
+msgstr "O que você colou não serve. É sobre {name}, e este arquivo se chama {file}. Procure a linha deste arquivo."
+
+#: verify.rs
 msgid "The checksum that you have pasted is another one: {value}"
 msgstr "A soma de verificação que você colou é outra: {value}"
 
@@ -13294,16 +13970,16 @@ msgid "Some files or folders weren't looked at, because something went wrong wit
 msgstr "Alguns arquivos ou pastas não foram verificados, porque algo deu errado com eles."
 
 #: virus.rs
+msgid "Folders deeper than its settings allow weren't looked at."
+msgstr "Pastas mais fundas do que as configurações dele permitem não foram verificadas."
+
+#: virus.rs
 msgid "The service skips files above the limits in its settings."
 msgstr "O serviço ignora arquivos acima dos limites das configurações dele."
 
 #: virus.rs
 msgid "Another file has its name by now. Rescan before you do something with it."
 msgstr "Agora outro arquivo tem o nome dele. Use \"Buscar de novo\" antes de fazer algo com ele."
-
-#: virus.rs
-msgid "It is on your list of what is never touched."
-msgstr "Está na sua lista \"Nunca tocar\"."
 
 #: virus.rs
 msgid "It isn't a normal file any more."
@@ -13324,6 +14000,18 @@ msgstr "Renovar a lista de vírus conhecidos"
 #: web.rs
 msgid "The proxy that is set for your session can't be used, so nothing was asked: a question past it would show your address."
 msgstr "O proxy definido para a sua sessão não pode ser usado, então nada foi consultado: uma consulta sem passar por ele mostraria o seu endereço."
+
+#: web.rs
+msgid "The service gave an answer that makes no sense. Try again later."
+msgstr "O serviço deu uma resposta que não faz sentido. Tente mais tarde."
+
+#: web.rs
+msgid "The service answered with the error {code}. Try again later."
+msgstr "O serviço respondeu com o erro {code}. Tente mais tarde."
+
+#: web.rs
+msgid "The service couldn't be reached. Is this PC online?"
+msgstr "Não foi possível acessar o serviço. Este PC está conectado à internet?"
 
 #: words.rs
 msgid "Health"
@@ -13894,6 +14582,22 @@ msgid "The log has so many sign-ins that only those since {when} are shown."
 msgstr "O registro tem tantas entradas que só as posteriores a {when} são mostradas."
 
 #: accounts.rs
+msgid "{n} more place with failed sign-ins isn't shown."
+msgid_plural "{n} more places with failed sign-ins aren't shown."
+msgstr[0] "Mais {n} lugar com logins que falharam não é mostrado."
+msgstr[1] "Mais {n} lugares com logins que falharam não são mostrados."
+
+#: accounts.rs
+msgid "{n} more sign-in isn't shown."
+msgid_plural "{n} more sign-ins aren't shown."
+msgstr[0] "Mais {n} login não é mostrado."
+msgstr[1] "Mais {n} logins não são mostrados."
+
+#: accounts.rs
+msgid "The rules for administrators and the keys of other accounts need your password."
+msgstr "As regras para administradores e as chaves de outras contas precisam da sua senha."
+
+#: accounts.rs
 msgid "The rules for administrators, the keys of other accounts and the sign-ins need your password."
 msgstr "As regras de administradores, as chaves de outras contas e as entradas precisam da sua senha."
 
@@ -14070,6 +14774,10 @@ msgid "Take {name} out of the group {group}"
 msgstr "Tirar {name} do grupo {group}"
 
 #: accounts.rs
+msgid "The rules for administrators aren't read yet, so it isn't sure that the group {group} gives these rights."
+msgstr "As regras para administradores ainda não foram lidas, então não é certo que o grupo {group} dê esses direitos."
+
+#: accounts.rs
 msgid "New password for {name}"
 msgstr "Nova senha para {name}"
 
@@ -14084,6 +14792,10 @@ msgstr "Administradores podem mudar e ler tudo neste PC. Vale a partir do próxi
 #: accounts.rs
 msgid "Make {name} an administrator"
 msgstr "Tornar {name} administrador"
+
+#: accounts.rs
+msgid "The rules for administrators aren't read yet, and one of them can still give this account all rights. This page only takes it out of the group {group}. It counts after the next sign-in."
+msgstr "As regras para administradores ainda não foram lidas, e uma delas ainda pode dar todos os direitos a esta conta. Esta página só a tira do grupo {group}. Vale a partir do próximo login."
 
 #: accounts.rs
 msgid "A rule in {file} still gives this account all rights. This page only takes it out of the group {group}, and doesn't change such rules."
@@ -14368,6 +15080,10 @@ msgstr "Deixar arquivos excluídos na cópia, substituir os alterados"
 #: backups.rs
 msgid "Delete and replace them, an exact copy"
 msgstr "Excluir e substituir, uma cópia exata"
+
+#: backups.rs
+msgid "without some files, {when}"
+msgstr "sem alguns arquivos, {when}"
 
 #: backups.rs
 msgid "failed, {when}"
@@ -15775,6 +16491,10 @@ msgstr "Todas as suas escolhas levam a um app que existe."
 msgid "Leave it to the system"
 msgstr "Deixar por conta do sistema"
 
+#: defaults.rs
+msgid "This one is in use already."
+msgstr "Este já está em uso."
+
 #: devfiles.rs
 msgid "Finds packages that build tools have downloaded, and what was built in the projects in your home folder. Source code is never listed. Looking changes nothing."
 msgstr "Encontra pacotes que ferramentas de compilação baixaram e o que foi compilado nos projetos da sua pasta pessoal. O código-fonte nunca é listado. Procurar não muda nada."
@@ -16287,17 +17007,19 @@ msgid_plural "{n} didn't come from the official store of their browser."
 msgstr[0] "{n} não veio da loja oficial do navegador dela."
 msgstr[1] "{n} não vieram da loja oficial do navegador delas."
 
+#: extensions.rs
+msgid "{n} was put there by a program or an administrator."
+msgid_plural "{n} were put there by a program or an administrator."
+msgstr[0] "{n} foi colocada ali por um programa ou um administrador."
+msgstr[1] "{n} foram colocadas ali por um programa ou um administrador."
+
 #: firewall.rs
-msgid "No firewall that this page knows is in charge here. nftables is there, but no service loads its rules at the start of the PC."
-msgstr "Nenhum firewall que esta página conhece está no comando aqui. O nftables está lá, mas nenhum serviço carrega as regras dele no início do PC."
+msgid "No firewall that this page knows is in charge here. {name} is there, but no service loads its rules at the start of the PC."
+msgstr "Nenhum firewall que esta página conhece está no comando aqui. {name} está lá, mas nenhum serviço carrega as regras dele ao iniciar o PC."
 
 #: firewall.rs
 msgid "No firewall is installed on this PC: ufw, firewalld, nftables and iptables weren't found."
 msgstr "Nenhum firewall está instalado neste PC: ufw, firewalld, nftables e iptables não foram encontrados."
-
-#: firewall.rs
-msgid "But rules of nftables are at work that nothing on this page has loaded, and they keep things out: {names}. A firewall that you turn on here comes on top of them."
-msgstr "Mas há regras do nftables em ação que nada desta página carregou, e elas mantêm coisas fora: {names}. Um firewall que você ligar aqui se soma a elas."
 
 #: firewall.rs
 msgid "Zone {zone}"
@@ -16306,6 +17028,10 @@ msgstr "Zona {zone}"
 #: firewall.rs
 msgid "Not known without your password"
 msgstr "Não se sabe sem a sua senha"
+
+#: firewall.rs
+msgid "Off, but other rules keep things out"
+msgstr "Desligado, mas outras regras bloqueiam coisas"
 
 #: firewall.rs
 msgid "zone {zone}"
@@ -16396,8 +17122,12 @@ msgid "Programs that wait for others"
 msgstr "Programas que esperam por outros"
 
 #: firewall.rs
-msgid "This is a port of a container. Docker and Podman pass it on before the rules for what comes in are asked, so a rule of this page can't block it. To keep others out, publish it only for this PC (127.0.0.1:8080:80), or write a rule into the chain DOCKER-USER of iptables."
-msgstr "Esta é uma porta de um contêiner. O Docker e o Podman a repassam antes que as regras do que entra sejam consultadas, então uma regra desta página não pode bloqueá-la. Para manter outros fora, publique-a só para este PC (127.0.0.1:8080:80), ou escreva uma regra na cadeia DOCKER-USER do iptables."
+msgid "This is a port of a container. Docker passes it on before the rules for what comes in are asked, so a rule of this page can't block it. To keep others out, publish it only for this PC (127.0.0.1:8080:80), or write a rule into the chain DOCKER-USER of iptables."
+msgstr "Esta é uma porta de um contêiner. O Docker a encaminha antes de consultar as regras do que entra, então uma regra desta página não consegue bloqueá-la. Para manter os outros fora, publique-a só para este PC (127.0.0.1:8080:80) ou escreva uma regra na cadeia DOCKER-USER do iptables."
+
+#: firewall.rs
+msgid "This is a port of a container. Podman passes it on before the rules for what comes in are asked, so a rule of this page can't block it. To keep others out, publish it only for this PC (127.0.0.1:8080:80)."
+msgstr "Esta é uma porta de um contêiner. O Podman a encaminha antes de consultar as regras do que entra, então uma regra desta página não consegue bloqueá-la. Para manter os outros fora, publique-a só para este PC (127.0.0.1:8080:80)."
 
 #: firewall.rs
 msgid "This program waits for a connection. Whether another computer gets through to it is up to the rules above."
@@ -16412,8 +17142,12 @@ msgid "Rules"
 msgstr "Regras"
 
 #: firewall.rs
-msgid "Another program, such as Shorewall, makes the rules on this PC. This page only shows them: a change from here could break them."
-msgstr "Outro programa, como o Shorewall, cria as regras neste PC. Esta página só as mostra: uma mudança feita aqui poderia quebrá-las."
+msgid "Rules of nftables are at work and keep things out: {names}."
+msgstr "Há regras do nftables em vigor que bloqueiam coisas: {names}."
+
+#: firewall.rs
+msgid "A script or another program, such as Shorewall, makes the rules on this PC. This page only shows them: a change from here could break them."
+msgstr "Um script ou outro programa, como o Shorewall, cria as regras neste PC. Esta página só as mostra: uma mudança feita aqui poderia estragá-las."
 
 #: firewall.rs
 msgid "{program} can't read the file {path}, so nothing can be changed from here. Choose the first line to see why."
@@ -17048,6 +17782,156 @@ msgid "Compatibility tool of the ticked games"
 msgstr "Ferramenta de compatibilidade dos jogos marcados"
 
 #: gaming.rs
+msgid "The Snap of Steam has no gamescope in it, and can't use the one of the system."
+msgstr "O Snap do Steam não traz o gamescope e não consegue usar o do sistema."
+
+#: gaming.rs
+msgid "gamescope is installed, but it can't even show its help. No game would start with it either."
+msgstr "O gamescope está instalado, mas não consegue nem mostrar a ajuda dele. Nenhum jogo iniciaria com ele também."
+
+#: gaming.rs
+msgid "Steam as a Flatpak needs an add-on for gamescope, and it isn't installed."
+msgstr "O Steam como Flatpak precisa de um complemento para o gamescope, e ele não está instalado."
+
+#: gaming.rs
+msgid "gamescope isn't installed."
+msgstr "O gamescope não está instalado."
+
+#: gaming.rs
+msgid "Some versions of Debian and Ubuntu don't have it."
+msgstr "Algumas versões do Debian e do Ubuntu não o têm."
+
+#: gaming.rs
+msgid "How to get it: {how}"
+msgstr "Como obtê-lo: {how}"
+
+#: gaming.rs
+msgid "Whole steps only"
+msgstr "Só múltiplos inteiros"
+
+#: gaming.rs
+msgid "Fit, with black bars"
+msgstr "Ajustar, com faixas pretas"
+
+#: gaming.rs
+msgid "Fill, edges cut off"
+msgstr "Preencher, com bordas cortadas"
+
+#: gaming.rs
+msgid "Stretch"
+msgstr "Esticar"
+
+#: gaming.rs
+msgid "Automatic"
+msgstr "Automático"
+
+#: gaming.rs
+msgid "Hard pixels (nearest)"
+msgstr "Pixels duros (nearest)"
+
+#: gaming.rs
+msgid "Pixel art"
+msgstr "Pixel art"
+
+#: gaming.rs
+msgid "Smooth (linear)"
+msgstr "Suave (linear)"
+
+#: gaming.rs
+msgid "Fills the display"
+msgstr "Preenche a tela"
+
+#: gaming.rs
+msgid "Without a frame"
+msgstr "Sem moldura"
+
+#: gaming.rs
+msgid "With a frame"
+msgstr "Com moldura"
+
+#: gaming.rs
+msgid "Start them with gamescope"
+msgstr "Iniciá-los com o gamescope"
+
+#: gaming.rs
+msgid "Start them without it"
+msgstr "Iniciá-los sem ele"
+
+#: gaming.rs
+msgid "Sharpness"
+msgstr "Nitidez"
+
+#: gaming.rs
+msgid "0 (sharp) to 20 (soft)"
+msgstr "0 (nítido) a 20 (suave)"
+
+#: gaming.rs
+msgid "Size on the display"
+msgstr "Tamanho na tela"
+
+#: gaming.rs
+msgid "empty: {size}"
+msgstr "vazio: {size}"
+
+#: gaming.rs
+msgid "Size of the game"
+msgstr "Tamanho do jogo"
+
+#: gaming.rs
+msgid "Frames per second at most"
+msgstr "Máximo de quadros por segundo"
+
+#: gaming.rs
+msgid "empty: no limit"
+msgstr "vazio: sem limite"
+
+#: gaming.rs
+msgid "Window"
+msgstr "Janela"
+
+#: gaming.rs
+msgid "Scaling"
+msgstr "Escala"
+
+#: gaming.rs
+msgid "Filter"
+msgstr "Filtro"
+
+#: gaming.rs
+msgid "Numbers of MangoHud"
+msgstr "Números do MangoHud"
+
+#: gaming.rs
+msgid "Keep the mouse in the game"
+msgstr "Manter o mouse no jogo"
+
+#: gaming.rs
+msgid "Other options"
+msgstr "Outras opções"
+
+#: gaming.rs
+msgid "gamescope gives a game a screen of its own. The game can be smaller in there and be scaled up, which is faster. FSR, NIS and SGSR also sharpen it, with the graphics cards of every maker."
+msgstr "O gamescope dá a um jogo uma tela própria. O jogo pode ser menor ali e ser ampliado, o que é mais rápido. FSR, NIS e SGSR também o deixam mais nítido, com as placas de vídeo de todos os fabricantes."
+
+#: gaming.rs
+msgid "With Steam as a Flatpak, that only works together with compatibility tools from Flathub, say those who make its add-on."
+msgstr "Com o Steam como Flatpak, isso só funciona junto com ferramentas de compatibilidade do Flathub, dizem os autores do complemento."
+
+#: gaming.rs
+msgid "The app can't ask that gamescope which options it knows."
+msgstr "O app não consegue perguntar a esse gamescope quais opções ele conhece."
+
+#: gaming.rs
+msgid "gamescope for the ticked games"
+msgstr "gamescope para os jogos marcados"
+
+#: gaming.rs
+msgid "{n} report."
+msgid_plural "{n} reports."
+msgstr[0] "{n} relato."
+msgstr[1] "{n} relatos."
+
+#: gaming.rs
 msgid "Runs with {tool}."
 msgstr "Roda com {tool}."
 
@@ -17112,6 +17996,18 @@ msgid "{n} installed game, {size}"
 msgid_plural "{n} installed games, {size}"
 msgstr[0] "{n} jogo instalado, {size}"
 msgstr[1] "{n} jogos instalados, {size}"
+
+#: gaming.rs
+msgid "Asking ProtonDB…"
+msgstr "Perguntando ao ProtonDB…"
+
+#: gaming.rs
+msgid "How well the version for Windows runs on Linux, say players on that website. It gets the number that Steam has for each game."
+msgstr "Como a versão para Windows funciona no Linux, segundo os jogadores nesse site. Ele recebe o número que o Steam tem para cada jogo."
+
+#: gaming.rs
+msgid "Show ratings from ProtonDB"
+msgstr "Mostrar notas do ProtonDB"
 
 #: gaming.rs
 msgid "Installed as"
@@ -17184,6 +18080,10 @@ msgstr "Ferramenta de compatibilidade…"
 #: gaming.rs
 msgid "Undo the last change…"
 msgstr "Desfazer a última mudança…"
+
+#: gaming.rs
+msgid "Open the page of {name} on ProtonDB"
+msgstr "Abrir a página de {name} no ProtonDB"
 
 #: gaming.rs
 msgid "Looking for {name}"
@@ -17376,6 +18276,10 @@ msgstr "Nada foi anotado ainda."
 #: past.rs
 msgid "No drive says how worn it is without a password. That needs udisks 2.10 or newer, and a drive that tells."
 msgstr "Nenhum disco diz sem senha o quanto está gasto. É preciso udisks 2.10 ou mais novo, e um disco que diga."
+
+#: past.rs
+msgid "The PC wasn't started in this time."
+msgstr "O PC não foi iniciado nesse período."
 
 #: past.rs
 msgid "The times to start up aren't in the system log, or this account may not read it."
@@ -18614,10 +19518,6 @@ msgid "“Find devices” asks which of your networks to look at."
 msgstr "“Procurar dispositivos” pergunta qual das suas redes olhar."
 
 #: netscan.rs
-msgid "How to get it: {how}"
-msgstr "Como obtê-lo: {how}"
-
-#: netscan.rs
 msgid "This PC isn't in {network} any more. “Scan ports…” can look for devices in another one."
 msgstr "Este PC não está mais em {network}. \"Verificar portas…\" pode procurar dispositivos em outra rede."
 
@@ -18672,6 +19572,10 @@ msgstr "O WEP foi quebrado há muito tempo: é quase como não ter senha."
 #: network.rs
 msgid "Wi-Fi in reach"
 msgstr "Redes Wi-Fi ao alcance"
+
+#: network.rs
+msgid "The one of the network"
+msgstr "O da rede"
 
 #: network.rs
 msgid "DNS encrypted, {who}"
@@ -18910,10 +19814,6 @@ msgid "You are connected with it now, and that ends right away."
 msgstr "Você está conectado com ela agora, e isso termina na hora."
 
 #: network.rs
-msgid "The one of the network"
-msgstr "O da rede"
-
-#: network.rs
 msgid "Always (if that fails, no website opens)"
 msgstr "Sempre (se isso falhar, nenhum site abre)"
 
@@ -19012,6 +19912,10 @@ msgstr "Mudar o endereço Wi-Fi em {name}"
 #: network.rs
 msgid "Write its address in numbers, such as {example}"
 msgstr "Escreva o endereço dele em números, como {example}"
+
+#: network.rs
+msgid "Who looks names up now: {old}. Then: {new}."
+msgstr "Quem consulta os nomes agora: {old}. Depois: {new}."
 
 #: network.rs
 msgid "Your provider and the network can read which websites you open."
@@ -19464,6 +20368,12 @@ msgstr[1] "{n} imagens estão limpas agora."
 #: photos.rs
 msgid "There are no pictures in this folder."
 msgstr "Não há imagens nesta pasta."
+
+#: photos.rs
+msgid "{n} folder can't be read, so it isn't known what is in it."
+msgid_plural "{n} folders can't be read, so it isn't known what is in them."
+msgstr[0] "{n} pasta não pode ser lida, então não se sabe o que há nela."
+msgstr[1] "{n} pastas não podem ser lidas, então não se sabe o que há nelas."
 
 #: photos.rs
 msgid "What it tells"
@@ -20277,6 +21187,10 @@ msgstr "Não há unidade livre grande o bastante. Ela precisa de {size}."
 msgid "Add a drive to the RAID {name}"
 msgstr "Adicionar uma unidade ao RAID {name}"
 
+#: raids.rs
+msgid "It is erased for that."
+msgstr "Ela é apagada para isso."
+
 #: repairs.rs
 msgid "Use these when something is broken. Press one to read what it does. You are asked before it starts."
 msgstr "Use estes consertos quando algo estiver quebrado. Pressione um para ler o que ele faz. O app pergunta antes de começar."
@@ -20304,6 +21218,10 @@ msgstr "Voltar o sistema inteiro para {when}?"
 #: rollback.rs
 msgid "Your password was another one at that time. You need that one to sign in afterwards, so only go on if you know it."
 msgstr "Sua senha era outra naquele momento. Você precisa daquela para entrar depois, então só continue se souber qual é."
+
+#: rollback.rs
+msgid "Your account had no admin rights at that time, so this app can't bring you back from there. The way back is then \"System kept by Tux Crew\" in the menu at the start."
+msgstr "Sua conta não tinha direitos de administrador naquela época, então este app não consegue trazer você de volta dali. O caminho de volta é então \"System kept by Tux Crew\" no menu de boot."
 
 #: rollback.rs
 msgid "Set the system back to {when}"
@@ -20684,12 +21602,16 @@ msgid "Saved."
 msgstr "Salvo."
 
 #: schedule.rs
-msgid " The admin steps are on the schedule. Press \"Turn off…\" to remove them."
-msgstr " As etapas de administrador estão no agendamento. Pressione \"Desativar…\" para removê-las."
-
-#: schedule.rs
 msgid "systemd didn't accept the part that runs as you, so no notification would come."
 msgstr "O systemd não aceitou a parte que roda como você, então nenhuma notificação chegaria."
+
+#: schedule.rs
+msgid "The part that runs as you couldn't be saved: {why}."
+msgstr "A parte que roda com a sua conta não pôde ser salva: {why}."
+
+#: schedule.rs
+msgid " The admin steps are on the schedule. Press \"Turn off…\" to remove them."
+msgstr " As etapas de administrador estão no agendamento. Pressione \"Desativar…\" para removê-las."
 
 #: schedule.rs
 msgid "Nothing runs by itself anymore. The list of past runs stays."
@@ -20710,6 +21632,10 @@ msgstr "Desativar todo o agendamento?"
 #: schedule.rs
 msgid "The schedule is off."
 msgstr "O agendamento está desativado."
+
+#: schedule.rs
+msgid "Nothing was started: this system runs for this one time only, and the usual one has the schedule. \"Restore points\" can make this one the usual system."
+msgstr "Nada foi iniciado: este sistema só roda desta vez, e o de costume tem o agendamento. \"Pontos de restauração\" pode tornar este o sistema de costume."
 
 #: schedule.rs
 msgid "That is {n} step."
@@ -20978,6 +21904,10 @@ msgid "It stops and starts again. What uses it at this moment can be interrupted
 msgstr "Ele para e inicia de novo. O que o estiver usando neste momento pode ser interrompido."
 
 #: services.rs
+msgid "This can't be switched back here:"
+msgstr "Isto não pode ser religado aqui:"
+
+#: services.rs
 msgid "You can switch this back here at any time."
 msgstr "Você pode voltar atrás aqui a qualquer momento."
 
@@ -21006,8 +21936,8 @@ msgid "Show log"
 msgstr "Mostrar log"
 
 #: services.rs
-msgid "Chooses whether this service starts by itself with the PC. It can be switched back at any time."
-msgstr "Define se este serviço inicia sozinho com o PC. Dá para voltar atrás a qualquer momento."
+msgid "Chooses whether this service starts by itself with the PC."
+msgstr "Escolhe se este serviço inicia sozinho com o PC."
 
 #: services.rs
 msgid "Starts with the PC"
@@ -21266,8 +22196,8 @@ msgid "Show the welcome screen again"
 msgstr "Mostrar a tela de boas-vindas de novo"
 
 #: settings.rs
-msgid "It changes nothing, but your package manager can go online to look for updates. By itself, the app only goes online for new versions, and only if you turn that on below."
-msgstr "Isso não muda nada, mas o seu gerenciador de pacotes pode se conectar à internet para procurar atualizações. Sozinho, o app só se conecta para novas versões, e só se você ativar isso abaixo."
+msgid "It changes nothing, but your package manager can go online to look for updates. By itself, the app only goes online for new versions and for ratings of games, and only if you turn that on."
+msgstr "Isso não muda nada, mas o seu gerenciador de pacotes pode se conectar à internet para procurar atualizações. Sozinho, o app só se conecta para novas versões e para as notas dos jogos, e só se você ativar isso."
 
 #: settings.rs
 msgid "Also show the commands with which pages look something up"
@@ -21630,8 +22560,8 @@ msgid "The service stops and starts again. What uses it at this moment can be in
 msgstr "O serviço para e inicia de novo. O que o estiver usando neste momento pode ser interrompido."
 
 #: tasks.rs
-msgid "It is closed and started again from its AppImage, without the options it was started with. Open windows, tabs and unsaved work may not come back."
-msgstr "Ele é fechado e iniciado de novo a partir do seu AppImage, sem as opções com que foi iniciado. Janelas abertas, abas e trabalho não salvo podem não voltar."
+msgid "It is closed and started again from its AppImage. If it was started with options, it doesn't get them again. Open windows, tabs and unsaved work may not come back."
+msgstr "Ele é fechado e iniciado de novo a partir do AppImage. Se foi iniciado com opções, não as recebe de novo. Janelas abertas, abas e trabalho não salvo podem não voltar."
 
 #: tasks.rs
 msgid "It is closed and started again with the same command. Open windows, tabs and unsaved work may not come back."
@@ -21825,6 +22755,280 @@ msgstr ""
 msgid "Remove the job {name}"
 msgstr "Remover a tarefa {name}"
 
+#: tinker.rs
+msgid "{name} isn't among the games of this Steam any more."
+msgstr "{name} não está mais entre os jogos desta Steam."
+
+#: tinker.rs
+msgid "The Snap of Steam can't use {program}: it runs programs of your system, and a Snap can't reach those."
+msgstr "O Snap do Steam não pode usar o {program}: ele executa programas do seu sistema, e um Snap não alcança esses."
+
+#: tinker.rs
+msgid "{program} isn't here yet. The app can download it as a compatibility tool."
+msgstr "O {program} ainda não está aqui. O app pode baixá-lo como ferramenta de compatibilidade."
+
+#: tinker.rs
+msgid "Get it…"
+msgstr "Obter…"
+
+#: tinker.rs
+msgid "This isn't installed, and it is needed here: {programs}."
+msgstr "Isto não está instalado e é necessário aqui: {programs}."
+
+#: tinker.rs
+msgid "Install it…"
+msgstr "Instalar…"
+
+#: tinker.rs
+msgid "{program} needs yad 7.2 or newer for everything that it does, and here it is {version}. Until then, no game starts with it."
+msgstr "{program} precisa do yad 7.2 ou mais novo para tudo o que faz, e aqui ele é {version}. Até lá, nenhum jogo inicia com ele."
+
+#: tinker.rs
+msgid "Let it download one…"
+msgstr "Deixar que baixe um…"
+
+#: tinker.rs
+msgid "{program} is here, but hasn't run yet, so it has no settings."
+msgstr "O {program} está aqui, mas ainda não rodou, então não tem configurações."
+
+#: tinker.rs
+msgid "Let it make them…"
+msgstr "Deixar que ele as crie…"
+
+#: tinker.rs
+msgid "{program} itself, for all games"
+msgstr "O próprio {program}, para todos os jogos"
+
+#: tinker.rs
+msgid "Settings for"
+msgstr "Configurações para"
+
+#: tinker.rs
+msgid "{program} runs between Steam and a game. It has many settings for each game, tools such as ReShade and Special K, and programs for mods."
+msgstr "O {program} roda entre o Steam e um jogo. Ele tem muitas configurações para cada jogo, ferramentas como ReShade e Special K, e programas para mods."
+
+#: tinker.rs
+msgid "Steam wasn't found on this PC."
+msgstr "O Steam não foi encontrado neste PC."
+
+#: tinker.rs
+msgid "{game} starts with {program}."
+msgstr "{game} inicia com o {program}."
+
+#: tinker.rs
+msgid "{game} starts without {program}, so its settings do nothing yet."
+msgstr "{game} inicia sem o {program}, então as configurações dele ainda não fazem nada."
+
+#: tinker.rs
+msgid "Start it without…"
+msgstr "Iniciar sem ele…"
+
+#: tinker.rs
+msgid "Make Steam know it…"
+msgstr "Apresentá-lo ao Steam…"
+
+#: tinker.rs
+msgid "Start it with it…"
+msgstr "Iniciar com ele…"
+
+#: tinker.rs
+msgid "Its own menu"
+msgstr "Menu próprio"
+
+#: tinker.rs
+msgid "Open the folder"
+msgstr "Abrir a pasta"
+
+#: tinker.rs
+msgid "Show"
+msgstr "Mostrar"
+
+#: tinker.rs
+msgid "What is changed most often"
+msgstr "O que mais se muda"
+
+#: tinker.rs
+msgid "What isn't as usual"
+msgstr "O que não está como o normal"
+
+#: tinker.rs
+msgid "All of them"
+msgstr "Todas"
+
+#: tinker.rs
+msgid "All of them are as usual."
+msgstr "Todas estão como o normal."
+
+#: tinker.rs
+msgid "Not saved yet: {names}"
+msgstr "Ainda não salvo: {names}"
+
+#: tinker.rs
+msgid "What you change here is only written with “Save…”."
+msgstr "O que você muda aqui só é gravado com \"Salvar…\"."
+
+#: tinker.rs
+msgid "Don't change them"
+msgstr "Não mudar"
+
+#: tinker.rs
+msgid "The same for the {n} other game that has settings"
+msgid_plural "The same for the {n} other games that have settings"
+msgstr[0] "O mesmo para o {n} outro jogo que tem configurações"
+msgstr[1] "O mesmo para os {n} outros jogos que têm configurações"
+
+#: tinker.rs
+msgid "Save…"
+msgstr "Salvar…"
+
+#: tinker.rs
+msgid "It comes from the sources of your system."
+msgstr "Ele vem das fontes do seu sistema."
+
+#: tricks.rs
+msgid "The file beside the game (native)"
+msgstr "O arquivo ao lado do jogo (native)"
+
+#: tricks.rs
+msgid "Wine's own (builtin)"
+msgstr "A do próprio Wine (builtin)"
+
+#: tricks.rs
+msgid "None (disabled)"
+msgstr "Nenhuma (disabled)"
+
+#: tricks.rs
+msgid "As usual (default)"
+msgstr "Como o normal (default)"
+
+#: tricks.rs
+msgid "Name of the DLL"
+msgstr "Nome da DLL"
+
+#: tricks.rs
+msgid "What to take"
+msgstr "O que usar"
+
+#: tricks.rs
+msgid "A DLL of a mod"
+msgstr "Uma DLL de um mod"
+
+#: tricks.rs
+msgid "Many mods come as a DLL that is put beside the game, such as dinput8.dll or winhttp.dll. Wine only takes it when it is told so."
+msgstr "Muitos mods vêm como uma DLL que é colocada ao lado do jogo, como dinput8.dll ou winhttp.dll. O Wine só a usa quando é avisado."
+
+#: tricks.rs
+msgid "New Windows data"
+msgstr "Novos dados do Windows"
+
+#: tricks.rs
+msgid "A folder with a Windows of its own, for programs that aren't from Steam."
+msgstr "Uma pasta com um Windows próprio, para programas que não são do Steam."
+
+#: tricks.rs
+msgid "{name} has no Windows data yet, or it runs with its version for Linux. Start it once with Proton first."
+msgstr "{name} ainda não tem dados do Windows, ou roda com a versão para Linux. Inicie-o antes uma vez com o Proton."
+
+#: tricks.rs
+msgid "On Debian it is in the part “contrib” of the sources, and on Ubuntu in “universe” or “multiverse”."
+msgstr "No Debian ele está na parte \"contrib\" das fontes, e no Ubuntu em \"universe\" ou \"multiverse\"."
+
+#: tricks.rs
+msgid "Arch itself doesn't have Protontricks, only its AUR and Flathub do. Some systems that are based on it have it."
+msgstr "O próprio Arch não tem o Protontricks, só o AUR dele e o Flathub têm. Alguns sistemas baseados nele têm."
+
+#: tricks.rs
+msgid "Look for it on Flathub"
+msgstr "Procurar no Flathub"
+
+#: tricks.rs
+msgid "Some games and programs need parts of Windows that Proton and Wine don't have. Winetricks gets them. For games of Steam, Protontricks does that with their own version of Proton."
+msgstr "Alguns jogos e programas precisam de partes do Windows que o Proton e o Wine não têm. O Winetricks as obtém. Para jogos do Steam, o Protontricks faz isso com a versão do Proton de cada um."
+
+#: tricks.rs
+msgid "Windows data of"
+msgstr "Dados do Windows de"
+
+#: tricks.rs
+msgid "Nothing chosen"
+msgstr "Nada escolhido"
+
+#: tricks.rs
+msgid "Another folder…"
+msgstr "Outra pasta…"
+
+#: tricks.rs
+msgid "New…"
+msgstr "Novo…"
+
+#: tricks.rs
+msgid "New Windows data…"
+msgstr "Novos dados do Windows…"
+
+#: tricks.rs
+msgid "Choose the Windows data that you want to change."
+msgstr "Escolha os dados do Windows que você quer mudar."
+
+#: tricks.rs
+msgid "There are no Windows data here yet. A game of Steam gets them when it starts with Proton for the first time."
+msgstr "Ainda não há dados do Windows aqui. Um jogo do Steam os recebe quando inicia com o Proton pela primeira vez."
+
+#: tricks.rs
+msgid "Wine's settings"
+msgstr "Configurações do Wine"
+
+#: tricks.rs
+msgid "Registry"
+msgstr "Registro"
+
+#: tricks.rs
+msgid "Uninstall programs"
+msgstr "Desinstalar programas"
+
+#: tricks.rs
+msgid "Run a program…"
+msgstr "Executar um programa…"
+
+#: tricks.rs
+msgid "DLL of a mod…"
+msgstr "DLL de um mod…"
+
+#: tricks.rs
+msgid "What games need most often"
+msgstr "O que os jogos mais precisam"
+
+#: tricks.rs
+msgid "Find a component"
+msgstr "Procurar um componente"
+
+#: tricks.rs
+msgid "Winetricks doesn't say what it can install."
+msgstr "O Winetricks não diz o que pode instalar."
+
+#: tricks.rs
+msgid " (installed)"
+msgstr " (instalado)"
+
+#: tricks.rs
+msgid "Ticked: {names}"
+msgstr "Marcado: {names}"
+
+#: tricks.rs
+msgid "Tick what you want to install."
+msgstr "Marque o que você quer instalar."
+
+#: tricks.rs
+msgid "Show the windows of the installers"
+msgstr "Mostrar as janelas dos instaladores"
+
+#: tricks.rs
+msgid "A program for Windows"
+msgstr "Um programa para Windows"
+
+#: tricks.rs
+msgid "The folder with the Windows data"
+msgstr "A pasta com os dados do Windows"
+
 #: tuning.rs
 msgid "How early the kernel moves memory that nothing uses right now to swap, from 0 to 200. With a low number, games and programs stay in memory for as long as possible."
 msgstr "Quão cedo o kernel move para o swap a memória que nada usa no momento, de 0 a 200. Com um número baixo, jogos e programas ficam na memória pelo maior tempo possível."
@@ -21918,6 +23122,10 @@ msgid "{n} removed"
 msgid_plural "{n} removed"
 msgstr[0] "{n} removido"
 msgstr[1] "{n} removidos"
+
+#: undoing.rs
+msgid "This put earlier versions back. The usual update brings the newer ones again."
+msgstr "Isto colocou versões anteriores de volta. A atualização normal traz as mais novas de novo."
 
 #: undoing.rs
 msgid "All of it was changed again since then, so there is nothing to put back."
@@ -22112,10 +23320,6 @@ msgstr "Agora: {when}, definido à mão."
 #: uninstall.rs
 msgid "When Snap looks for updates"
 msgstr "Quando o Snap procura atualizações"
-
-#: uninstall.rs
-msgid "Save…"
-msgstr "Salvar…"
 
 #: uninstall.rs
 msgid "Pick one to see what would go."
@@ -23254,8 +24458,24 @@ msgid "Proton version of Steam games"
 msgstr "Versão do Proton dos jogos do Steam"
 
 #: search.rs
-msgid "ge-proton glorious eggroll protonup compatibility tool wine download update latest force"
-msgstr "ge-proton glorious eggroll protonup compatibilidade ferramenta wine baixar atualizar mais recente forçar compatibility tool"
+msgid "ge-proton glorious eggroll compatibility tool wine download update latest force"
+msgstr "ge-proton glorious eggroll compatibilidade ferramenta wine baixar atualizar mais recente forçar compatibility tool"
+
+#: search.rs
+msgid "gamescope for Steam games"
+msgstr "gamescope para jogos do Steam"
+
+#: search.rs
+msgid "upscaling scaling fsr nis sgsr resolution limit frames per second fps hdr vrr adaptive sync borderless fullscreen sharpness"
+msgstr "ampliação escala fsr nis sgsr resolução limite quadros por segundo fps hdr vrr adaptive sync sem bordas tela cheia nitidez"
+
+#: search.rs
+msgid "ProtonDB ratings of Steam games"
+msgstr "Notas do ProtonDB dos jogos do Steam"
+
+#: search.rs
+msgid "platinum gold silver bronze borked compatibility rating reports does it run on linux"
+msgstr "platina ouro prata bronze borked quebrado compatibilidade nota relatos funciona no linux"
 
 #: search.rs
 msgid "Download gaming tools"
@@ -23264,6 +24484,30 @@ msgstr "Baixar ferramentas para jogos"
 #: search.rs
 msgid "steamtinkerlaunch proton-tkg luxtorpeda boxtron roberta northstar steam-play-none wine-ge lutris kron4ek dxvk vkd3d d8vk heroic bottles"
 msgstr "steamtinkerlaunch proton-tkg luxtorpeda boxtron roberta northstar steam-play-none wine-ge lutris kron4ek dxvk vkd3d d8vk heroic bottles"
+
+#: search.rs
+msgid "Windows components for games"
+msgstr "Componentes do Windows para jogos"
+
+#: search.rs
+msgid "winetricks protontricks dll vcrun visual c++ runtime dotnet .net directx d3dx9 d3dcompiler corefonts physx xact prefix"
+msgstr "winetricks protontricks dll vcrun visual c++ runtime dotnet .net directx d3dx9 d3dcompiler corefonts fontes physx xact prefix prefixo"
+
+#: search.rs
+msgid "Wine's settings and registry"
+msgstr "Configurações e registro do Wine"
+
+#: search.rs
+msgid "winecfg regedit wineprefix compatdata dll override native builtin windows version run exe msi setup uninstall"
+msgstr "winecfg regedit wineprefix compatdata dll override native builtin windows versão executar exe msi setup desinstalar"
+
+#: search.rs
+msgid "Settings of SteamTinkerLaunch"
+msgstr "Configurações do SteamTinkerLaunch"
+
+#: search.rs
+msgid "stl reshade special k specialk vkbasalt vortex mod organizer mo2 mods dlss ray tracing primerun mangohud gamemode custom command"
+msgstr "stl reshade special k specialk vkbasalt vortex mod organizer mo2 mods dlss ray tracing primerun mangohud gamemode comando próprio"
 
 #: search.rs
 msgid "Back up game saves"
@@ -23834,8 +25078,8 @@ msgid "It stays on your PC"
 msgstr "Fica no seu PC"
 
 #: welcome.rs
-msgid "Tux Crew collects nothing about you or your PC. It only goes online for what you start yourself, and to look for updates."
-msgstr "O Tux Crew não coleta nada sobre você nem sobre o seu PC. Ele só acessa a internet para o que você mesmo inicia e para procurar atualizações."
+msgid "Tux Crew collects nothing about you or your PC. It only goes online for what you start or turn on yourself, and to look for updates."
+msgstr "O Tux Crew não coleta nada sobre você nem sobre o seu PC. Ele só acessa a internet para o que você mesmo inicia ou ativa e para procurar atualizações."
 
 #: welcome.rs
 msgid "The box above the menu, or Ctrl+F, finds any setting, fix or check by its name."

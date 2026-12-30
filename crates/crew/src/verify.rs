@@ -111,6 +111,10 @@ pub struct Sum {
     way: Way,
     /// In small letters.
     value: String,
+    /// Put together from parts that could be checksums themselves.
+    guess: bool,
+    /// The file that the line speaks of.
+    about: Option<String>,
 }
 
 /// What kinds of checksums there can be, by what a list is called or says above them. None: one that no program here can make.
@@ -135,7 +139,7 @@ fn sum(value: &str, family: Family) -> Option<Sum> {
         return None;
     }
     let way = Way::ALL.into_iter().find(|way| way.long() == value.len() && (*way == Way::Blake2) == (family == Family::Blake2))?;
-    Some(Sum { way, value: value.to_lowercase() })
+    Some(Sum { way, value: value.to_lowercase(), guess: false, about: None })
 }
 
 /// One line of a list: the name, if there is one, and the checksum. "SHA256 (name) = …" says itself which kind it is.
@@ -147,7 +151,7 @@ fn entry(line: &str, family: Option<Family>) -> Option<(Option<&str>, Sum)> {
         let way = Way::named(kind)?;
         let value = value.trim();
         let right = value.len() == way.long() && value.bytes().all(|b| b.is_ascii_hexdigit());
-        return right.then(|| (Some(name), Sum { way, value: value.to_lowercase() }));
+        return right.then(|| (Some(name), Sum { way, value: value.to_lowercase(), guess: false, about: None }));
     }
     let (value, name) = line.split_once(char::is_whitespace).map_or((line, None), |(value, name)| (value, Some(name)));
     let name = name.map(|name| name.trim_start()).map(|name| name.strip_prefix('*').unwrap_or(name)).filter(|name| *name != "-");
@@ -235,12 +239,15 @@ pub enum Pasted {
 /// What somebody has copied from a website: the checksum alone, with the name of its kind in front, a line of a list, or the whole list. file: the
 /// name of the download.
 pub fn typed(text: &str, file: &str) -> Pasted {
-    let found = whole(&text.split_whitespace().collect::<String>());
-    if !found.is_empty() {
-        return Pasted::One(found); // websites put spaces and line ends into long ones
+    let words: Vec<&str> = text.split_whitespace().collect();
+    // websites put spaces and line ends into long ones. But these can also be several
+    let guess = words.len() > 1 && words.iter().all(|word| !whole(word).is_empty());
+    let alike = words.iter().all(|word| word.len() == words[0].len());
+    let found = whole(&words.concat());
+    if !found.is_empty() && (alike || !guess) {
+        return Pasted::One(found.into_iter().map(|sum| Sum { guess, ..sum }).collect());
     }
     let some = |all: Vec<Sum>| if all.is_empty() { Pasted::Nothing } else { Pasted::One(all) };
-    let words: Vec<&str> = text.split_whitespace().collect();
     // "SHA-256: …" and "sha256:…" are one word or two
     let value = |word: &str| whole(word.rsplit(':').next().unwrap_or(word));
     if words.iter().filter(|word| !value(word).is_empty()).count() < 2 {
@@ -293,7 +300,8 @@ fn one_line(text: &str) -> Option<Vec<Sum>> {
             return Some(vec![sum]);
         }
     }
-    let mut all: Vec<Sum> = [Family::Usual, Family::Blake2].into_iter().filter_map(|family| Some(entry(text, Some(family))?.1)).collect();
+    let line = |family| entry(text, Some(family)).map(|(name, sum)| Sum { about: name.map(String::from), ..sum });
+    let mut all: Vec<Sum> = [Family::Usual, Family::Blake2].into_iter().filter_map(line).collect();
     all.dedup(); // a line can say itself which kind it is
     (!all.is_empty()).then_some(all)
 }
@@ -592,6 +600,8 @@ struct Check<'a> {
     rooms: usize,
     found: Vec<Worth>,
     wrong: bool,
+    /// Why it isn't known whether the one fits that somebody has pasted.
+    open: Option<String>,
 }
 
 impl Check<'_> {
@@ -875,7 +885,7 @@ fn work(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper, file: &Path, typed: &[S
         _ => return Ended::with(ended::FAILED, tr!("The file isn't there any more")),
     };
     let Some(folder) = Private::new(pc) else { return Ended::with(ended::FAILED, tr!("There is no room for a folder of its own")) };
-    let mut check = Check { pc, emit, stopper, file, known: HashMap::new(), folder, rooms: 0, found: vec![], wrong: false };
+    let mut check = Check { pc, emit, stopper, file, known: HashMap::new(), folder, rooms: 0, found: vec![], wrong: false, open: None };
     if size > LONG {
         check.say(tr!("The file has {size}, so this can take a while.", size = human(size)));
     }
@@ -914,6 +924,10 @@ fn work(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper, file: &Path, typed: &[S
         check.say(tr!("Don't open this file. Delete it, and download it again. If it still doesn't match, ask its maker."));
         return Ended::with(ended::FAILED, tr!("IT DOESN'T MATCH, don't open this file"));
     }
+    // what lies next to the file mustn't make up for it: often it comes from the same place
+    if let Some(why) = check.open {
+        return Ended::with(ended::HELD, why);
+    }
     let best = check.found.into_iter().reduce(|a, b| if b > a { b } else { a }).unwrap_or(Worth::Nothing);
     match best {
         Worth::Nothing => Ended::with(ended::HELD, tr!("Nothing could be compared")),
@@ -942,8 +956,28 @@ impl Check<'_> {
         if self.stopper.stopped() {
             return;
         }
+        let file = self.file.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let not_compared = || Some(tr!("The checksum that you have pasted couldn't be compared"));
         if let Some(way) = unknown {
+            self.open = not_compared();
             return self.say(tr!("The {kind} checksum couldn't be worked out.", kind = way.name()));
+        }
+        if typed[0].guess {
+            self.open = not_compared();
+            return self.say(tr!(
+                "What you have pasted doesn't fit as one checksum. If it is more than one, paste only the one of {file}.",
+                file = printable(&file, 60)
+            ));
+        }
+        let names = [Some(file.clone()), first_name(&file)];
+        let other = typed[0].about.as_ref().filter(|name| !names.iter().flatten().any(|own| name.rsplit('/').next() == Some(own)));
+        if let Some(name) = other {
+            self.open = Some(tr!("The checksum that you have pasted is for another file"));
+            return self.say(tr!(
+                "What you have pasted doesn't fit. It is about {name}, and this file is called {file}. Look for the line of this file.",
+                name = printable(name, 60),
+                file = printable(&file, 60)
+            ));
         }
         self.wrong = true;
         self.say(tr!("The checksum that you have pasted is another one: {value}", value = typed[0].value));
@@ -1098,7 +1132,8 @@ mod tests {
             format!("{a}  x.iso"),
             format!("{} {}\n{}", &a[..20], &a[20..40], &a[40..]),
         ] {
-            assert_eq!(one(typed(&text, "x.iso")).unwrap(), [Sum { way: Way::Sha256, value: a.clone() }], "{text}");
+            let about = text.contains("x.iso").then(|| "x.iso".into());
+            assert_eq!(one(typed(&text, "x.iso")).unwrap(), [Sum { way: Way::Sha256, value: a.clone(), guess: false, about }], "{text}");
         }
         assert_eq!(ways(&"0".repeat(32)), Some(vec![Way::Md5]));
         assert_eq!(ways(&"0".repeat(128)), Some(vec![Way::Sha512, Way::Blake2]), "both are that long");
@@ -1115,7 +1150,7 @@ mod tests {
     fn a_whole_list_is_pasted() {
         let (a, b, c) = ("a".repeat(64), "b".repeat(64), "c".repeat(128));
         let md5 = "d".repeat(32);
-        let right = Pasted::One(vec![Sum { way: Way::Sha256, value: b.clone() }]);
+        let right = Pasted::One(vec![Sum { way: Way::Sha256, value: b.clone(), guess: false, about: None }]);
         for text in [
             format!("{a}  desk.iso {b}  x.iso"),
             format!("{a} *desk.iso\n{b} *./x.iso\n"),
@@ -1137,7 +1172,9 @@ mod tests {
         ] {
             assert_eq!(typed(&text, "x.iso"), Pasted::Many, "nobody can tell: {text}");
         }
-        assert_eq!(typed(&format!("{a} {b}"), "x.iso"), Pasted::One(whole(&format!("{a}{b}"))), "one long one in two lines");
+        let guess = whole(&format!("{a}{b}")).into_iter().map(|sum| Sum { guess: true, ..sum }).collect();
+        assert_eq!(typed(&format!("{a} {b}"), "x.iso"), Pasted::One(guess), "one long one in two lines");
+        assert_eq!(typed(&format!("{md5} {a}"), "x.iso"), Pasted::Many, "nobody breaks one like that");
     }
 
     #[test]
@@ -1248,7 +1285,9 @@ mod tests {
     fn a_program_that_is_missing() {
         let b = bench(&[(LIST, &format!("{}  app.iso\n", sha256("hello")))], None);
         let (_, words, said) = b.check(&"0".repeat(96));
-        assert!(words == "The checksum is right" && said.contains("The SHA-384 checksum couldn't be worked out."), "{words}: {said}");
+        assert!(said.contains("The SHA-384 checksum couldn't be worked out."), "{said}");
+        // the list can come from the same place as a wrong file
+        assert_eq!(words, "The checksum that you have pasted couldn't be compared");
     }
 
     #[test]
@@ -1263,6 +1302,38 @@ mod tests {
         let (code, words, said) = b.check("");
         assert_eq!((code, words.as_str()), (ended::FAILED, "IT DOESN'T MATCH, don't open this file"));
         assert!(said.contains(&sha256("other")) && said.contains("Delete it"), "{said}");
+    }
+
+    /// A column with two of them looks like a long one that a website has broken. It is no reason to throw away a good file.
+    #[test]
+    fn two_that_look_like_one() {
+        let b = bench(&[], None);
+        let (code, words, said) = b.check(&format!("{} {}", sha256("other"), sha256("hello")));
+        assert_eq!((code, words.as_str()), (ended::HELD, "The checksum that you have pasted couldn't be compared"), "{said}");
+        assert!(said.contains("doesn't fit as one checksum. If it is more than one, paste only the one of app.iso.") && !said.contains("Delete it"));
+        let long = hex(Sha512::digest("hello"));
+        let (code, words, _) = b.check(&format!("{}\n{}", &long[..64], &long[64..]));
+        assert_eq!((code, words.as_str()), (ended::DONE, "The checksum is right"));
+        let (code, ..) = b.check(&"a".repeat(128));
+        assert_eq!(code, ended::FAILED);
+        // a list that fits can come from the same place as a wrong file
+        let b = bench(&[(LIST, &format!("{}  app.iso\n", sha256("hello")))], None);
+        let other = hex(Sha512::digest("other"));
+        assert_eq!(b.check(&format!("{}\n{}", &other[..64], &other[64..])).0, ended::HELD);
+        assert_eq!(b.check(&format!("{}\n{}", &long[..64], &long[64..])).0, ended::DONE);
+    }
+
+    #[test]
+    fn the_line_of_another_file() {
+        let b = bench(&[], None);
+        let (code, words, said) = b.check(&format!("{}  other.iso", sha256("other")));
+        assert_eq!((code, words.as_str()), (ended::HELD, "The checksum that you have pasted is for another file"), "{said}");
+        assert!(said.contains("It is about other.iso, and this file is called app.iso.") && !said.contains("Delete it"), "{said}");
+        // people give their downloads other names
+        assert_eq!(b.check(&format!("{}  other.iso", sha256("hello"))).0, ended::DONE);
+        for line in [format!("{}  app.iso", sha256("other")), format!("SHA256 (./app.iso) = {}", sha256("other"))] {
+            assert_eq!(b.check(&line).0, ended::FAILED, "{line}");
+        }
     }
 
     #[test]

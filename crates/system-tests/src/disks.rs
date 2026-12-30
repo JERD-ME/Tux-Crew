@@ -93,6 +93,31 @@ fn encryption(b: &mut Bench) {
         println!("{said:?}");
         b.expect("a wrong password", code != ended::DONE && !opens(b, "fourth secret"), &said);
     }
+    // a drive that also opens by itself on this PC, here with a word that the kernel holds: then nobody can check the password that stays
+    let fix = encrypt::password(&b.pc, &part, How::Add, &second, &third);
+    go(b, "one more again", fix);
+    let word = b"second secret";
+    let kept = unsafe {
+        nix::libc::syscall(
+            nix::libc::SYS_add_key,
+            c"user".as_ptr(),
+            c"tux-crew:test".as_ptr(),
+            word.as_ptr(),
+            word.len(),
+            nix::libc::KEY_SPEC_SESSION_KEYRING, // which the programs below this one see
+        )
+    };
+    let added = b.pc.run(["cryptsetup", "token", "add", "--key-description", "tux-crew:test", &path]);
+    b.expect("the drive opens by itself", kept > 0 && added.0 == 0 && opens(b, "nonsense"), &added);
+    if let Ok(fix) = encrypt::password(&b.pc, &part, How::Remove, &second, &wrong) {
+        let (code, said) = b.ask(&fix.id);
+        println!("{said:?}");
+        b.expect("no password goes then", code != ended::DONE && said.concat().contains("without a password"), &said);
+    }
+    let gone = b.pc.run(["cryptsetup", "token", "remove", "--token-id", "0", &path]);
+    let fix = encrypt::password(&b.pc, &part, How::Remove, &third, &second);
+    go(b, "one less again", fix);
+    b.expect("and one after that", gone.0 == 0 && opens(b, "second secret") && !opens(b, "third secret"), &gone);
     // what is in it can be used
     put(Path::new("/run/key"), "second secret", 0o600);
     b.pc.run(["cryptsetup", "open", "--key-file", "/run/key", &path, "safe"]);
@@ -146,7 +171,7 @@ fn at_each_start(b: &mut Bench) {
     go(b, "off", Ok(atstart::off(&one)));
     b.expect("it stays mounted for now", mounted(b, "/mnt/pictures"), ());
     let Some(one) = line(b) else { return b.expect("the line is still there", false, ()) };
-    go(b, "on", Ok(atstart::on(&one)));
+    go(b, "on", Ok(atstart::on(&b.pc, &one)));
     b.expect("mounted again", mounted(b, "/mnt/pictures"), ());
     let one = line(b).unwrap_or(one);
     go(b, "taken out", Ok(atstart::remove(&one)));

@@ -22,7 +22,7 @@ use crate::steam::{self, appinfo, shortcuts};
 use crate::text::printable;
 use crate::tr;
 
-pub use store::{BACK, Copy, KEPT, STEP, State, absent, back, back_up, bring_back, copies, list, place, run_all, set_place, state, step};
+pub use store::{BACK, Copy, KEPT, STEP, State, absent, back, back_up, bring_back, copies, list, place, run_all, same, set_place, state, step};
 
 /// More files than this are no saves.
 const MOST: usize = 50_000;
@@ -107,6 +107,11 @@ impl Named {
 }
 
 impl Rules {
+    /// Can this folder be a link of the user to another drive? The search goes through those, and so does the way back.
+    fn may_lead_away(&self, root: &str, folder: &Path) -> bool {
+        root == "home" && self.shelves.iter().map(PathBuf::as_path).chain([Path::new(UNITY), Path::new(RENPY)]).any(|one| one.starts_with(folder))
+    }
+
     fn is_on_a_shelf(&self, path: &Path) -> bool {
         let parts: Vec<&OsStr> = path.iter().collect();
         (1..parts.len()).any(|n| {
@@ -501,10 +506,14 @@ fn without_number(name: &str) -> &str {
 
 /// Folders below the home folder in which programs for Linux keep the files of the user, each in one of its own.
 fn shelves(pc: &Pc) -> Vec<PathBuf> {
-    let documents = user_folder(pc, "DOCUMENTS", "Documents");
-    let documents = documents.strip_prefix(&pc.home).unwrap_or(Path::new("Documents")).to_path_buf();
+    let mut documents = vec![user_folder(pc, "DOCUMENTS", "Documents")];
+    // some games always take the English name. As a link, it would only lead to the same files once more
+    let english = Path::new("Documents");
+    if documents[0] != english && !pc.home.join(english).is_symlink() {
+        documents.push(english.into());
+    }
     let mut all: Vec<PathBuf> = [".config", ".local/share", ".local/share/godot/app_userdata", ".config/Epic", "My Games"].map(PathBuf::from).into();
-    all.extend([documents.join("My Games"), documents]);
+    all.extend(documents.into_iter().flat_map(|one| [one.join("My Games"), one]));
     all
 }
 

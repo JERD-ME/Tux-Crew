@@ -117,9 +117,8 @@ fn a_print_service_that_hangs() {
     did.lock().unwrap().push("silent".into());
     rig.press("Clear what waits…");
     let there = |rig: &Rig| rig.sees("didn't answer in time");
-    rig.until("it says so", |app| app.bridge.free());
-    rig.frames(3);
-    assert!(there(&rig) && !rig.sees("Nothing waits there any more."));
+    rig.until_sees("didn't answer in time");
+    assert!(!rig.sees("Nothing waits there any more."));
     rig.press("Rescan");
     rig.read("the page has looked", |lines| lines.len() > 2);
     assert!(there(&rig) && !rig.sees("Nothing waits to be printed."));

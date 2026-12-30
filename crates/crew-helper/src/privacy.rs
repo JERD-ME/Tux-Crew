@@ -154,7 +154,8 @@ fn find_old(h: &Helper, place: &Place, now: &InUse, since: i64) -> Result<Vec<Pa
                 continue;
             }
             let idle = folder.walk(&name, &mut |_, _, path, found| match found {
-                Found::Thing(seen) => seen.kind != Kind::Door && !seen.used_since(since) && !place.stays(path),
+                // a container can have it open under another name
+                Found::Thing(seen) => seen.kind != Kind::Door && !seen.used_since(since) && !now.open.contains(&seen.id) && !place.stays(path),
                 Found::Shut => false,
             });
             if idle {
@@ -277,21 +278,30 @@ fn preview_sizes(h: &mut Helper, key: &str, all: &[&str]) -> Step {
     Ok(())
 }
 
+/// How it ends when some of it stays, for this reason. any: something else went.
+pub fn end_with(any: bool, stays: Option<i32>) -> Step {
+    match stays {
+        None => Ok(()),
+        Some(_) if any => Err(ended::PARTLY),
+        Some(why) => Err(why),
+    }
+}
+
 /// Deletes the files in the folders that the list has shown. The folders stay.
 fn empty(h: &mut Helper, key: &str, all: &[&str]) -> Step {
     let List::Paths(shown) = h.approved(key)? else { return Err(CHANGED) };
     h.known_list()?;
     let mounts = h.mounts()?;
-    let mut end = Ok(());
+    let (mut any, mut stays) = (false, None);
     for path in paths(all).into_iter().filter(|p| shown.contains(p)) {
         let Ok(folder) = Folder::open(&h.pc, &path) else { continue };
         if h.spare(&[&path]).is_err() {
-            end = Err(ended::KEPT);
+            stays = stays.or(Some(ended::KEPT));
             continue;
         }
         if mounts.iter().any(|m| m.place != path && m.place.starts_with(&path)) {
             h.say(format!("Left alone: something is mounted in {}.", path.display()));
-            end = Err(ended::PARTLY);
+            stays = stays.or(Some(ended::HELD));
             continue;
         }
         let mut tally = Tally::default();
@@ -306,12 +316,16 @@ fn empty(h: &mut Helper, key: &str, all: &[&str]) -> Step {
         if let Err(e) = walked {
             tally.count(&path, Err(e));
         }
+        any |= tally.gone > 0;
         match tally.end(h) {
-            Ok(()) => h.say(format!("Emptied {}", path.display())),
-            Err(_) => end = Err(ended::FAILED),
+            Ok(()) => {
+                any = true;
+                h.say(format!("Emptied {}", path.display()));
+            }
+            Err(_) => stays = Some(ended::FAILED),
         }
     }
-    end
+    end_with(any, stays)
 }
 
 pub fn preview_tmp(h: &mut Helper, _: &[&str]) -> Step {
@@ -534,7 +548,10 @@ pub fn older_logs(h: &mut Helper, words: &[&str]) -> Step {
     h.spare(&JOURNALS.map(Path::new))?;
     let mut end = Ok(());
     if h.have("journalctl") {
-        h.run(&["journalctl", "--rotate"]);
+        // It deletes whole files, by their first message. By age, the file of now would be one of them, up to the last minute
+        if part == "all" || part.ends_with("-mb") {
+            h.run(&["journalctl", "--rotate"]);
+        }
         end = h.step(&["journalctl", option]);
     } else if shown.is_empty() {
         return h.unsupported();
@@ -786,7 +803,7 @@ mod tests {
         b.link("/proc/70/fd/3", &real);
         let mut h = b.helper();
         assert_eq!((h.act("preview-tmp"), h.act("tmp")), (Ok(()), Ok(())));
-        assert_eq!(there(&b, "/tmp/a"), ["one"]);
+        assert_eq!(there(&b, "/tmp/a"), ["one", "two"]); // a folder goes as a whole or not at all
     }
 
     #[test]
@@ -852,7 +869,7 @@ mod tests {
         assert_eq!((h.act("preview-tmp"), h.act("tmp"), there(&b, "/tmp")), (Ok(()), Ok(()), vec!["build root".to_string()]));
         assert!(b.pc.exists("/tmp/build root/home/letter"));
         b.said();
-        assert_eq!((h.act("preview-crash-files"), h.act("crash-files")), (Ok(()), Err(ended::PARTLY)));
+        assert_eq!((h.act("preview-crash-files"), h.act("crash-files")), (Ok(()), Err(ended::HELD)));
         assert!(b.pc.exists("/var/crash/in/letter") && b.said().ends_with("Left alone: something is mounted in /var/crash.\n"));
     }
 
@@ -890,6 +907,12 @@ mod tests {
         assert_eq!(b.said(), "/var/crash stays: it is on your never-touch list, or a part of it is.\n");
         assert!(b.pc.exists("/var/crash/a") && b.pc.exists("/var/lib/systemd/coredump/new"));
         assert_eq!((h.act("preview-crash-files"), b.said()), (Ok(()), "/var/lib/systemd/coredump  8.0KB\n".into()));
+        // one of two comes onto the list while the question is open
+        h.never = Some(Never::default());
+        assert_eq!(h.act("preview-crash-files"), Ok(()));
+        h.never = Never::read(&words(&["f/var/crash/a"]));
+        assert_eq!(h.act("crash-files"), Err(ended::PARTLY));
+        assert!(b.pc.exists("/var/crash/a") && !b.pc.exists("/var/lib/systemd/coredump/new"));
     }
 
     #[test]
@@ -942,7 +965,7 @@ mod tests {
     #[test]
     fn what_is_locked_stays_and_is_said() {
         let b = later();
-        put(&b, &["/tmp/rubbish/locked", "/tmp/rubbish/x", "/root/.bash_history", "/var/crash/locked"]);
+        put(&b, &["/tmp/rubbish/locked", "/tmp/rubbish/x", "/root/.bash_history", "/var/crash/locked", "/var/crash/other"]);
         let locked = ["/tmp/rubbish/locked", "/root/.bash_history", "/var/crash/locked"].map(|p| b.pc.path(p));
         if !lock(&locked[0], true) {
             return;
@@ -953,16 +976,18 @@ mod tests {
             assert_eq!(h.act(&format!("preview-{key}")), Ok(()));
         }
         b.said();
-        let ends = [h.act("tmp"), h.act("root-history"), h.act("crash-files")];
+        let ends = [h.act("tmp"), h.act("root-history"), h.act("crash-files"), h.act("preview-crash-files").and_then(|()| h.act("crash-files"))];
         let there = locked.each_ref().map(|p| p.exists() && files::file_flags(p) & files::IMMUTABLE != 0);
         locked.iter().for_each(|p| assert!(lock(p, false)));
-        assert_eq!(ends, [Err(ended::PARTLY), Ok(()), Err(ended::FAILED)]);
+        assert_eq!(ends, [Err(ended::PARTLY), Ok(()), Err(ended::PARTLY), Err(ended::FAILED)]);
         assert_eq!(there, [true; 3]);
-        assert_eq!(
-            b.said(),
-            "1 file(s) deleted.\n1 file(s) couldn't be deleted, for example /tmp/rubbish/locked. They can be locked with chattr.\n\
-             Left alone: /root/.bash_history is locked, probably on purpose so that nothing is saved in it.\n\
-             1 file(s) couldn't be deleted, for example /var/crash/locked. They can be locked with chattr.\n"
+        let said = b.said();
+        assert!(
+            said.starts_with(
+                "1 file(s) deleted.\n1 file(s) couldn't be deleted, for example /tmp/rubbish/locked. They can be locked with chattr.\n\
+                 Left alone: /root/.bash_history is locked, probably on purpose so that nothing is saved in it.\n"
+            ) && said.ends_with("1 file(s) couldn't be deleted, for example /var/crash/locked. They can be locked with chattr.\n"),
+            "{said}"
         );
     }
 
@@ -1023,9 +1048,10 @@ mod tests {
             std::fs::File::options().write(true).open(file).unwrap().set_modified(at).unwrap();
         }
         for (words, runs) in [
-            ("1-week", "RAN --rotate\nRAN --vacuum-time=1w\n"),
+            ("1-week", "RAN --vacuum-time=1w\n"),
             ("500-mb and-files", "RAN --rotate\nRAN --vacuum-size=500M\n"),
-            ("1-week and-files", "RAN --rotate\nRAN --vacuum-time=1w\nOld text logs in /var/log: 4 files, 16KB deleted\n"),
+            ("all", "RAN --rotate\nRAN --vacuum-time=1s\n"),
+            ("1-week and-files", "RAN --vacuum-time=1w\nOld text logs in /var/log: 4 files, 16KB deleted\n"),
         ] {
             h.act(&format!("preview-older-logs {words}")).unwrap();
             b.said();

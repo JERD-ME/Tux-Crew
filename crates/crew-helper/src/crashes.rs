@@ -12,7 +12,7 @@ use crew_base::{base64, ended};
 use crate::delete::{Folder, Found, Kind, Tally};
 use crate::helper::{Helper, Step, WRONG};
 use crate::own::reach;
-use crate::privacy::short;
+use crate::privacy::{end_with, short};
 
 /// Which program a report of ABRT is about.
 fn program(h: &Helper, folder: &str, name: &OsStr) -> Option<Vec<u8>> {
@@ -50,7 +50,7 @@ pub fn delete(h: &mut Helper, words: &[&str]) -> Step {
     }
     h.known_list()?;
     let mounts = h.mounts()?;
-    let (mut end, mut any) = (Ok(()), false);
+    let (mut stays, mut any) = (None, false);
     for place in FOLDERS {
         let path = Path::new(place);
         let Ok(folder) = Folder::open(&h.pc, path) else { continue };
@@ -71,12 +71,12 @@ pub fn delete(h: &mut Helper, words: &[&str]) -> Step {
             continue;
         }
         if h.spare(&[path]).is_err() {
-            end = Err(ended::KEPT);
+            stays = stays.or(Some(ended::KEPT));
             continue;
         }
         if mounts.iter().any(|m| m.place != path && m.place.starts_with(path)) {
             h.say(format!("Left alone: something is mounted in {place}."));
-            end = Err(ended::PARTLY);
+            stays = stays.or(Some(ended::HELD));
             continue;
         }
         let (mut tally, mut bytes) = (Tally::default(), 0);
@@ -100,13 +100,13 @@ pub fn delete(h: &mut Helper, words: &[&str]) -> Step {
             h.say(format!("{place}: {} deleted", short(bytes)));
         }
         if let Err(code) = tally.end(h) {
-            end = Err(code);
+            stays = stays.filter(|code| *code == ended::FAILED).or(Some(code));
         }
     }
-    if !any && end.is_ok() {
+    if !any && stays.is_none() {
         h.say("There was nothing left to delete.");
     }
-    end
+    end_with(any, stays)
 }
 
 #[cfg(test)]
@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(h.act("crash-records"), Err(WRONG));
         h.act(&format!("keep {}", words(&["f/var/crash/_usr_bin_bar.1000.crash"]))).unwrap();
         b.said();
-        assert_eq!(h.act("crash-records all"), Err(ended::KEPT));
+        assert_eq!(h.act("crash-records all"), Err(ended::PARTLY)); // the rest went
         assert!(b.pc.exists("/var/crash/_usr_bin_foo.1000.crash") && !b.pc.exists("/var/spool/abrt/ccpp-1"));
         h.never = None;
         assert_eq!(h.act("crash-records all"), Err(ended::KEPT));

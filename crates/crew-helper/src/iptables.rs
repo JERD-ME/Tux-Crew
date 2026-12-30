@@ -599,6 +599,13 @@ impl Helper {
         Some(sides)
     }
 
+    /// Its rules keep something out, but it can't show all of its tables, so `iptables` says nothing.
+    pub fn iptables_hides_some(&self) -> bool {
+        let all: Vec<String> = Ip::BOTH.iter().filter_map(|ip| self.iptables_said(*ip)).collect();
+        let keeps_out = |text: &String| table(&own(&iptables::read(text)), "filter").is_some_and(|filter| iptables::keeps_out(filter, None));
+        !all.iter().all(|text| iptables::is_whole(text)) && all.iter().any(keeps_out)
+    }
+
     /// None: there is no iptables on this PC, or somebody else is at work in its tables, too.
     pub fn iptables(&self) -> Option<Now> {
         let sides = self.iptables_sides()?;
@@ -1075,6 +1082,7 @@ fn change(h: &Helper, now: &Now, words: &[&str], asked: Option<&Wish>) -> Result
     let mut then = if kept && now.starts() { Then::Save } else { Then::Nothing };
     let mut turns = now.turns();
     let mut sides = false; // is it about all that comes in?
+    let mut strangers = vec![];
     let lines = match (words, asked) {
         (_, Some(asked)) => {
             let (new, told) = wish(h, now, asked)?;
@@ -1182,6 +1190,11 @@ fn change(h: &Helper, now: &Now, words: &[&str], asked: Option<&Wish>) -> Result
             }
             then = Then::TurnOn;
             sides = true;
+            // iptables shows its own ones, and the page has them
+            if !now.is_on() {
+                let its = |t: &crew_base::nft::Table| ["ip", "ip6"].iter().any(|family| t.is(family, "filter"));
+                strangers = h.nft_strangers(|t| its(t) && t.firewall().is_some_and(|chain| chain.name == "INPUT"));
+            }
             // what is at work now only has to be loaded at every start
             let mut file = vec![];
             if now.is_on() {
@@ -1231,6 +1244,7 @@ fn change(h: &Helper, now: &Now, words: &[&str], asked: Option<&Wish>) -> Result
         let without = turns.iter().filter(|t| now.file(t.ip).is_none() && (!is_empty(&t.before) || !is_empty(&t.after)));
         lines.extend(without.map(|t| format!("! nofile {}", t.ip.name())));
     }
+    lines.extend((!strangers.is_empty()).then(|| format!("! strangers {}", strangers.join(", "))));
     lines.extend(turns.iter().any(loses_answers).then(|| "! answers".into()));
     lines.extend(open_side(&turns).filter(|_| sides).map(|ip| format!("! open {}", ip.name())));
     if !matches!(then, Then::Nothing) && !is_off {
@@ -1950,6 +1964,17 @@ X
         assert!(list.contains("(IPv6)\n- policy ACCEPT\n") && list.ends_with("@ netfilter-persistent.service\n+ enabled\n"), "{list}");
         assert!(end == Ok(()) && said.starts_with("The rules as they were are kept: /var/lib/tux-crew/iptables/rules.v4\n"), "{said}");
         assert!(b.pc.word("/var/lib/tux-crew/iptables/rules.v4").contains("-A FORWARD -i wg0 -j ACCEPT\n"));
+        // rules of nftables that somebody has loaded are at work, too. Those of iptables stand in the same list
+        let b = bench([vpn, BLANK], [FILE, SIX]);
+        enabled(&b, false);
+        let table = |name: &str, chain: &str| {
+            format!("table {name} {{ # handle 1\n\tchain {chain} {{ # handle 1\n\t\ttype filter hook input priority filter; policy drop;\n\t}}\n}}\n")
+        };
+        for name in ["inet mine", "inet filter", "ip mine"] {
+            b.program("nft", &format!("echo '{}{}'", table(name, "INPUT"), table("ip filter", "INPUT")));
+            let (list, ..) = tries(&b, "iptables on", "");
+            assert!(list.contains(&format!("\n! strangers {name}\n")), "{list}");
+        }
         // this is at work, so the files get it, and all that is in them goes
         let b = bench([&vpn.replace("INPUT ACCEPT", "INPUT DROP"), BLANK], [FILE, SIX]);
         enabled(&b, false);

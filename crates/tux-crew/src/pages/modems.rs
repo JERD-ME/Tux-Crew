@@ -4,7 +4,7 @@
 use crew::modem::{self, Internet, Message, Modem, Modems, Pin};
 use crew::network::{self, Connection};
 use crew::pc::Stopper;
-use crew::step::{Fix, Job};
+use crew::step::{self, Fix, Job};
 use crew::system::Pm;
 use crew::{tr, trn};
 
@@ -93,7 +93,7 @@ fn message(modem: &Modem, m: &Message) -> Thing<Mobile> {
 fn step(title: String, note: impl Into<Part>, work: Job, stop: Option<Stopper>) -> Fix {
     let note = note.into();
     let grave = matches!(note, Part::Warn(_));
-    Fix { record: "tool".into(), group: String::new(), grave, stop, ..Fix::own("modem", title, note.text(), work) }
+    Fix { record: "tool".into(), group: String::new(), grave, stop, partly: step::in_part(), ..Fix::own("modem", title, note.text(), work) }
 }
 
 fn run(words: &[&str], title: String, note: String) -> Next {

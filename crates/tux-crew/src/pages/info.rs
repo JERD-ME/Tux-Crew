@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use crew::hwinfo::{self, Root, Sensor, Sensors};
+use crew::hwinfo::{self, Reading, Root, Sensor, Sensors};
 use crew::step::ended;
 use crew::text::reason;
 use crew::words::tr as say;
@@ -166,7 +166,7 @@ pub struct Info {
     sensors: Arc<Mutex<Sensors>>,
     wish: Arc<Wish>,
     again: Option<Again>,
-    latest: Vec<Sensor>,
+    latest: Reading,
     live: Live,
     about_live: String,
     past: Past,
@@ -201,7 +201,7 @@ impl Info {
             sensors: Arc::default(),
             wish: Arc::default(),
             again: None,
-            latest: vec![],
+            latest: Reading::default(),
             live: Live::default(),
             about_live: String::new(),
             past: Past::default(),
@@ -422,9 +422,9 @@ impl Info {
 
     fn note(&self) -> String {
         match () {
-            () if self.on_past() => String::new(),
             () if self.reading.is_some() => self.doing.clone(),
             () if !self.said.is_empty() => self.said.clone(),
+            () if self.on_past() => String::new(),
             () if self.on_sensors() => self.about_live.clone(),
             () if self.pages.is_empty() => String::new(),
             () if self.on_kernel() => tr!("This page only reads. The view “Kernel settings”, at the top, can change them."),
@@ -447,17 +447,17 @@ impl Info {
         let (looking, wish) = (Looking(self.sensors.clone()), self.wish.clone());
         let then = |app: &mut crate::app::App, values: Values| {
             if let Some(values) = values {
-                app.pages.info.took_values(values);
+                app.pages.info.took_values(values, app.bridge.pc.now());
             }
         };
         self.again = Some(bridge.again(EVERY, move |work| look(work, &looking.0, &wish), then));
     }
 
-    fn took_values(&mut self, values: Result<(Vec<Sensor>, String), String>) {
+    fn took_values(&mut self, values: Result<(Vec<Sensor>, String), String>, at: f64) {
         match values {
             Ok((found, missing)) => {
                 self.live.take(&found);
-                self.latest = found;
+                self.latest = Reading { all: found, at };
                 self.about_live = if missing.is_empty() { tr!("Read every 2 seconds, only while you look at this page.") } else { missing };
             }
             Err(error) => {

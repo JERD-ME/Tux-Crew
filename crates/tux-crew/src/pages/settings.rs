@@ -542,7 +542,7 @@ impl Page for SettingsPage {
             kit::dim(
                 ui,
                 tr!(
-                    "It changes nothing, but your package manager can go online to look for updates. By itself, the app only goes online for new versions, and only if you turn that on below."
+                    "It changes nothing, but your package manager can go online to look for updates. By itself, the app only goes online for new versions and for ratings of games, and only if you turn that on."
                 ),
             );
 

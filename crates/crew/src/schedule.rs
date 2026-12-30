@@ -498,10 +498,7 @@ fn units(pc: &Pc, plan: &Plan) -> [(String, String); 2] {
         Often::Monthly => format!("OnCalendar=*-*-{} {time}:00\n", plan.monthday),
     });
     let calendar: String = calendar.collect();
-    // also right after signing in: a run can still wait for the password
-    let root = root_plan(pc).often;
-    let asks = ADMIN.iter().any(|id| plan.often.contains_key(*id) && !root.contains_key(*id));
-    let after = if asks { "OnStartupSec=1min\n" } else { "" };
+    // also right after signing in: a run can still wait for the password, or its time came while the system was started that is kept beside this one
     let note = format!("# Made by {NAME}. Turn the schedule off in the app to remove it.\n");
     let app = menu_target(pc).unwrap_or_default();
     [
@@ -517,7 +514,7 @@ fn units(pc: &Pc, plan: &Plan) -> [(String, String); 2] {
         (
             format!("{UNIT}.timer"),
             format!(
-                "{note}[Unit]\nDescription={NAME}, times of the scheduled run\n\n[Timer]\n{calendar}{after}Persistent=true\n\n\
+                "{note}[Unit]\nDescription={NAME}, times of the scheduled run\n\n[Timer]\n{calendar}OnStartupSec=1min\nPersistent=true\n\n\
                  [Install]\nWantedBy=timers.target\n"
             ),
         ),

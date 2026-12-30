@@ -309,7 +309,7 @@ pub fn running(pc: &Pc) -> Vec<String> {
 }
 
 pub fn window_manager(pc: &Pc, programs: &[String]) -> String {
-    let name = MANAGERS.iter().find(|(program, ..)| programs.iter().any(|p| p == program)).map(|(program, name, askable)| {
+    let name = MANAGERS.iter().find(|(program, ..)| programs.iter().any(|p| tasks::one_of(&[program], p))).map(|(program, name, askable)| {
         let version = if *askable { version_of(pc, &[program, "--version"]) } else { String::new() };
         joined([(*name).into(), version], " ")
     });
@@ -772,7 +772,7 @@ pub fn logo(pc: &Pc) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::hwinfo::{collect, fake, report};
+    use crate::hwinfo::{Reading, collect, fake, report};
     use crate::system::System;
     use crate::tasks::Task;
 
@@ -969,6 +969,8 @@ mod tests {
         home.env("XDG_SESSION_TYPE", "wayland");
         assert_eq!((shell(&home.pc), desktop(&home.pc)), ("bash 5.3.0".into(), "KDE Plasma 6.7.1".into()));
         assert_eq!(window_manager(&home.pc, &["kwin_wayland".into()]), "KWin 6.7.1 (Wayland)");
+        // Linux only keeps 15 letters of a name
+        assert_eq!(window_manager(&home.pc, &["deepin-kwin_way".into()]), "Deepin KWin (Wayland)");
 
         home.pc.put("/proc/70/comm", ".kwin_wayland-w\n"); // NixOS starts them under another name, and Linux cuts it off
         home.pc.put("/proc/80/comm", ".konsole-wrappe\n");
@@ -1081,13 +1083,13 @@ mod tests {
         let parts: Vec<&str> = pages[0].sections[1].rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(parts, ["Motherboard", "BIOS", "Memory", "Drive"]);
         pages[0].sections[0].add("Disk (/run/media/alex/HOLIDAY)", "1.0 GB of 4.0 GB (25%), ext4");
-        let hidden = report(&pc, &pages, false, &[]);
+        let hidden = report(&pc, &pages, false, &Reading::default());
         assert!(hidden.contains("Disk (/run/media/(hidden)):") && hidden.contains("1.0 GB of 4.0 GB (25%), ext4"));
         for word in ["HOLIDAY", "alex", "192.168.1.50"] {
             assert!(!hidden.contains(word), "{word}");
         }
         pages[0].sections[0].add("Disk (/media/Photos, Berlin 2024)", "2.0 GB of 4.0 GB (50%), exfat");
-        assert!(!report(&pc, &pages, false, &[]).contains("Berlin"));
-        assert!(report(&pc, &pages, true, &[]).contains("Berlin"));
+        assert!(!report(&pc, &pages, false, &Reading::default()).contains("Berlin"));
+        assert!(report(&pc, &pages, true, &Reading::default()).contains("Berlin"));
     }
 }

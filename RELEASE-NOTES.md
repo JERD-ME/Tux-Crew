@@ -1,4 +1,4 @@
-# Tux Crew 1.3.1
+# Tux Crew 1.4.0
 
 Check-ups, cleanup, updates and hardware controls for Linux desktops, in one window and one file, without an installation. It shows what will happen and asks before it deletes, removes or installs anything.
 
@@ -30,10 +30,13 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops, in one win
 - **Alerts** for a full disk, a failing drive and heat. Off until you turn them on.
 
 **Setting up**
-- **Gaming:** the installed games of Steam. Changes the launch options and the compatibility tool of one, several or all of them at once. "Undo the last change…" brings the old ones back.
+- **Gaming:** the installed games of Steam. Changes the launch options and the compatibility tool of one, several or all of them at once. "Undo the last change…" brings the old ones back. Next to each game is its page on ProtonDB, and its rating from there if you turn that on.
+- **gamescope** for one, several or all games: size, limit for the frames, scaling with FSR or NIS, HDR, variable refresh rate and every other option. The app compares their names with what the version on your PC knows, because gamescope doesn't start a game with an option that it doesn't know.
 - **Compatibility tools** in one menu, for Steam, Lutris, Heroic and Bottles: GE-Proton, SteamTinkerLaunch, Proton-Tkg, Luxtorpeda, Boxtron, Roberta, NorthstarProton, Steam-Play-None, Wine-GE, Lutris-Wine, Kron4ek's Wine-Builds, DXVK, DXVK async and VKD3D-Proton. Some of them aren't developed any more, and the page says which.
+- **Winetricks & Protontricks:** installs parts of Windows that a game or program needs, such as Visual C++, .NET or DirectX, into the data of a Steam game or of Wine. Also sets which DLL a mod uses, and opens Wine's settings, its registry and programs for Windows.
+- **SteamTinkerLaunch:** all of its settings for each game in one list with a search: the version of Proton, GameMode, MangoHud, ReShade, Special K, and mods with Vortex or Mod Organizer 2.
 - **Game saves:** copies them to another drive, one file for each game, and brings them back. **Leftover game data** shows what removed games have left, and never ticks what can hold your saves.
-- **Memory & limits** for games: how early memory moves to swap (swappiness), and how many files can be watched (inotify). **Kernel settings:** everything that sysctl knows, with a way back for each change.
+- **Memory & limits** for games: how early memory moves to swap (swappiness), and how many files can be watched (inotify). **Kernel settings:** what sysctl shows, and a way back for nearly every change. The question says where there is none.
 - **Startup**, timers and default apps. **Power** profiles, batteries and TLP.
 - **Drives:** mounting, self-tests, encryption (LUKS 2) and its passwords, and rescuing the data of a failing drive with ddrescue. **At each start** adds drives to fstab, and tries each line out before it stays. **RAID** with mdadm. **Server drives** with iSCSI.
 - **Write a USB stick** with the image of a Linux system, and compare it afterwards. Built-in drives are never offered.
@@ -52,6 +55,6 @@ Check-ups, cleanup, updates and hardware controls for Linux desktops, in one win
 
 **Good to know**
 - Make a backup of what you can't lose before you use it. What is deleted is gone.
-- Encryption, a new RAID, a USB stick and a rescued copy onto another drive erase whole drives. You are asked twice. This app can't encrypt the drive that the system runs from. That is best chosen when Linux is installed.
-- It was tested mostly by automatic tests and in copies of 14 distros, not on many real PCs. The file for ARM ran only in an emulator, the page Gaming only with made-up files of Steam, no real USB stick was written yet, and RAID, encryption, rescue, iSCSI, VLANs and bonds ran in emulated PCs. Mobile modems were only tried with a made-up one. [What was tested and what wasn't](docs/manual.md#what-was-tested)
+- Encryption, a new RAID, a drive that is added to one, a USB stick and a rescued copy onto another drive erase whole drives. You are asked twice. This app can't encrypt the drive that the system runs from. That is best chosen when Linux is installed.
+- It was tested mostly by automatic tests and in copies of 14 distros, not on many real PCs. The file for ARM ran only in an emulator, the page Gaming only with made-up files of Steam and never with a real game, no real USB stick was written yet, and RAID, encryption, rescue, iSCSI, VLANs and bonds ran in emulated PCs. Mobile modems were only tried with a made-up one. [What was tested and what wasn't](docs/manual.md#what-was-tested)
 - It runs on 64-bit systems with glibc 2.28 or newer. [Where it runs](README.md#where-it-runs)

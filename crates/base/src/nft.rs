@@ -69,12 +69,13 @@ impl Table {
         self.family == family && self.name == name
     }
 
-    /// It keeps out what it doesn't let in, and no program is known for it. So it is a firewall that somebody has set up here. iptables can have a
+    /// Where it keeps out what it doesn't let in, if no program is known for it. So it is a firewall that somebody has set up here. iptables can have a
     /// rule in the same table.
-    pub fn is_firewall(&self) -> bool {
+    pub fn firewall(&self) -> Option<&Chain> {
         let of_program =
             OF_PROGRAMS.contains(&self.name.as_str()) || self.text.lines().any(|line| line.starts_with("\tflags") && line.contains("owner"));
-        !of_program && self.filters("input").any(|chain| !BUILT_IN.contains(&chain.name.as_str()) && shuts(self, chain))
+        let of_addresses = ["ip", "ip6", "inet"].contains(&self.family.as_str());
+        self.filters("input").filter(|_| of_addresses && !of_program).find(|chain| shuts(self, chain))
     }
 
     /// Chains that decide what may pass there.
@@ -432,10 +433,11 @@ mod tests {
             ("inet mine", "input", "drop", true),
             ("inet mine", "input", "accept", false),
             ("ip filter", "input", "drop", true),
-            ("ip filter", "INPUT", "drop", false),
+            ("ip filter", "INPUT", "drop", true),
             ("inet firewalld", "input", "drop", false),
+            ("arp filter", "input", "drop", false),
         ] {
-            assert_eq!(read(&text(table, chain, policy))[0].is_firewall(), is, "{table} {chain} {policy}");
+            assert_eq!(read(&text(table, chain, policy))[0].firewall().is_some(), is, "{table} {chain} {policy}");
         }
     }
 

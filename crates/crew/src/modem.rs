@@ -368,12 +368,17 @@ pub fn connect(modem: Modem, was: Option<Connection>, new: Internet, stopper: St
                 if let Some(old) = &was {
                     done &= commands(pc, emit, &calm, &["connection", "delete", "uuid", &old.uuid]) == 0;
                 }
+                if !done {
+                    emit.line(&tr!("It is connected, but the old connection is still in the list, too, or the new one doesn't connect by itself."));
+                }
                 return if done { ended::DONE } else { ended::PARTLY };
             }
         }
-        if let Some(uuid) = &uuid
-            && commands(pc, emit, &calm, &["connection", "delete", "uuid", uuid]) != 0
-        {
+        let stays = match &uuid {
+            Some(uuid) => commands(pc, emit, &calm, &["connection", "delete", "uuid", uuid]) != 0,
+            None => added == 0,
+        };
+        if stays {
             emit.line(&tr!("The new connection couldn't be taken away again. Look at the list on the page “Connections”."));
         }
         if let Some(old) = was.as_ref().filter(|old| modem.is_on(old)) {

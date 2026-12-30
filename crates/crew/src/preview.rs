@@ -28,6 +28,8 @@ const LIMIT: f64 = 180.0;
 const LONGEST: usize = 90;
 const APT_LISTS: &str = "/var/lib/apt/lists";
 const ZYPP_CACHE: &str = "/var/cache/zypp/solv";
+/// What it has read from the sources. Its time also changes when it has asked and nothing was new.
+const ZYPP_READ: &str = "/var/cache/zypp/raw";
 const PACMAN_DB: &str = "/var/lib/pacman";
 
 pub fn offline() -> String {
@@ -595,7 +597,9 @@ pub fn looked(pc: &Pc) -> Option<f64> {
 /// The same for zypper.
 pub fn zypper_looked(pc: &Pc) -> Option<f64> {
     let sources = pc.list(ZYPP_CACHE).into_iter().filter(|f| f.file_name().is_some_and(|name| name != "@System"));
-    newest(&sources.map(|f| f.join("solv")).collect::<Vec<_>>())
+    let known = newest(&sources.map(|f| f.join("solv")).collect::<Vec<_>>())?;
+    let read = newest(&pc.list(ZYPP_READ).into_iter().map(|f| f.join("repodata/repomd.xml")).collect::<Vec<_>>());
+    Some(read.map_or(known, |read| read.max(known)))
 }
 
 /// Too long ago for "nothing is waiting" to mean anything.
@@ -633,7 +637,9 @@ fn dnf5(pc: &Pc, p: &mut Preview) {
     let answered = |said: &Said| ANSWER.is_match(&said.out);
     let mut said = ask_wide("--refresh");
     let gone = GONE.is_match(&said.errors);
-    if !answered(&said) && gone {
+    // without the sources of the distribution, it would have ended with an error
+    let nothing = |said: &Said| said.code == 0 && (said.errors.clone() + &said.out).contains("Nothing to do");
+    if !answered(&said) && gone && !nothing(&said) {
         said = ask_wide("-C"); // with what it still knows
         if !answered(&said) {
             p.reason = Some(offline());
@@ -654,7 +660,7 @@ fn dnf5(pc: &Pc, p: &mut Preview) {
                 Package::new(label(name, arch), Kind::Update, "", no_epoch(&version))
             };
             p.packages = dnf_table(&listed).into_iter().map(package).collect();
-        } else if said.code == 0 && all.contains("Nothing to do") {
+        } else if nothing(&said) {
             p.known = true;
         } else {
             p.reason = Some(offline());
@@ -1674,6 +1680,25 @@ Operation aborted by the user.
         fake
     }
 
+    /// What it knows is only written again when there is something new. When there isn't, it notes the time on what it has read.
+    #[test]
+    fn zypper_has_looked_and_nothing_was_new() {
+        let folder = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(folder.path());
+        let put = |place: &str, days: u64| {
+            pc.put(place, "x");
+            let at = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86400);
+            std::fs::File::options().write(true).open(pc.path(place)).unwrap().set_modified(at).unwrap();
+        };
+        put("/var/cache/zypp/raw/main/repodata/repomd.xml", 0);
+        assert_eq!(zypper_looked(&pc), None, "nothing is known from it yet");
+        put("/var/cache/zypp/solv/@System/solv", 0);
+        put("/var/cache/zypp/solv/main/solv", 30);
+        assert!(!is_stale(&pc, zypper_looked(&pc).unwrap()));
+        put("/var/cache/zypp/raw/main/repodata/repomd.xml", 9);
+        assert!(is_stale(&pc, zypper_looked(&pc).unwrap()));
+    }
+
     #[test]
     fn dnf5_all() {
         let p = with_dnf5().look();
@@ -1734,8 +1759,10 @@ Operation aborted by the user.
         let gone = ">>> Curl error (6): Could not resolve hostname\n>>> Usable URL not found\n";
         fake.says_all(UPGRADE, DNF5, 1, &format!("{gone}{DNF5_ERR}"));
         assert!(fake.look().notes.contains(&some_sources()));
-        fake.says_all(UPGRADE, "Nothing to do.\n", 0, gone); // it calls that a success
-        assert!(!fake.look().known);
+        // an extra source is gone, and nothing waits in the others
+        fake.says_all(UPGRADE, "Nothing to do.\n", 0, gone);
+        let p = fake.look();
+        assert!(p.known && p.packages.is_empty() && p.notes.contains(&some_sources()), "{p:?}");
     }
 
     #[test]

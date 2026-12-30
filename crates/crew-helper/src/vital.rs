@@ -10,11 +10,11 @@ use crew_base::{ended, files};
 
 use crate::helper::{Helper, Step};
 use crate::pattern::fits;
-use crate::removals::{Kind, Package};
+use crate::removals::{Kind, Package, on_the_disk};
 
 /// Never removed without a person looking at the list. On purpose too wide rather than too narrow.
 const PROTECTED: [&str; 11] = [
-    "tar|gzip|xz|xz-utils|findutils|grep|sed|gawk|mawk|netcfg|timezone|tzdata|sysuser.*|filesystem|basesystem|setup|base|base-files|glibc.*|libc6|libc-bin|bash|dash|coreutils.*|util-linux.*|systemd.*|libsystemd.*|udev|init|dbus.*|pam|libpam.*|shadow.*|passwd|login|sssd.*|winbind|samba-winbind.*|sudo.*|polkit.*|policykit.*|pkexec|doas|ca-certificates.*|crypto-policies|openssl|selinux-policy.*|apparmor|.*-release(-.*)?|.*-keyring",
+    "tar|gzip|xz|xz-utils|findutils|grep|sed|gawk|mawk|netcfg|timezone|tzdata|sysuser.*|filesystem|basesystem|setup|base|base-files|glibc.*|libc6|libc-bin|bash|dash|coreutils.*|util-linux.*|systemd.*|libsystemd.*|udev|init|dbus.*|pam|libpam.*|shadow.*|passwd|login|sssd.*|winbind|samba-winbind.*|sudo.*|polkit.*|policykit.*|pkexec|(open)?doas|ca-certificates.*|crypto-policies|openssl|selinux-policy.*|apparmor|.*-release(-.*)?|.*-keyring",
     "dnf.*|libdnf.*|yum|rpm|rpm-.*|librpm.*|apt|apt-.*|libapt-pkg.*|dpkg|pacman.*|zypper|libzypp|snapd|flatpak|packagekit.*|fwupd.*",
     "grub.*|shim.*|efibootmgr|mokutil|sdbootutil.*|refind|limine.*|syslinux.*|dracut.*|initramfs-tools.*|mkinitcpio.*|plymouth.*|linux-firmware.*|firmware-.*|.*-firmware|.*-ucode.*|.*microcode.*|cryptsetup.*|lvm2|mdadm|btrfs-?progs|e2fsprogs|xfsprogs|bcachefs-tools|f2fs-tools|zfs.*",
     "kernel|kernel-(core|modules.*|uek.*|rt.*|default.*|longterm.*|firmware.*|(ml|lt|surface|cachyos|vanilla|zen|xanmod|lqx|bazzite|fsync|azure|kvmsmall)(-.*)?)|patterns-(base|kde|gnome|xfce|desktop|yast|microos|sway|lxqt|mate|budgie|cosmic)-.*|aaa_base.*|python3|python3[.0-9]*|python3[.0-9]*-(base|minimal)|libpython3.*|linux|linux[0-9]+|linux-(lts|zen|hardened|rt|cachyos|generic|image|headers|modules|xanmod|surface|lqx|liquorix|mainline|bazzite|clear|libre|tkg|ck|g14|amd|asahi|raspi|oem|virtual|lowlatency).*",
@@ -30,7 +30,7 @@ const PROTECTED: [&str; 11] = [
 /// The same for removals that a person has seen, so without what is often left over in a harmless way, such as headers, firmware and an old version
 /// of Python.
 const NEEDED: [&str; 8] = [
-    "systemd|systemd-(sysv|udev|boot|networkd|resolved)|udev|openrc|runit|elogind|sudo|polkit|polkitd|policykit-1|pkexec|dnf|dnf5|apt|dpkg|rpm|pacman|zypper",
+    "systemd|systemd-(sysv|udev|boot|networkd|resolved)|udev|openrc|runit|elogind|sudo|(open)?doas|polkit|polkitd|policykit-1|pkexec|dnf|dnf5|apt|dpkg|rpm|pacman|zypper",
     "grub|grub2?-(efi|pc|common|tools|x86_64-efi|arm64-efi|i386-pc).*|shim.*|limine|refind|sdbootutil|dracut|mkinitcpio|initramfs-tools|cryptsetup|cryptsetup-initramfs|lvm2|mdadm|btrfs-?progs|e2fsprogs",
     "networkmanager|networkmanager-wifi|network-manager|wpa_?supplicant|iwd|wicked|connman|ifupdown|netplan.io|netctl|dhcpcd|modemmanager|bluez|booster",
     "bcmwl-kernel-source|broadcom-(wl|sta)(-dkms)?|akmod-wl|(rtl|r8)[0-9][0-9a-z]*(-.*)?-dkms(-git)?",
@@ -143,12 +143,12 @@ impl Helper {
         Some(names.filter(|n| !n.is_empty() && !n.contains(' ')).collect()) // with a space it is a remark
     }
 
-    /// Nobody can name all kernels. Their files are always in the same places.
+    /// Nobody can name all kernels. Their files are always in the same places. The folder itself also belongs to the headers.
     fn running_kernel(&self) -> Option<Names> {
         let version = Some(system::kernel(&self.pc)).filter(|v| !v.is_empty())?;
         let modules = ["/lib/modules", "/usr/lib/modules"]
             .into_iter()
-            .flat_map(|top| ["", "/vmlinuz", "/modules.order", "/kernel"].map(|file| format!("{top}/{version}{file}")));
+            .flat_map(|top| ["/vmlinuz", "/modules.order", "/kernel"].map(|file| format!("{top}/{version}{file}")));
         self.owners(&modules.chain(["vmlinuz", "vmlinux"].map(|name| format!("/boot/{name}-{version}"))).collect::<Vec<_>>())
     }
 
@@ -224,7 +224,8 @@ impl Helper {
         }
         let image = |line: String| match self.pm {
             Pm::Apt => {
-                let name = line.strip_prefix("ii ")?.trim();
+                // on hold as well, but not one that is only half there
+                let name = on_the_disk(&line).filter(|_| ["i ", "W ", "t "].iter().any(|state| line[1..].starts_with(state)))?;
                 let version = name.strip_prefix("linux-image-")?;
                 let version = version.strip_prefix("unsigned-").unwrap_or(version);
                 version.starts_with(|c: char| c.is_ascii_digit()).then(|| name.to_string())
@@ -418,6 +419,21 @@ mod tests {
         assert!(risky(&two[..1], Pm::Apt, "6.8.0-45-generic", &two).contains("fall back"));
     }
 
+    /// The one that runs is on hold, and there is another one besides the one that goes.
+    #[test]
+    fn a_kernel_on_hold() {
+        let all = ["linux-image-6.8.0-40-generic", "linux-image-6.8.0-41-generic", "linux-image-6.8.0-45-generic"];
+        let with = |state: &str| {
+            let (b, h) = pc(Pm::Apt, "6.8.0-45-generic", &all);
+            let rows = format!("ii  {}\\nii  {}\\n{state}{}\\n", all[0], all[1], all[2]);
+            b.program("dpkg-query", &format!("case \"$*\" in *Essential*) ;; *-W*) printf '{rows}' ;; *) exit 1 ;; esac"));
+            h.kernels_on(&packages(&all[..1])).unwrap()
+        };
+        assert_eq!(with("hi  "), (vec![all[0].to_string()], 2));
+        assert_eq!(with("rc  "), (vec![all[0].to_string()], 1));
+        assert_eq!(with("iU  "), (vec![all[0].to_string()], 1));
+    }
+
     /// For the lists that a person sees.
     #[test]
     fn what_goes_with_an_old_kernel() {
@@ -521,13 +537,16 @@ mod tests {
             let (b, h) = pc(pm, "6.12.4-somebody1-1", &[]);
             b.pc.put("/usr/lib/modules/6.12.4-somebody1-1/vmlinuz", "");
             for program in ["rpm", "pacman"] {
-                b.program(program, &format!("case \"$*\" in *modules/6.12.4-somebody1-1/vmlinuz*) echo {owner} ;; esac"));
+                let folder = "case \"$* \" in *modules/6.12.4-somebody1-1\\ *) echo linux-odd-headers ;; esac";
+                b.program(program, &format!("{folder}; case \"$*\" in *modules/6.12.4-somebody1-1/vmlinuz*) echo {owner} ;; esac"));
             }
             h.too_risky(&packages(rows)).unwrap_or("fine".into())
         };
         assert!(go(Pm::Pacman, &["libfoo 1-1", "linux-somebody 6.12.4.somebody1-1"], "linux-somebody").contains("running now"));
         assert!(go(Pm::Dnf, &["kernel-odd-6.12.4-1.x86_64 1 M"], "kernel-odd-6.12.4-1.x86_64").contains("running now"));
         assert_eq!(go(Pm::Pacman, &["libfoo 1-1"], "linux-somebody"), "fine");
+        // the headers have the folder, too, but nothing in there that the PC starts with
+        assert_eq!(go(Pm::Pacman, &["libfoo 1-1", "linux-odd-headers 1-1"], "linux-somebody"), "fine");
     }
 
     #[test]
@@ -577,6 +596,7 @@ mod tests {
         {
             assert!(among(&PROTECTED, name), "{name}");
         }
+        assert!(["doas", "opendoas"].iter().all(|name| among(&PROTECTED, name) && among(&NEEDED, name)));
         for name in ["kernel-devel", "kernel-headers", "linuxdoc-tools", "openboxthemes", "libfoo", "kernelshark"] {
             assert!(!among(&PROTECTED, name), "{name}");
         }

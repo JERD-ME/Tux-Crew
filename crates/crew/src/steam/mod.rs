@@ -3,12 +3,15 @@
 
 pub mod appinfo;
 pub mod change;
+pub mod gamescope;
 pub mod left;
 pub mod library;
 pub mod options;
+pub mod ratings;
 #[cfg(any(test, feature = "testing"))]
 pub mod samples;
 pub mod shortcuts;
+pub mod tinker;
 pub mod vdf;
 
 use std::collections::BTreeSet;

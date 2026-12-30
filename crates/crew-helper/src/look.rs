@@ -7,7 +7,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use crew_base::confine::SILENT;
-use crew_base::pc::Pc;
+use crew_base::pc::{Pc, in_folder};
 use crew_base::{ended, files};
 
 use crate::helper::{Helper, Step, WRONG};
@@ -63,11 +63,17 @@ pub fn logs(h: &mut Helper, words: &[&str]) -> Step {
 
 /// The files with the rules of sudo and doas. sudo itself passes over names with a point in them, or with a ~ at the end.
 pub fn rules(pc: &Pc) -> Vec<PathBuf> {
-    let main = ["/etc/sudoers", "/usr/etc/sudoers"].into_iter().find(|file| pc.exists(file)); // openSUSE has the second one
-    let more = ["/etc/sudoers.d", "/usr/etc/sudoers.d"].into_iter().flat_map(|folder| pc.list(folder)).map(|file| pc.shown(&file));
+    rules_in(&pc.path("/")).into_iter().map(|file| Path::new("/").join(file)).collect()
+}
+
+/// The same for a system in this folder.
+pub fn rules_in(top: &Path) -> Vec<PathBuf> {
+    let main = ["etc/sudoers", "usr/etc/sudoers"].into_iter().find(|file| top.join(file).exists()); // openSUSE has the second one
+    let names = |folder: &str| in_folder(&top.join(folder)).into_iter().filter_map(|file| Some(Path::new(folder).join(file.file_name()?))).collect();
+    let more = ["etc/sudoers.d", "usr/etc/sudoers.d"].into_iter().flat_map(|folder| -> Vec<PathBuf> { names(folder) });
     let counts = |file: &PathBuf| !file.file_name().is_some_and(|name| name.to_string_lossy().contains('.') || name.to_string_lossy().ends_with('~'));
-    let all = main.map(PathBuf::from).into_iter().chain(more.filter(counts)).chain([PathBuf::from("/etc/doas.conf")]);
-    all.filter(|file| pc.path(file).is_file()).collect()
+    let all = main.map(PathBuf::from).into_iter().chain(more.filter(counts)).chain([PathBuf::from("etc/doas.conf")]);
+    all.filter(|file| top.join(file).is_file()).collect()
 }
 
 /// The lines with keys of a file in somebody's home. Whoever owns the home can swap anything in there for a link, and must not be able to show us a

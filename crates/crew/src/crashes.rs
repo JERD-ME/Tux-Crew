@@ -465,8 +465,12 @@ fn the_pc_itself(broad: usize, hardware: &[f64]) -> Option<Report> {
 /// What the user has deleted. The system log keeps its line about each crash, so the app has to remember until when they are gone.
 #[derive(Default)]
 struct Deleted {
+    /// Times after this one say nothing: the clock is behind now, or it was ahead then.
+    latest: f64,
     all: f64,
     programs: BTreeMap<String, f64>,
+    /// Those from a time when the clock was ahead, with their program. Only these: "until then" would hide all that come before the clock is there.
+    ahead: Vec<(String, f64)>,
 }
 
 fn deleted_file(pc: &Pc) -> PathBuf {
@@ -477,10 +481,20 @@ impl Deleted {
     fn load(pc: &Pc) -> Deleted {
         let file: Value = std::fs::read(deleted_file(pc)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
         let programs = file["programs"].as_object().into_iter().flatten().filter_map(|(name, at)| Some((name.clone(), at.as_f64()?))).collect();
-        Deleted { all: file["all"].as_f64().unwrap_or(0.0), programs }
+        let ahead = file["ahead"].as_array().into_iter().flatten();
+        let ahead = ahead.filter_map(|one| Some((one[0].as_str()?.to_string(), one[1].as_f64()?))).collect();
+        Deleted { latest: pc.now() + 1.0, all: file["all"].as_f64().unwrap_or(0.0), programs, ahead }
+    }
+    /// Until when the crashes of this program are gone.
+    fn until(&self, name: &str) -> f64 {
+        [self.all, self.programs.get(name).copied().unwrap_or(0.0)].into_iter().filter(|at| *at <= self.latest).fold(0.0, f64::max)
+    }
+    /// Is there a time that says nothing yet? It stays as it is until then.
+    fn waits(&self, name: &str) -> bool {
+        self.all.max(self.programs.get(name).copied().unwrap_or(0.0)) > self.latest
     }
     fn has(&self, crash: &Crash) -> bool {
-        crash.time <= self.all.max(self.programs.get(&crash.name).copied().unwrap_or(0.0))
+        crash.time <= self.until(&crash.name) || self.ahead.iter().any(|(name, at)| *name == crash.name && (at - crash.time).abs() < 0.001)
     }
 }
 
@@ -654,7 +668,11 @@ pub fn deleting(pc: &Pc, crashes: &[Crash], programs: Option<&BTreeSet<String>>)
             size = human(bytes)
         ));
     }
-    let root = !files.is_empty() || abrt || programs.is_none() && places::FILES.iter().any(|folder| !pc.list(folder).is_empty());
+    // a crash that only the log knows can have no more than a name, and then there is nothing for the helper to look for
+    let paths: BTreeSet<&str> = mine.iter().map(|c| c.program()).filter(|path| path.starts_with('/')).collect();
+    let root = !files.is_empty()
+        || abrt && (programs.is_none() || !paths.is_empty())
+        || programs.is_none() && places::FILES.iter().any(|folder| !pc.list(folder).is_empty());
     if programs.is_none() && root {
         note.push(tr!("Everything else in the system's folders for crashes goes, too, also older reports and those of other accounts."));
     }
@@ -671,8 +689,7 @@ pub fn deleting(pc: &Pc, crashes: &[Crash], programs: Option<&BTreeSet<String>>)
         let action = if programs.is_none() {
             places::ALL.to_string()
         } else {
-            let programs: BTreeSet<&str> = mine.iter().map(|c| c.program()).filter(|path| path.starts_with('/')).collect();
-            let words = files.iter().map(|path| format!("f{path}\0")).chain(programs.iter().map(|path| format!("p{path}\0")));
+            let words = files.iter().map(|path| format!("f{path}\0")).chain(paths.iter().map(|path| format!("p{path}\0")));
             base64::encode(words.collect::<String>().as_bytes())
         };
         return Fix { record, lost, group: String::new(), ..Fix::admin(format!("{} {action}", places::DELETE), title, note.join("\n")) };
@@ -697,17 +714,23 @@ pub fn deleted(pc: &Pc, crashes: &[Crash], programs: Option<&BTreeSet<String>>, 
     // one that nobody has seen yet is newer than these. A thousandth of a second: numbers in a file can be rounded
     let mut newest: BTreeMap<String, f64> = BTreeMap::new();
     for c in crashes.iter().filter(|c| mine(&c.name) && !left.contains(&c.name[..])) {
+        if c.time > now || deleted.waits(&c.name) {
+            deleted.ahead.push((c.name.clone(), c.time));
+            continue;
+        }
         let at = newest.entry(c.name.clone()).or_default();
         *at = at.max(c.time + 0.001);
     }
     if programs.is_none() && all_gone {
-        deleted = Deleted { all: newest.into_values().fold(deleted.all, f64::max), programs: BTreeMap::new() };
+        deleted.all = newest.into_values().fold(deleted.all, f64::max);
     } else {
         deleted.programs.extend(newest);
     }
-    deleted.programs.retain(|_, at| now - *at < f64::from(DAYS) * DAY); // older ones aren't looked at any more
+    let is_looked_at = |at: f64| now - at < f64::from(DAYS) * DAY; // older ones aren't any more
+    deleted.programs.retain(|_, at| is_looked_at(*at));
+    deleted.ahead.retain(|(_, at)| is_looked_at(*at));
     std::fs::create_dir_all(names::data(pc))?;
-    write_whole(&deleted_file(pc), json!({"all": deleted.all, "programs": deleted.programs}).to_string())?;
+    write_whole(&deleted_file(pc), json!({"all": deleted.all, "programs": deleted.programs, "ahead": deleted.ahead}).to_string())?;
     Ok(all_gone)
 }
 
@@ -1035,6 +1058,10 @@ Stack trace of thread 4243:
         let chosen: BTreeSet<String> = ["bar".to_string()].into();
         let fix = deleting(&pc, &seen.crashes, Some(&chosen)); // whatever a record says, only files of the system's folders count
         assert!(!fix.root && !fix.note.contains("picture"), "{}", fix.note);
+        // the reports of the system are sorted by the path of the program, and this one has none
+        let nameless = [Crash::new("bar", "", Some(6), NOW, "", vec![])];
+        std::fs::create_dir_all(pc.path("/var/spool/abrt")).unwrap();
+        assert!(!deleting(&pc, &nameless, Some(&chosen)).root && deleting(&pc, &nameless, None).root);
         std::fs::create_dir_all(pc.path("/var/spool/abrt")).unwrap(); // there can be something in it that this account can't see
         assert_eq!(told(&deleting(&pc, &seen.crashes, Some(&chosen))), "p/usr/bin/bar\0");
     }
@@ -1054,6 +1081,40 @@ Stack trace of thread 4243:
         assert!(deleted(&pc, &seen.crashes, None, true, &there).unwrap());
         assert!(super::look(&pc).crashes.is_empty());
         assert!(!deleting(&pc, &[], None).root);
+    }
+
+    /// What was deleted once stays so when everything is deleted, and a crash from a clock that was ahead hides no other one.
+    #[test]
+    fn deleting_one_and_then_all() {
+        let folder = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(folder.path()).at(NOW);
+        let crash = |name: &str, time: f64| Crash::new(name, "", None, time, "", vec![]);
+        let all = [crash("a", NOW - 100.0), crash("b", NOW - 200.0), crash("ahead", NOW + 9000.0)];
+        let there = BTreeSet::new();
+        let hidden = |crash: &Crash| Deleted::load(&pc).has(crash);
+        assert!(deleted(&pc, &all, Some(&["a".to_string()].into()), true, &there).unwrap());
+        assert!(hidden(&all[0]) && !hidden(&all[1]) && !hidden(&all[2]));
+        assert!(deleted(&pc, &all[1..], None, true, &there).unwrap());
+        assert!(all.iter().all(hidden));
+        assert!(!hidden(&crash("a", NOW + 10.0)) && !hidden(&crash("ahead", NOW + 20.0)) && !hidden(&crash("c", NOW + 9001.0)));
+        // a note with such a time in it says nothing before that time has come
+        std::fs::write(deleted_file(&pc), format!(r#"{{"all": {}, "programs": {{"a": {}}}}}"#, NOW + 9e6, NOW + 9e6)).unwrap();
+        assert!(!hidden(&crash("a", NOW - 1.0)) && !hidden(&crash("b", NOW - 1.0)));
+    }
+
+    /// The clock is behind for a while, and in that time one is deleted again.
+    #[test]
+    fn deleting_while_the_clock_is_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        let (pc, behind) = (Pc::pretend(folder.path()).at(NOW), Pc::pretend(folder.path()).at(NOW - 5000.0));
+        let all = ["a", "b"].map(|name| Crash::new(name, "", None, NOW - 9000.0, "", vec![]));
+        let newest = Crash::new("b", "", None, NOW - 10.0, "", vec![]);
+        let there = BTreeSet::new();
+        assert!(deleted(&pc, &[&all[..], &[newest]].concat(), None, true, &there).unwrap());
+        let hidden = |pc: &Pc| all.iter().filter(|c| Deleted::load(pc).has(c)).count();
+        assert_eq!((hidden(&pc), hidden(&behind)), (2, 0));
+        assert!(deleted(&behind, &all, Some(&["a".to_string()].into()), true, &there).unwrap());
+        assert_eq!((hidden(&behind), hidden(&pc)), (1, 2));
     }
 
     /// The window for the password was closed, or the helper left something where it is.

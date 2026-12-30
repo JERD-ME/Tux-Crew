@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value as Json, json};
 
+use super::gamescope::{self, Scope};
 use super::library::{self, APPS, Kind, Place, Shelf, TOOLS, Title};
 use super::options::{LONG, added, checked};
 use super::shortcuts;
@@ -88,6 +89,10 @@ fn nothing() -> String {
     tr!("The ticked games have that already, so there is nothing to change.")
 }
 
+fn no_file() -> String {
+    tr!("the file with its launch options can't be read")
+}
+
 impl Plan {
     fn new(shelf: &Shelf, what: What) -> Plan {
         Plan {
@@ -113,23 +118,60 @@ impl Plan {
         Row { number: game.number, name: game.name.clone(), old: old.into(), new, added: game.added, line: None }
     }
 
+    /// The launch options of these games after such a change, or why it can't be done.
+    fn lines(shelf: &Shelf, games: &[&Title], change: &dyn Fn(&str) -> Result<String, String>) -> Plan {
+        let mut plan = Plan::new(shelf, What::Options);
+        for game in games {
+            if shelf.no_options && !game.added {
+                plan.left.push((game.name.clone(), no_file()));
+                continue;
+            }
+            match change(&game.options) {
+                Ok(new) if new == game.options => {}
+                Ok(new) if new.len() > LONG => plan.left.push((game.name.clone(), tr!("its launch options would be too long"))),
+                Ok(new) => plan.rows.push(Plan::row(game, &game.options, new)),
+                Err(why) => plan.left.push((game.name.clone(), why)),
+            }
+        }
+        plan
+    }
+
+    /// Launch options that something else than the user has changed.
+    pub fn line(shelf: &Shelf, games: &[&Title], change: &dyn Fn(&str) -> Result<String, String>) -> Result<Plan, String> {
+        Plan::lines(shelf, games, change).made()
+    }
+
     /// Other launch options for these games. Err: why that can't be done.
     pub fn options(shelf: &Shelf, games: &[&Title], how: How, typed: &str) -> Result<Plan, String> {
         let typed = if how == How::Clear { String::new() } else { checked(typed)? };
         if typed.is_empty() && how != How::Clear {
             return Err(tr!("Type the launch options first."));
         }
-        let mut plan = Plan::new(shelf, What::Options);
-        for game in games {
-            if shelf.no_options && !game.added {
-                plan.left.push((game.name.clone(), tr!("the file with its launch options can't be read")));
-                continue;
-            }
-            match if how == How::Add { added(&game.options, &typed) } else { Ok(typed.clone()) } {
-                Ok(new) if new == game.options => {}
-                Ok(new) => plan.rows.push(Plan::row(game, &game.options, new)),
-                Err(why) => plan.left.push((game.name.clone(), why)),
-            }
+        Plan::line(shelf, games, &|old| if how == How::Add { added(old, &typed) } else { Ok(typed.clone()) })
+    }
+
+    /// The same launch options with gamescope and these options of it before the game. None: without gamescope.
+    pub fn gamescope(shelf: &Shelf, games: &[&Title], words: Option<&[String]>, scope: &Scope) -> Result<Plan, String> {
+        let mut plan = Plan::lines(shelf, games, &|old| match words {
+            Some(words) => gamescope::set(old, words),
+            None => gamescope::without(old),
+        });
+        let (wayland, vain) = words.map(|words| gamescope::in_vain(words, scope)).unwrap_or_default();
+        if !vain.is_empty() {
+            let vain = vain.iter().map(|name| format!("“{name}”")).collect::<Vec<_>>().join(", ");
+            plan.notes.push(if wayland {
+                tr!("With Wayland, gamescope does nothing for: {vain}. That needs X11, or --backend sdl under “Other options”.", vain)
+            } else {
+                tr!("With X11 or --backend sdl, gamescope does nothing for: {vain}. That needs a session with Wayland.", vain)
+            });
+        }
+        // with X11, it does nothing for these two
+        let shown = |words: &[String]| words.iter().any(|word| word == "--hdr-enabled" || word == "--adaptive-sync");
+        if (wayland || vain.is_empty()) && words.is_some_and(shown) {
+            plan.notes.push(tr!("HDR and a variable refresh rate also have to be on in the display settings of the desktop."));
+        }
+        if words.is_none() && plan.rows.is_empty() && plan.left.is_empty() {
+            return Err(tr!("None of the ticked games starts with gamescope."));
         }
         plan.made()
     }
@@ -342,6 +384,7 @@ fn reopen(pc: &Pc, place: &Place) -> io::Result<()> {
             env: pc.env_of_user(),
             folder: pc.home.clone(),
             unit: "app-steam-1.scope".into(),
+            bare: false,
         },
     )
 }
@@ -664,6 +707,42 @@ mod tests {
         assert_eq!(code, ended::DONE, "{said}");
         assert_eq!(options(&b.shelf()), ["", "-novid", "-f", ""]);
         assert!(last(&b.pc).is_none());
+    }
+
+    #[test]
+    fn gamescope_before_games_and_away_again() {
+        let (b, none) = (bench(), Scope::default());
+        let shelf = b.shelf();
+        let words: Vec<String> = ["-W", "2560", "-H", "1440", "-f", "--hdr-enabled"].map(String::from).into();
+        let plan = Plan::gamescope(&shelf, &all(&shelf), Some(&words), &none).unwrap();
+        assert!(plan.list().contains("Hats\n    now: -novid\n    then: gamescope -W 2560 -H 1440 -f --hdr-enabled -- %command% -novid\n"));
+        assert!(plan.question(&b.pc).contains("display settings of the desktop"));
+        // what does nothing in this session is said
+        let old = Scope { wayland: Some(false), ..none.clone() };
+        let asked = Plan::gamescope(&shelf, &all(&shelf), Some(&words), &old).unwrap().question(&b.pc);
+        assert!(asked.contains("does nothing for: “HDR”. That needs a session with Wayland") && !asked.contains("display settings"), "{asked}");
+        let new = Scope { wayland: Some(true), ..none.clone() };
+        let asked = Plan::gamescope(&shelf, &all(&shelf), Some(&["-g".into()]), &new).unwrap().question(&b.pc);
+        assert!(asked.contains("With Wayland, gamescope does nothing for: “The game gets all keys, also Super”"), "{asked}");
+        let (code, said) = b.run(plan);
+        assert_eq!(code, ended::DONE, "{said}");
+        let options = |shelf: &Shelf| shelf.games.iter().map(|g| g.options.clone()).collect::<Vec<_>>();
+        let with = "gamescope -W 2560 -H 1440 -f --hdr-enabled -- %command%";
+        assert_eq!(options(&b.shelf()), [with.into(), format!("{with} -novid"), format!("{with} -f"), with.into()]);
+        assert!(Plan::gamescope(&b.shelf(), &all(&b.shelf()), Some(&words), &none).unwrap_err().contains("have that already"));
+
+        let (code, said) = b.run(Plan::gamescope(&b.shelf(), &all(&b.shelf()), None, &none).unwrap());
+        assert_eq!(code, ended::DONE, "{said}");
+        assert_eq!(options(&b.shelf()), ["", "-novid", "-f", ""]);
+        assert!(Plan::gamescope(&b.shelf(), &all(&b.shelf()), None, &none).unwrap_err().contains("None of the ticked games"));
+        // a command line of its own stays as it is
+        let mut odd = b.shelf();
+        odd.games[0].options = "cd /x && gamescope %command%".into();
+        let plan = Plan::gamescope(&odd, &all(&odd), Some(&words), &none).unwrap();
+        assert_eq!((plan.rows.len(), &*plan.left[0].0), (3, "Arena"));
+        assert!(Plan::gamescope(&odd, &all(&odd)[..1], None, &none).unwrap_err().contains("only be replaced"));
+        odd.games[0].options = "x".repeat(LONG - 5);
+        assert!(Plan::gamescope(&odd, &all(&odd)[..1], Some(&words), &none).unwrap_err().contains("too long"));
     }
 
     #[test]

@@ -6,7 +6,6 @@ use crew_base::secret::Secret;
 use sha1::{Digest, Sha1};
 
 use crate::pc::Pc;
-use crate::tr;
 use crate::web;
 
 pub const HOST: &str = "api.pwnedpasswords.com";
@@ -58,12 +57,8 @@ pub fn look_up(pc: &Pc, address: &str, sum: &Sum) -> Result<u64, String> {
         let mut answer = agent.get(format!("{address}{}", sum.sent)).header("Add-Padding", "true").call()?;
         answer.body_mut().with_config().limit(MOST).read_to_string()
     };
-    let said = ask().map_err(|e| match e {
-        ureq::Error::StatusCode(code) => tr!("The service answered with the error {code}. Try again later.", code),
-        ureq::Error::InvalidProxyUrl => web::bad_proxy(),
-        _ => tr!("The service couldn't be reached. Is this PC online?"),
-    })?;
-    times(&said, &sum.kept).ok_or_else(|| tr!("The service gave an answer that makes no sense. Try again later."))
+    let said = ask().map_err(|e| web::trouble(&e))?;
+    times(&said, &sum.kept).ok_or_else(web::nonsense)
 }
 
 #[cfg(test)]

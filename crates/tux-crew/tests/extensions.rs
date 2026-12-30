@@ -15,7 +15,8 @@ fn made(pc: Pc) -> Pc {
             "aaaabbbbccccddddeeeeffffgggghhhh": {"location": 1, "from_webstore": true,
                 "manifest": {"name": "Example Blocker", "version": "1.60", "host_permissions": ["<all_urls>"], "permissions": ["storage", "webNavigation"]}},
             "bbbb": {"location": 1, "manifest": {"name": "Free Coupons", "version": "0.3", "permissions": ["history", "https://shop.example/*"]}},
-            "cccc": {"location": 1, "from_webstore": true, "disable_reasons": [1], "manifest": {"name": "Old Notes", "version": "2"}}
+            "cccc": {"location": 1, "from_webstore": true, "disable_reasons": [1], "manifest": {"name": "Old Notes", "version": "2"}},
+            "dddd": {"location": 6, "from_webstore": true, "manifest": {"name": "Desktop Bridge", "version": "2"}}
         }}}"#,
     );
     pc
@@ -30,7 +31,9 @@ fn what_they_may_do() {
     let has = |wanted: &str| lines.iter().any(|l| l.contains(wanted));
     assert!(has("Example Blocker, On, Everything on every website, Official store"), "{lines:#?}");
     assert!(has("Free Coupons, On, 1 website, Not from the official store") && has("Old Notes, Off, No website, Official store"), "{lines:#?}");
-    assert!(rig.sees("1 that is on can read every website. 1 didn't come from the official store of its browser."));
+    assert!(rig.sees(
+        "1 that is on can read every website. 1 didn't come from the official store of its browser. 1 was put there by a program or an administrator."
+    ));
     rig.choose("Free Coupons");
     assert!(rig.sees("Can read and change these websites: shop.example.") && rig.sees("Can read your history."), "{:?}", rig.lines());
     rig.picture("extensions");

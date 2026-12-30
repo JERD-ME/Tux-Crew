@@ -267,6 +267,16 @@ pub struct State {
     pub gone: Vec<Gone>,
 }
 
+/// Has somebody put it into a list for this type? A file manager takes any app, whatever its menu entry says.
+fn is_named(lists: &[List], app: &Opener, kind: &str) -> bool {
+    let has = |ids: Option<&Vec<String>>| ids.is_some_and(|ids| ids.contains(&app.id));
+    lists.iter().any(|list| has(list.chosen.get(kind)) || has(list.added.get(kind)))
+}
+
+fn opens(lists: &[List], app: &Opener, kind: &str) -> bool {
+    app.types.contains(kind) || is_named(lists, app, kind)
+}
+
 /// The app that opens this type, who decided that, and an app that was chosen and is gone.
 fn who<'a>(lists: &'a [List], there: &'a BTreeMap<String, Opener>, kind: &str) -> (Option<&'a Opener>, By, Option<&'a String>) {
     let mut gone = None;
@@ -289,9 +299,9 @@ pub fn read(pc: &Pc) -> State {
     let (lists, there) = (lists(pc), openers(pc));
     let set = plasma(pc);
     let one = |(key, types): &(&'static str, &[&str])| {
-        let mut can: Vec<Opener> = there.values().filter(|app| app.types.contains(types[0])).cloned().collect();
+        let mut can: Vec<Opener> = there.values().filter(|app| opens(&lists, app, types[0])).cloned().collect();
         if can.iter().any(|app| !app.hidden) {
-            can.retain(|app| !app.hidden);
+            can.retain(|app| !app.hidden || is_named(&lists, app, types[0]));
         }
         can.sort_by_cached_key(|app| (app.name.to_lowercase(), app.id.clone()));
         let mut now: Vec<(String, usize)> = vec![];
@@ -314,6 +324,8 @@ pub fn read(pc: &Pc) -> State {
             let app = there.get(set).or_else(|| there.get(&format!("{set}.desktop")));
             now = vec![app.map_or_else(|| printable(set.trim_start_matches('!'), LONG), |app| app.name.clone())];
             (by, id) = (By::User, app.map(|app| app.id.clone()).unwrap_or_default());
+            // nothing else has to name it
+            can.extend(app.filter(|app| !can.iter().any(|one| one.id == app.id)).cloned());
         }
         Default { key, now, by, id, can, gone }
     };
@@ -399,7 +411,8 @@ pub fn choose(pc: &Pc, key: &str, id: Option<&str>) -> io::Result<()> {
         Some(id) => Some(there.get(id).ok_or(io::ErrorKind::NotFound)?),
         None => None,
     };
-    let mine: Vec<&str> = types.iter().filter(|t| app.is_none_or(|app| app.types.contains(**t))).copied().collect();
+    let lists = lists(pc);
+    let mine: Vec<&str> = types.iter().filter(|t| app.is_none_or(|app| opens(&lists, app, t))).copied().collect();
     let files = own(pc);
     let plasma = plasma(pc).filter(|_| key == "web");
     // a list that can't be read must not be replaced by one that has only this in it
@@ -548,6 +561,11 @@ mod tests {
         // the setting of Plasma wins over all of them
         pc.put("/home/alex/.config/kdeglobals", "[General]\nBrowserApplication=bird.desktop\nfixed=Mono\n");
         assert_eq!(of(&read(&pc), "web").now, ["Bird"]);
+        assert_eq!(of(&read(&pc), "web").can.iter().filter(|app| app.id == "bird.desktop").count(), 1);
+        // it can be one that no other place names for this
+        pc.put("/home/alex/.config/kdeglobals", "[General]\nBrowserApplication=see.desktop\n");
+        let state = read(&pc);
+        assert!(of(&state, "web").id == "see.desktop" && of(&state, "web").can.iter().any(|app| app.id == "see.desktop"));
     }
 
     #[test]
@@ -590,6 +608,22 @@ mod tests {
         assert_ne!(of(&read(&pc), "web").by, By::User);
         assert_eq!(fs::read_to_string(&before).unwrap(), "[Default Applications]\nvideo/mp4=x.desktop\n");
         assert!(choose(&pc, "web", Some("gone.desktop")).is_err() && choose(&pc, "other", None).is_err());
+    }
+
+    /// A file manager lets the user take any app, also one whose menu entry doesn't name the type.
+    #[test]
+    fn an_app_that_does_not_name_the_type() {
+        let folder = tempfile::tempdir().unwrap();
+        let pc = made(folder.path());
+        let list = pc.put("/home/alex/.config/mimeapps.list", "[Default Applications]\nvideo/mp4=see.desktop;\n");
+        let state = read(&pc);
+        assert_eq!((&of(&state, "videos").id[..], can(of(&state, "videos"))), ("see.desktop", vec!["Play", "See"]));
+        choose(&pc, "videos", Some("org.example.play.desktop")).unwrap();
+        assert_eq!(can(of(&read(&pc), "videos")), ["Play", "See"]);
+        choose(&pc, "videos", Some("see.desktop")).unwrap();
+        assert_eq!(&of(&read(&pc), "videos").id[..], "see.desktop");
+        let text = fs::read_to_string(&list).unwrap();
+        assert!(text.contains("\nvideo/mp4=see.desktop;org.example.play.desktop;\n"), "{text}");
     }
 
     #[test]

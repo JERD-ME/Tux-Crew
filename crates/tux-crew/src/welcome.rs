@@ -84,7 +84,9 @@ fn first(ui: &mut Ui, bridge: &mut Bridge) {
             (tr!("It isn't a backup"), tr!("What is deleted is gone, there is no undo. Make a backup of what you can't lose before you start.")),
             (
                 tr!("It stays on your PC"),
-                tr!("Tux Crew collects nothing about you or your PC. It only goes online for what you start yourself, and to look for updates."),
+                tr!(
+                    "Tux Crew collects nothing about you or your PC. It only goes online for what you start or turn on yourself, and to look for updates."
+                ),
             ),
         ],
     );

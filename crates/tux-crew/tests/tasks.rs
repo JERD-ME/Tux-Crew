@@ -507,7 +507,7 @@ fn facts_belong_to_the_part_that_is_open() {
 fn the_energy_meter() {
     let mut b = open();
     b.open_part("CPU: ");
-    b.until_sees("needs the password, see System Info");
+    b.until_sees("needs the password, see System info");
     assert_eq!(b.asked_for_energy(), 0);
     b.rig.helper.say("energy", 0, &["package-0 1000000"]);
     b.rig.helper.started.store(true, Ordering::SeqCst);
@@ -528,6 +528,7 @@ fn the_energy_meter() {
     b.rig.frames(3);
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!(b.asked_for_energy(), before, "not while a step runs");
+    assert!(!b.rig.sees("needs the password"), "it was given");
     drop(sender);
     b.rig.idle();
 }

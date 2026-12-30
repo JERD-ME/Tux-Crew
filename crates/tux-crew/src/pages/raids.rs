@@ -208,7 +208,7 @@ impl Tool for Mdadm {
                     return Next::Say(tr!("There is no free drive that is large enough. It needs {size}.", size = human(r.each)));
                 }
                 let title = tr!("Add a drive to the RAID {name}", name = raids::name(pc, r));
-                Next::Fill(Form::new(title, tr!("Go on…"), vec![Field::choice("drive", tr!("Drive"), names)]))
+                Next::Fill(Form::new(title, tr!("Go on…"), vec![Field::choice("drive", tr!("Drive"), names)]).note(tr!("It is erased for that.")))
             }
             (Act::Out, Some((r, Some(member)))) => match raids::out(pc, r, member) {
                 Ok(fix) => fix.into(),

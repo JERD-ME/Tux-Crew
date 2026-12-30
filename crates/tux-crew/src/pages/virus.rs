@@ -6,7 +6,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crew::cleanup::{shown, user_folder};
+use crew::cleanup::{shown, user_place};
 use crew::pc::Pc;
 use crew::step::{Closing, Fix, Job, ended, job};
 use crew::sticks;
@@ -71,7 +71,7 @@ fn stamp(path: &Path) -> Option<Stamp> {
 }
 
 fn downloads(pc: &Pc) -> Option<PathBuf> {
-    Some(pc.home.join(user_folder(pc, "DOWNLOAD", "Downloads"))).filter(|folder| folder.is_dir())
+    Some(user_place(pc, "DOWNLOAD", "Downloads")).filter(|folder| folder.is_dir())
 }
 
 fn found(pc: &Pc, f: &Finding) -> Thing<Viruses> {
@@ -158,7 +158,7 @@ fn about_download(pc: &Pc, file: &Path, near: &[String]) -> Form {
 }
 
 fn step(id: &str, title: String, note: String, grave: bool, work: crew::step::Job) -> Next {
-    Fix { record: "tool".into(), group: String::new(), grave, ..Fix::own(id, title, note, work) }.into()
+    Fix { record: "tool".into(), group: String::new(), grave, partly: crew::step::in_part(), ..Fix::own(id, title, note, work) }.into()
 }
 
 impl Viruses {
@@ -215,7 +215,7 @@ impl Viruses {
                     }
                 }
             }
-            if failed == 0 { ended::DONE } else { ended::FAILED }
+            crew::step::of_many(failed, all.len())
         });
         step("virus-lock", title, note, false, work)
     }

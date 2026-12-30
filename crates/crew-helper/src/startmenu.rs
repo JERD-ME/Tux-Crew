@@ -41,11 +41,12 @@ fn field<'a>(text: &'a str, name: &str) -> Option<&'a str> {
 impl Entry {
     /// None: not one that this app can judge, such as the one for rescue.
     fn of(id: &str, text: String) -> Option<Entry> {
-        let path = |name| field(&text, name).filter(|p| p.starts_with('/') && !p.contains("..") && !p.contains(' ')).map(|p| PathBuf::from(&p[1..]));
+        let path = |value: &str| (value.starts_with('/') && !value.contains("..") && !value.contains(' ')).then(|| PathBuf::from(&value[1..]));
         let version = field(&text, "version")?.to_string();
         let harmless = |c: char| c.is_ascii_alphanumeric() || "._+~-".contains(c);
         let sound = version.starts_with(|c: char| c.is_ascii_digit()) && !version.starts_with("0-") && version.chars().all(harmless);
-        let (image, start_disk) = (path("linux")?, path("initrd")?);
+        // TuneD puts a word of its own behind the start disk, which GRUB fills in
+        let (image, start_disk) = (path(field(&text, "linux")?)?, path(field(&text, "initrd")?.split_whitespace().next()?)?);
         let options = field(&text, "options")?.to_string();
         (sound && id != WAY_BACK).then(|| Entry { id: id.into(), version, image, start_disk, options, text })
     }
@@ -301,6 +302,25 @@ mod tests {
         let mut names: Vec<String> = names.filter(|n| !n.contains("rescue")).collect();
         names.sort_unstable();
         names
+    }
+
+    /// TuneD's script for kernel-install puts its own words behind the start disk and the options.
+    #[test]
+    fn entries_with_words_of_grub_count_too() {
+        let b = bench();
+        let more = entry(NEW).replace(".img\n", ".img $tuned_initrd\n").replace(" quiet\n", " quiet $tuned_params\n");
+        b.pc.put(&format!("{FOLDER}/abc-{NEW}.conf"), &more);
+        let h = b.helper();
+        let (now, then) = (b.pc.path("/"), b.pc.path("/then"));
+        let menu = Menu::open(&h, "root").map_err(|e| panic!("{e}")).unwrap();
+        assert_eq!((menu.best(&now, "").unwrap().version, menu.only_for(&now, &then)), (NEW.into(), vec![NEW.to_string()]));
+        let last = menu.default();
+        menu.arrange(&then, &last, "root", Some(&Kept { folder: &now, name: KEPT, title: "The other one", entry: &last })).unwrap();
+        assert_eq!(files(&b), [format!("{WAY_BACK}.conf"), format!("abc-{OLD}.conf"), format!("abc-{NEW}.conf.before")]);
+        let way = b.pc.read(format!("{FOLDER}/{WAY_BACK}.conf")).unwrap();
+        assert!(way.contains(&format!("initrd /initramfs-{NEW}.img $tuned_initrd\n")) && way.contains("quiet $tuned_params\n"), "{way}");
+        menu.arrange(&now, &last, "root", None).unwrap();
+        assert_eq!(b.pc.read(format!("{FOLDER}/abc-{NEW}.conf")).unwrap(), more);
     }
 
     #[test]

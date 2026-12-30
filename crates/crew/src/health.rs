@@ -316,7 +316,8 @@ pub fn note(pc: &Pc, logs: bool) -> io::Result<()> {
         let before = line.days.get(&today).copied().filter(|_| matches!(what, What::Heat(_)));
         line.days.insert(today.clone(), before.map_or(value, |before| before.max(value)));
     }
-    let started = if logs { starts(pc) } else { vec![] };
+    // the log keeps those from a clock that was ahead
+    let started: Vec<_> = if logs { starts(pc).into_iter().filter(|(day, _)| *day <= today).collect() } else { vec![] };
     if !started.is_empty() {
         let n = lines.iter().position(|line| line.what == What::Start).unwrap_or_else(|| {
             lines.push(Line { what: What::Start, id: String::new(), name: String::new(), full: None, days: BTreeMap::new() });
@@ -464,6 +465,19 @@ mod tests {
         note(&pc.clone().at(at + 900.0 * DAY), false).unwrap();
         note(&pc.clone().at(at + 5.0 * DAY), false).unwrap();
         assert_eq!(days(at + 5.0 * DAY), Some(6));
+    }
+
+    /// The system log still has them after the clock was set right.
+    #[test]
+    fn starts_from_a_clock_that_was_ahead() {
+        let at = 1_798_000_000.0;
+        let row = |day: f64| format!(r#"{{"__REALTIME_TIMESTAMP":"{:.0}","MESSAGE":"","USERSPACE_USEC":"9000000"}}{}"#, (at + day * DAY) * 1e6, '\n');
+        let log: String = [-1.0, 400.0, 401.0, 402.0].map(row).concat();
+        let (_folder, pc) = made_up(at, "50", 1, &log);
+        note(&pc, true).unwrap();
+        let starts = |pc: &Pc| stored(pc).iter().find(|line| line.what == What::Start).map(|line| line.days.len());
+        assert_eq!(starts(&pc), Some(1));
+        assert!(!is_behind(&pc, &stored(&pc)));
     }
 
     #[test]

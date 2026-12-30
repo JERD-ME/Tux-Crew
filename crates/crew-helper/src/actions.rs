@@ -157,7 +157,7 @@ const ACTIONS: &[Action] = &[
     Action::new("look-firewall", firewall::look).free(),
     Action::new("preview-firewall", firewall::preview).words().free(),
     Action::new("firewall", firewall::change).words(),
-    Action::new("firewall-on", firewall::on),
+    Action::new("firewall-on", firewall::on).words(),
     Action::new("source", sources::source).words(),
     Action::new("add-source", newsources::add_source).system().words(),
     Action::new("look-confine", confine::look).free(),

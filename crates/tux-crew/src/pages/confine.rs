@@ -368,10 +368,12 @@ impl Tool for Walls {
                     (Pm::Dnf, "policycoreutils-python-utils"),
                     (Pm::Zypper, "policycoreutils-python-utils"),
                     (Pm::Apt, "policycoreutils-python-utils"),
+                    (Pm::None, "policycoreutils-python-utils"),
                 ];
-                note = note
-                    + " "
-                    + &tr!("To let the rules for one program only log, this is needed: {command}", command = install_hint(work.system.pm, &package));
+                // Arch doesn't have it among its own packages
+                let pm = Some(work.system.pm).filter(|pm| *pm != Pm::Pacman).unwrap_or(Pm::None);
+                note =
+                    note + " " + &tr!("To let the rules for one program only log, this is needed: {command}", command = install_hint(pm, &package));
             }
             let can = offers(&state);
             Ok(Found { things, note: note.trim().to_string(), can, whole, seen: Some(state), missing: None })

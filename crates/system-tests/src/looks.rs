@@ -248,7 +248,8 @@ fn running(b: &mut Bench) {
         std::thread::sleep(Duration::from_millis(500));
         let mut found = reader.read(pc);
         let parts = meter.read(pc, &mut found, "", None);
-        let count = found.len();
+        // without a systemd that clears them away, those that have ended stay in a throwaway system, such as the gpg of zypper
+        let count = found.iter().filter(|t| is_program(&PathBuf::from(format!("/proc/{}", t.pid)))).count();
         let mut pids: Vec<i32> = found.iter().map(|t| t.pid).collect();
         let groups = tasks::arrange(found, &names, me);
         let mut again: Vec<i32> = groups.iter().flat_map(|g| &g.tasks).map(|t| t.pid).collect();

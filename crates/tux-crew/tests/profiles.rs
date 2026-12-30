@@ -10,7 +10,9 @@ use crew::history::{self, Kind};
 use crew::pc::Pc;
 use crew::profiles::{self, Profile};
 use crew::step::Fix;
+use egui::accesskit::{Role, Toggled};
 use egui::{Event, Key};
+use egui_kittest::kittest::{NodeT, Queryable};
 use tux_crew::rows::Group;
 
 const NONE: &str = "There are none yet.";
@@ -267,4 +269,30 @@ fn a_damaged_file_is_said_and_nothing_is_lost() {
     assert!(names(&rig).is_empty() && rig.can_use("New profile…") && rig.sees(NONE));
     let kept = std::fs::read_dir(folder).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().starts_with("profiles-damaged-"));
     assert_eq!(kept.count(), 1);
+}
+
+/// Two cards can show the same step, and each has its own box for it.
+#[test]
+fn the_same_step_in_two_profiles() {
+    let mut rig = open_with(|pc| {
+        files(pc);
+        let steps = vec![("trash".to_string(), "Empty the Trash".to_string())];
+        profiles::save(pc, &["Weekend", "Other"].map(|name| Profile { name: name.into(), steps: steps.clone() })).unwrap();
+    });
+    for name in ["Weekend", "Other"] {
+        rig.press(&format!("Run the profile {name}"));
+        rig.asks("Delete all of this?");
+        rig.answer("n");
+        rig.idle();
+    }
+    let ticked = |rig: &Rig| -> Vec<bool> {
+        let all = rig.window.get_all_by_role_and_label(Role::CheckBox, "Empty the Trash");
+        all.map(|one| one.accesskit_node().toggled() == Some(Toggled::True)).collect()
+    };
+    assert_eq!(ticked(&rig), [true, true]);
+    for (n, after) in [(0, [false, true]), (1, [false, false])] {
+        let place = rig.window.get_all_by_role_and_label(Role::CheckBox, "Empty the Trash").nth(n).unwrap().rect();
+        rig.click_with(place.left_center() + egui::vec2(8.0, 0.0), egui::PointerButton::Primary);
+        assert_eq!(ticked(&rig), after);
+    }
 }

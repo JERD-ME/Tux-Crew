@@ -44,6 +44,8 @@ pub struct Update {
     pub changed: Vec<Change>,
     pub added: Vec<String>,
     pub removed: Vec<String>,
+    /// It only put earlier versions in. dnf goes the other way with another word.
+    pub back: bool,
 }
 
 impl Update {
@@ -148,6 +150,7 @@ fn dnf(said: &str) -> Vec<Update> {
         let (Some((name, arch, version)), Some(update)) = (nevra(package), all.last_mut()) else { continue };
         match action {
             "Upgrade" | "Downgrade" => {
+                update.back = action == "Downgrade" && (update.back || update.changed.is_empty());
                 update.changed.push(Change { name: name.into(), arch: arch.into(), old: String::new(), new: version.into() });
             }
             "Upgraded" | "Downgraded" | "Replaced" | "Obsoleted" => gone.push((name.into(), arch.into(), version.into())),
@@ -348,6 +351,13 @@ mod tests {
                     dbus-1:1.14-2.noarch @l\n    Upgraded dbus-1:1.14-1.noarch @@System\n";
         let all = dnf(four);
         assert_eq!((all[0].at.as_str(), &all[0].changed[..]), ("2026-12-06 00:50", &[change("dbus", "noarch", "1:1.14-1", "1:1.14-2")][..]));
+        // one that put earlier versions back
+        let back = |more: &str| {
+            dnf(&format!("Transaction ID : 5\n  Downgrade a-0:1-1.fc45.noarch User updates\n{more}  Replaced a-0:2-1.fc45.noarch User x\n"))
+        };
+        assert!(!all[0].back && back("")[0].back && back("  Downgrade b-0:1-1.fc45.noarch User updates\n")[0].back);
+        assert!(!back("  Upgrade b-0:3-1.fc45.noarch User updates\n")[0].back);
+        assert_eq!(back("")[0].changed, [change("a", "noarch", "2-1.fc45", "1-1.fc45")]);
     }
 
     #[test]

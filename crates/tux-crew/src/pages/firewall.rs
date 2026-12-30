@@ -51,7 +51,8 @@ pub enum Item {
     /// A network card in this zone.
     Card(String, String),
     /// A network that belongs to this zone, and what takes it out of there.
-    Network(String, String),
+    /// zone, network, what takes it away
+    Network(String, String, String),
 }
 
 /// Lists for the fields, besides what the firewall says.
@@ -79,18 +80,13 @@ fn everybody() -> String {
 }
 
 fn none_there(pc: &Pc) -> String {
-    if pc.have("nft") {
-        return tr!("No firewall that this page knows is in charge here. nftables is there, but no service loads its rules at the start of the PC.");
+    if let Some(name) = [("nft", "nftables"), ("iptables-save", "iptables")].into_iter().find(|(program, _)| pc.have(program)).map(|(_, name)| name) {
+        return tr!(
+            "No firewall that this page knows is in charge here. {name} is there, but no service loads its rules at the start of the PC.",
+            name
+        );
     }
     tr!("No firewall is installed on this PC: ufw, firewalld, nftables and iptables weren't found.")
-}
-
-/// Rules that this page knows nothing about, while its own firewall is off.
-fn strangers(look: &Look) -> String {
-    tr!(
-        "But rules of nftables are at work that nothing on this page has loaded, and they keep things out: {names}. A firewall that you turn on here comes on top of them.",
-        names = look.strangers.join(", ")
-    )
 }
 
 fn in_zone(zone: &str) -> String {
@@ -103,6 +99,7 @@ fn state(look: &Look) -> Thing<Rules> {
     let on = match () {
         () if look.unsure => tr!("Not known without your password"),
         () if look.on => tr!("On"),
+        () if !look.strangers.is_empty() => tr!("Off, but other rules keep things out"),
         () => tr!("Off"),
     };
     let start = &look.start;
@@ -196,7 +193,7 @@ fn zone_things(look: &Look, zone: &Zone) -> Vec<Thing<Rules>> {
         let cells = [tr!("Network {network}", network), belongs.clone(), String::new()];
         let thing = Thing::new(format!("network {} {network}", zone.name), cells).group(&group);
         match zone.without(network) {
-            Some(remove) => thing.can(Item::Network(network.clone(), remove), vec![Act::Remove]),
+            Some(remove) => thing.can(Item::Network(zone.name.clone(), network.clone(), remove), vec![Act::Remove]),
             None => thing,
         }
     };
@@ -215,8 +212,12 @@ fn things(look: &Look, all_zones: bool) -> Vec<Thing<Rules>> {
         Thing::new(format!("listens {line}"), [program.to_string(), port.to_string(), String::new()])
             .group(tr!("Programs that wait for others"))
             .more(match program {
-                "docker-proxy" | "rootlessport" | "conmon" => tr!(
-                    "This is a port of a container. Docker and Podman pass it on before the rules for what comes in are asked, so a rule of this page can't block it. To keep others out, publish it only for this PC (127.0.0.1:8080:80), or write a rule into the chain DOCKER-USER of iptables."
+                "docker-proxy" => tr!(
+                    "This is a port of a container. Docker passes it on before the rules for what comes in are asked, so a rule of this page can't block it. To keep others out, publish it only for this PC (127.0.0.1:8080:80), or write a rule into the chain DOCKER-USER of iptables."
+                ),
+                // that is Podman as the administrator. Without that, a program of its own waits for others like any other one
+                "conmon" => tr!(
+                    "This is a port of a container. Podman passes it on before the rules for what comes in are asked, so a rule of this page can't block it. To keep others out, publish it only for this PC (127.0.0.1:8080:80)."
                 ),
                 _ => tr!("This program waits for a connection. Whether another computer gets through to it is up to the rules above."),
             })
@@ -254,22 +255,32 @@ fn things(look: &Look, all_zones: bool) -> Vec<Thing<Rules>> {
 /// hint: how to have the rules of iptables loaded at the start, where nothing does that.
 fn note(look: &Look, hint: &str) -> String {
     let (path, list) = (&look.start.path, look.kind.list().is_some());
+    let at_work = |text: String| match look.strangers.is_empty() {
+        true => text,
+        false => format!("{text} {}", tr!("Rules of nftables are at work and keep things out: {names}.", names = look.strangers.join(", "))),
+    };
     match () {
         () if look.kind == Kind::Own => {
-            tr!("Another program, such as Shorewall, makes the rules on this PC. This page only shows them: a change from here could break them.")
+            tr!(
+                "A script or another program, such as Shorewall, makes the rules on this PC. This page only shows them: a change from here could break them."
+            )
         }
         () if !look.start.wrong.is_empty() => {
             let path = if look.kind == Kind::Iptables { look.start.wrong.lines().next().unwrap_or_default() } else { path };
             let program = look.kind.title();
-            tr!("{program} can't read the file {path}, so nothing can be changed from here. Choose the first line to see why.", program, path)
+            at_work(tr!(
+                "{program} can't read the file {path}, so nothing can be changed from here. Choose the first line to see why.",
+                program,
+                path
+            ))
         }
-        () if look.start.foreign => tr!(
+        () if look.start.foreign => at_work(tr!(
             "The file {path} only has tables with names that iptables or other programs use. This page only shows them: a change from here could break them.",
             path
-        ),
+        )),
         () if !look.on && !look.unsure => {
             let off = tr!("The firewall is off, so its rules don't count.");
-            if look.strangers.is_empty() { off } else { format!("{off} {}", strangers(look)) }
+            if look.strangers.is_empty() { off } else { format!("{off} {}", firewall::strangers(&look.strangers.join(", "))) }
         }
         () if look.once => tr!("firewalld is on, but the next start of the PC doesn't turn it on."),
         () if !look.known => tr!("Its rules can only be read with your password."),
@@ -327,6 +338,12 @@ fn is_ssh(what: &str) -> bool {
     })
 }
 
+/// Signing in from another computer can hang on this rule.
+fn lets_ssh_in(rule: &Rule) -> bool {
+    let all = || rule.what.starts_with(&tr!("Everything"));
+    rule.how.is_none_or(|how| how.1 == Way::In && !how.blocks()) && (is_ssh(&rule.what) || all())
+}
+
 fn cut_off() -> String {
     tr!("Then nothing on this PC can go online, unless a rule lets it: not even the browser or updates.")
 }
@@ -379,13 +396,22 @@ impl Rules {
         if guests.is_empty() { text } else { format!("{text}\n{}", tr!("Signed in from another computer right now: {names}.", names = guests)) }
     }
 
+    /// Does a rule of this zone let everybody sign in from another computer, now already?
+    fn has_ssh(&self, zone: &str) -> bool {
+        let counts = |rule: &&Rule| rule.place == zone && rule.who.is_none() && rule.kept != Kept::Later;
+        let lets = |rule: &Rule| rule.how.is_some_and(|how| how.1 == Way::In && !how.blocks());
+        self.seen.rules.iter().filter(counts).any(|rule| lets(rule) && (is_ssh(&rule.what) || rule.what == tr!("Everything")))
+    }
+
+    fn is_open(&self, zone: &str) -> bool {
+        self.seen.zones.iter().any(|one| one.name == zone && one.target == Target::Accept)
+    }
+
     /// What a zone does to a card or a network that comes into it.
     fn zone_warning(&self, zone: &str, about: String) -> Part {
-        let open = |one: &Zone| one.name == zone && one.target == Target::Accept;
-        let ssh = |rule: &Rule| rule.place == zone && is_ssh(&rule.what) && rule.how.is_some_and(|how| !how.blocks());
         match zone {
             "trusted" => Part::Warn(about), // its note says it
-            _ if self.seen.zones.iter().any(open) || self.seen.rules.iter().any(ssh) => about.into(),
+            _ if self.is_open(zone) || self.has_ssh(zone) => about.into(),
             _ => careful(about, &self.locked_out()),
         }
     }
@@ -404,16 +430,12 @@ impl Rules {
     fn listed(&self, action: impl Into<String>, title: String, tried: bool, kept: impl Into<Option<bool>>) -> Next {
         let (start, kind, kept) = (self.seen.start.clone(), self.seen.kind, kept.into().map(|kept| kept && self.keeps()));
         let guests = self.near.guests.clone();
-        let more = if self.seen.on || self.seen.strangers.is_empty() { String::new() } else { strangers(&self.seen) };
         let note = move |lines: Vec<String>| {
             let (mut text, careful) = firewall::changes(kind, &lines);
             let mut add = |more: String| {
                 text += "\n\n";
                 text += &more;
             };
-            if !more.is_empty() {
-                add(more.clone());
-            }
             if tried {
                 add(tr!(
                     "This is tried out first: you are asked for 30 seconds whether it stays. Without a yes, the rules from before come back by themselves."
@@ -787,6 +809,7 @@ impl Rules {
                 let warn = match target {
                     Target::Accept => everybody_in(),
                     Target::Drop | Target::Reject => self.locked_out(),
+                    Target::Usual if zone.target == Target::Accept && !self.has_ssh(&zone.name) => self.locked_out(),
                     Target::Usual => String::new(),
                 };
                 by_admin(zone.change(target), title, careful(about, &warn)).into()
@@ -808,7 +831,7 @@ impl Rules {
                 if rule.mine.is_some() {
                     return self.listed(action, title, true, true);
                 }
-                let note = if is_ssh(&rule.what) && !rule.how.is_some_and(How::blocks) {
+                let note = if lets_ssh_in(rule) {
                     Part::Warn(self.locked_out())
                 } else if rule.how.is_some_and(How::blocks) {
                     Part::Warn(tr!("This rule blocks something. Without it, that may come through."))
@@ -828,9 +851,10 @@ impl Rules {
                 }
                 None => Next::Nothing,
             },
-            Item::Network(network, action) => {
+            Item::Network(zone, network, action) => {
                 let note = tr!("What comes from there is then up to the zone of the network card.");
-                by_admin(action, tr!("Take {network} out of the zone", network), note).into()
+                let warn = if self.is_open(zone) || self.has_ssh(zone) { self.locked_out() } else { String::new() };
+                by_admin(action, tr!("Take {network} out of the zone", network), careful(note, &warn)).into()
             }
             _ => Next::Nothing,
         }
@@ -940,7 +964,9 @@ impl Tool for Rules {
             }
             Act::Forget => {
                 let note = tr!("firewalld goes back to the rules that it was told to keep. Those that only count until the next start are gone.");
-                by_admin(firewall::FORGET, tr!("Take back what isn't kept"), note).into()
+                let ssh = self.seen.rules.iter().any(|rule| rule.kept == Kept::Now && lets_ssh_in(rule));
+                let warn = if ssh { self.locked_out() } else { String::new() };
+                by_admin(firewall::FORGET, tr!("Take back what isn't kept"), careful(note, &warn)).into()
             }
             Act::On => match firewall::turn_on(kind) {
                 Some(action) => {
@@ -951,10 +977,13 @@ impl Tool for Rules {
                     self.listed(action, title, !self.seen.on || kind == Kind::Nft && others, writes.then_some(true))
                 }
                 None => {
-                    let more = if self.seen.strangers.is_empty() { String::new() } else { format!("\n\n{}", strangers(&self.seen)) };
+                    let others = self.seen.strangers.join(", ");
                     Next::Later(Box::new(move |pc| {
                         let mut fix = repairs::firewall(pc).ok_or_else(|| none_there(pc))?;
-                        fix.confirm += &more;
+                        if !others.is_empty() {
+                            fix.confirm += &format!("\n\n{}", firewall::strangers(&others));
+                            fix.id += " anyway"; // the user knows of them now
+                        }
                         Ok(fix)
                     }))
                 }

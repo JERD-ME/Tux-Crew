@@ -197,12 +197,7 @@ pub fn sound_pages(pc: &Pc) -> Vec<Page> {
     if let Some(sound) = sound::read(pc) {
         if let Some(out) = sound.plays() {
             let s = page.section("Plays now on");
-            // a Bluetooth device is often called after its owner
-            if out.name.starts_with("bluez") {
-                s.add_private("Device", out.words())
-            } else {
-                s.add("Device", out.words())
-            }
+            add_device(s, &out.name, out.words());
             s.add("Volume", out.volume_words());
             s.add("Sample rate and format", out.format_words());
             s.add("Delay", sound.delay());
@@ -211,11 +206,7 @@ pub fn sound_pages(pc: &Pc) -> Vec<Page> {
         }
         if let Some(input) = sound.records() {
             let s = page.section("Records now from");
-            if input.name.starts_with("bluez") {
-                s.add_private("Device", input.words())
-            } else {
-                s.add("Device", input.words())
-            }
+            add_device(s, &input.name, input.words());
             s.add("Volume", input.volume_words());
             s.add("Sample rate and format", input.format_words());
         }
@@ -225,6 +216,14 @@ pub fn sound_pages(pc: &Pc) -> Vec<Page> {
         page.section("The sound card at work").add("Now", at_work.join("; "));
     }
     vec![page]
+}
+
+/// name: as the sound system calls it. One that comes over Bluetooth or the network is often called after its owner, or after another PC.
+fn add_device(s: &mut Section, name: &str, words: String) {
+    match ["bluez", "raop_", "tunnel"].iter().any(|start| name.starts_with(start)) {
+        true => s.add_private("Device", words),
+        false => s.add("Device", words),
+    }
 }
 
 fn add_input(page: &mut Page, block: &str) -> Option<()> {
@@ -330,6 +329,34 @@ mod tests {
         assert_eq!(page.value(None, "Description"), Some("HDA Intel PCH"));
         assert_eq!((page.value(None, "Outputs"), page.value(None, "Inputs")), (Some("ALC1220 Analog"), Some("Microphone")));
         assert_eq!(page.value(None, "Server"), Some("PulseAudio (on PipeWire 1.4.2)"));
+    }
+
+    /// Such a device has the name that somebody gave it, or that of another PC.
+    #[test]
+    fn sound_devices_with_a_name() {
+        use crate::sound::tests::{INFO, SINKS, SOURCES};
+        for (name, private) in [
+            ("alsa_output.pci-0000_0b_00.4.analog-stereo", false),
+            ("bluez_output.AA_BB_CC_DD_EE_FF.1", true),
+            ("raop_sink.Annas-HomePod.local.192.168.1.7.7000", true),
+            ("tunnel.studio.local.alsa_output.pci-0000_00_1f.3", true),
+            ("tunnel-sink.tcp:annas-pc", true),
+        ] {
+            let folder = tempfile::tempdir().unwrap();
+            let own = |text: &str| text.replace("alsa_output.pci-0000_0b_00.4.analog-stereo", name).replace("alsa_input.usb-Mic.mono-fallback", name);
+            let (info, sinks, sources) = (own(INFO), own(SINKS), own(SOURCES));
+            let pc = Pc::pretend(folder.path()).programs(&[
+                ("pactl info", 0, &info),
+                ("pactl list sinks", 0, &sinks),
+                ("pactl list sources", 0, &sources),
+                ("pactl", 0, ""),
+            ]);
+            let page = sound_pages(&pc).remove(0);
+            for title in ["Plays now on", "Records now from"] {
+                let rows = &page.sections.iter().find(|s| s.title == title).unwrap().rows;
+                assert_eq!(rows.iter().find(|r| r.name == "Device").unwrap().private, private, "{title} {name}");
+            }
+        }
     }
 
     #[test]

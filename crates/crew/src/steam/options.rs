@@ -27,7 +27,7 @@ const HELPERS: [&str; 14] = [
 ];
 
 /// The words of a command line, as they stand there. None: it has more in it than words, or a quotation mark without its end.
-fn words(text: &str) -> Option<Vec<String>> {
+pub(super) fn words(text: &str) -> Option<Vec<String>> {
     let (mut all, mut word, mut open) = (vec![], String::new(), None);
     let mut rest = text.chars();
     while let Some(c) = rest.next() {
@@ -59,10 +59,15 @@ fn words(text: &str) -> Option<Vec<String>> {
 }
 
 /// The name of the variable that this word gives a value to.
-fn variable(word: &str) -> Option<&str> {
+pub(super) fn variable(word: &str) -> Option<&str> {
     let (name, _) = word.split_once('=')?;
     let good = name.bytes().enumerate().all(|(n, b)| b == b'_' || b.is_ascii_alphabetic() || n > 0 && b.is_ascii_digit());
     (good && !name.is_empty()).then_some(name)
+}
+
+/// It has more than words in it, so only the user knows what belongs where.
+pub(super) fn own_line() -> String {
+    tr!("it has a command line of its own, which can only be replaced")
 }
 
 fn is_helper(word: &str) -> bool {
@@ -70,15 +75,15 @@ fn is_helper(word: &str) -> bool {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Parts {
-    variables: Vec<String>,
+pub(super) struct Parts {
+    pub variables: Vec<String>,
     /// What starts the game, such as gamemoderun.
-    helpers: Vec<String>,
+    pub helpers: Vec<String>,
     /// Options of the game itself.
-    own: Vec<String>,
+    pub own: Vec<String>,
 }
 
-fn parts(text: &str) -> Option<Parts> {
+pub(super) fn parts(text: &str) -> Option<Parts> {
     let words = words(text)?;
     if text.matches(GAME).count() > 1 {
         return None;
@@ -91,14 +96,24 @@ fn parts(text: &str) -> Option<Parts> {
     Some(Parts { variables: words[..first].into(), helpers: words[first..at].into(), own: words[at + 1..].into() })
 }
 
+/// The parts as one line again.
+pub(super) fn joined(parts: Parts) -> String {
+    let game = (!parts.variables.is_empty() || !parts.helpers.is_empty()).then(|| GAME.to_string());
+    parts.variables.into_iter().chain(parts.helpers).chain(game).chain(parts.own).collect::<Vec<_>>().join(" ")
+}
+
+/// What is copied from a web page can have signs in it that nobody sees, and that Steam would take for a part of a name.
+pub(super) fn seen(text: &str) -> String {
+    text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| is_printable(*c)).collect()
+}
+
 /// What was typed, ready to use, or why it can't be used.
 pub fn checked(typed: &str) -> Result<String, String> {
     let text = typed.trim();
     if text.chars().any(char::is_control) {
         return Err(tr!("Launch options are one line of text."));
     }
-    // what is copied from a web page can have signs in it that nobody sees, and that Steam would take for a part of a name
-    let text: String = text.chars().map(|c| if c.is_whitespace() { ' ' } else { c }).filter(|c| is_printable(*c)).collect();
+    let text = seen(text);
     let text = text.trim();
     if text.len() > LONG {
         return Err(tr!("That is too long for launch options."));
@@ -198,7 +213,7 @@ pub fn added(old: &str, new: &str) -> Result<String, String> {
         return Ok(old.into());
     }
     let (Some(mut all), Some(mut more)) = (parts(old), parts(new)) else {
-        return Err(tr!("it has a command line of its own, which can only be replaced"));
+        return Err(own_line());
     };
     for word in &more.variables {
         let same = |one: &&mut String| variable(one) == variable(word);

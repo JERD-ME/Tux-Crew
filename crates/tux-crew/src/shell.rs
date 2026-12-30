@@ -394,7 +394,8 @@ mod tests {
         assert!(!has_failed(&pc, &trial));
     }
 
-    /// One that is just opening doesn't answer yet, and one that hangs never does.
+    /// One that is just opening doesn't answer yet. One that hangs only does so if it was open before: the answer comes from another thread, as a
+    /// window that is minimized may draw nothing until it comes to the front.
     #[test]
     fn the_window_that_is_open_already() {
         let folder = tempfile::tempdir().unwrap();

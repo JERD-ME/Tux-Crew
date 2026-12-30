@@ -16,7 +16,7 @@ use crew::secret::Secret;
 use crew::step::{Fix, ended, job};
 use crew::system::Pm;
 use crew::tr;
-use egui::{Id, Key, Rect, Role, Ui, WidgetInfo, pos2};
+use egui::{Id, Key, Rect, Ui, pos2};
 
 use crate::app::App;
 use crate::bridge::{Again, Bridge, How, Work};
@@ -426,6 +426,12 @@ impl Form {
         matches!(self.field(id), Some(Kind::Tick(true)))
     }
 
+    /// It belongs to another choice than the one that was made, or to a field that isn't there itself.
+    fn hides(&self, field: &Field) -> bool {
+        let Some((id, all)) = &field.only_if else { return false };
+        !all.contains(&self.value(id)) || self.fields.iter().any(|other| other.id == *id && self.hides(other))
+    }
+
     /// Draws it. True: it is filled in. False: it was given up.
     pub fn show(&mut self, ui: &mut Ui, free: bool, fresh: bool) -> Option<bool> {
         let look = worn(ui);
@@ -437,8 +443,7 @@ impl Form {
             }
             kit::flow(ui, |ui| {
                 ui.spacing_mut().item_spacing.x = look.px(12.0);
-                let hidden: Vec<bool> =
-                    self.fields.iter().map(|f| f.only_if.as_ref().is_some_and(|(id, all)| !all.contains(&self.value(id)))).collect();
+                let hidden: Vec<bool> = self.fields.iter().map(|field| self.hides(field)).collect();
                 let mut first = fresh;
                 for (field, _) in self.fields.iter_mut().zip(hidden).filter(|(_, hidden)| !hidden) {
                     let id = field.place();
@@ -470,15 +475,7 @@ impl Form {
                                 let room = |ui: &mut Ui| kit::pad(ui, &field.title, text, &field.hint, field.rows);
                                 Some(ui.allocate_ui(egui::vec2(wide, 0.0), room).inner)
                             }
-                            Kind::Text(text) => {
-                                let response = kit::entry(ui, id, text, &field.hint, wide);
-                                response.widget_info(|| {
-                                    let mut info = WidgetInfo::labeled(Role::TextInput, ui.is_enabled(), &field.title);
-                                    info.current_text_value = Some(text.clone());
-                                    info
-                                });
-                                Some(response)
-                            }
+                            Kind::Text(text) => Some(kit::named_entry(ui, id, text, &field.title, &field.hint, wide)),
                             Kind::Secret(text) => Some(kit::secret(ui, id, text, &field.title, &field.hint, wide)),
                             Kind::Choice(names, at) => {
                                 let names: Vec<String> = names.iter().map(|(name, _)| name.clone()).collect();
@@ -1077,7 +1074,7 @@ impl<T: Tool> ListPage<T> {
         }
         let mut pressed = None;
         let narrow = ui.available_width() < worn(ui).px(560.0); // there, a button that doesn't fit the line would only take room from the list
-        kit::flow(ui, |ui| {
+        let row = |ui: &mut Ui| {
             for one in buttons.iter().filter(|b| !absent || b.alone) {
                 let there = match one.when {
                     When::Line => self.list.things.iter().any(|t| t.can.contains(&one.act)),
@@ -1103,7 +1100,8 @@ impl<T: Tool> ListPage<T> {
             if locked && button(&tr!("Show the rest, with your password…")).show_if(ui, free).clicked() {
                 pressed = Some(Pressed::Unlock);
             }
-        });
+        };
+        kit::steady(ui, "buttons", |ui| kit::flow(ui, row));
         pressed
     }
 }

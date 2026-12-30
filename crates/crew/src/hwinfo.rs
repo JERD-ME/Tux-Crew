@@ -30,7 +30,7 @@ mod sensors;
 
 pub use devices::{input_pages, network_pages, pci_pages, sound_pages, usb_pages};
 pub use drives::{drive_names, drive_pages};
-pub use export::{HIDDEN, Scrubber, report, scrub};
+pub use export::{HIDDEN, Reading, Scrubber, report, scrub};
 pub use graphics::{drawing_page, graphics_pages, has_sleeping_card, is_asleep};
 pub use kernel::kernel_pages;
 pub use machine::{board_pages, cpu_pages, start_page, system_pages};

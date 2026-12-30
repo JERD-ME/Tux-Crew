@@ -202,6 +202,8 @@ pub fn page_name(name: &str) -> String {
         "WHAT IS WRONG" => tr!("What's wrong?"),
         "APPS & SOURCES" => tr!("Apps & Sources"),
         "DATE & TIME" => tr!("Date & Time"),
+        "WINETRICKS" => "Winetricks & Protontricks".into(),
+        "STEAMTINKERLAUNCH" => crate::steam::tinker::NAME.into(),
         "MEMORY & LIMITS" => tr!("Memory & limits"),
         "MOVE TO A NEW PC" => tr!("Move to a new PC"),
         "WRITE A USB STICK" => tr!("Write a USB stick"),

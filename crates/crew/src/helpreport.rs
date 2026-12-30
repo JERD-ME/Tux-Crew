@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 
 use crate::files;
+use crate::fstab;
 use crate::hwinfo::{self, HIDDEN, Screen, Scrubber};
 use crate::logs::{self, Source};
 use crate::pc::Pc;
@@ -21,7 +22,7 @@ const MOST: usize = 40;
 /// Letters of one line.
 const LONGEST: usize = 240;
 /// Where drives get a place under the name that they have.
-const DRIVES: [&str; 3] = ["/run/media/", "/media/", "/mnt/"];
+const DRIVES: [&str; 4] = ["/run/media/", "/media/", "/mnt/", "/srv/"];
 /// How far back changes are looked for, in days.
 const DAYS: f64 = 14.0;
 
@@ -132,6 +133,8 @@ fn changed(pc: &Pc, system: &System, hide: &Private) -> String {
 static ADDRESS: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\b(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\b"));
 static MAIL: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\w.+-]+@(?:[\w-]+(?:\.[\w-]+)+|localhost\b)"));
+/// The rest of a folder's name whose begin is hidden already.
+static LONGER: LazyLock<Regex> = LazyLock::new(|| pattern(r"(/\(hidden\))[^/\n:]*[^\s/:]/"));
 /// What is behind the name of a site.
 static PLACE: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(\b\w+://[^/\s"'?\#]+[/?\#])[^\s"')]+"#));
 /// A name and a password in front of it.
@@ -139,6 +142,8 @@ static SIGN_IN: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(\b\w+://)[^/\s"']
 /// The name can have an apostrophe in it, so everything up to the last one goes.
 static NETWORK: LazyLock<Regex> =
     LazyLock::new(|| pattern(r#"(?i)(\b(?:ssid|essid|connection|network)\b(?:['"]? value)?[=:]? ?)(?:'.+'|".+"|“.+”)"#));
+/// As the NetworkManager writes it: vpn[number,id,"name"].
+static VPN: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(\bvpn(?:-connection)?\[[^"\]\n]*)".+""#));
 static JOINED: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)(\bassociat(?:ed|ing|e) (?:to|with) ).+"));
 /// A shared folder of another computer, as Windows writes it. Its name can have spaces.
 static SHARE: LazyLock<Regex> = LazyLock::new(|| pattern(r#"((?:^|[\s"'(=])(?://|\\\\))[^\s/\\"']+[/\\].*?(["')]|: |$)"#));
@@ -147,7 +152,7 @@ static EXPORT: LazyLock<Regex> = LazyLock::new(|| pattern(r#"\b[\w.-]+(:/)[^/\s"
 /// sudo, pkexec and cron write whole commands, and those can hold a password.
 static COMMAND: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\b(?:PWD|CWD|COMMAND|CMD|ENV|cwd|cmd)=|\bCMD \().*"));
 /// Units that are named after a place, or after a drive.
-static MOUNT: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\b(?:run-media|media|mnt|home)-).+?(\.(?:mount|automount|swap)\b)"));
+static MOUNT: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\b(?:run-media|media|mnt|srv|home)-).+?(\.(?:mount|automount|swap)\b)"));
 static DEVICE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(\bby-(?:label|partlabel|id|uuid|partuuid|path)-).+?(\.(?:device|swap|service|mount)\b|: |$)"));
 /// The home folder of anybody.
@@ -156,7 +161,7 @@ static HOME: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(/home/)[^/\s"'():,]+
 static OWNER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(\p{Lu}[\p{L}-]+)(['’]s\b)"));
 const NOBODY: &str = " It That What There Here Let He She Who Where How Today When Everything Something Nothing One ";
 /// Where the user's own files are. Names begin behind it.
-const MINE: &str = r"/home/\(hidden\)/|/root/|(?:^|[^\w/])~/|/(?:mnt|(?:run/)?media)/(?:\(hidden\)/)?|\.local/share/Trash/(?:(?:files|info)/)?";
+const MINE: &str = r"/home/\(hidden\)/|/root/|(?:^|[^\w/])~/|/(?:mnt|srv|(?:run/)?media)/(?:\(hidden\)/)?|\.local/share/Trash/(?:(?:files|info)/)?";
 /// What is mounted in these belongs to the system.
 const SYSTEM: [&str; 24] = [
     "/", "/afs", "/bin", "/boot", "/dev", "/efi", "/etc", "/gnu", "/lib", "/lib64", "/nix", "/opt", "/ostree", "/proc", "/run", "/sbin", "/snap",
@@ -179,16 +184,21 @@ struct Private {
 
 impl Private {
     fn new(pc: &Pc) -> Private {
-        let named = |place: &String| DRIVES.iter().any(|top| place.strip_prefix(top).is_some_and(|name| !name.is_empty()));
-        let mut places: Vec<String> = files::mount_table(pc).iter().map(|m| pc.shown(&m.place).to_string_lossy().into_owned()).collect();
-        places.sort_by_key(|place| std::cmp::Reverse(place.len()));
+        let named = |place: &str| DRIVES.iter().any(|top| place.strip_prefix(top).is_some_and(|name| !name.is_empty()));
+        let mounted = files::mount_table(pc).into_iter().map(|m| pc.shown(&m.place).to_string_lossy().into_owned());
+        // one that isn't there now is what the report is often about
+        let others = fstab::of(pc).into_iter().map(|line| line.place).filter(|place| place.starts_with('/') && place.len() > 1);
+        // /srv and /mnt are links into /var on some systems, and then a text can have either
+        let mut places: Vec<String> =
+            mounted.chain(others).map(|place| place.strip_prefix("/var").filter(|rest| named(rest)).map_or(place.clone(), String::from)).collect();
+        places.sort_by(|a, b| b.len().cmp(&a.len()).then_with(|| a.cmp(b)));
         places.dedup();
         // a second drive can be anywhere, such as at /data
         let top = |place: &str| place.split('/').nth(1).map(|name| format!("/{name}")).unwrap_or_default();
         let others = places.iter().filter(|place| !named(place) && !SYSTEM.contains(&&top(place)[..]) && !SYSTEM.contains(&&place[..]));
         let others = others.map(|place| format!("|(?:^|[^\\w/.~]){}/", regex::escape(place))).collect::<String>();
         let mine = pattern(&format!("(?m)(?:{MINE}{others})"));
-        Private { scrubber: Scrubber::new(pc), drives: places.into_iter().filter(named).collect(), mine }
+        Private { scrubber: Scrubber::new(pc), drives: places.into_iter().filter(|place| named(place)).collect(), mine }
     }
 
     fn hide(&self, text: &str) -> String {
@@ -200,6 +210,10 @@ impl Private {
             let top = DRIVES.iter().find(|top| place.starts_with(**top)).unwrap_or(&"/");
             text = text.replace(place, &hidden(top));
         }
+        if !self.drives.is_empty() {
+            // the name of another one can begin in the same way: "Kids" and "Kids1"
+            text = LONGER.replace_all(&text, "${1}/").into_owned();
+        }
         text = SIGN_IN.replace_all(&text, |c: &Captures| format!("{}{HIDDEN}@", &c[1])).into_owned();
         text = SHARE.replace_all(&text, |c: &Captures| format!("{}{HIDDEN}{}", &c[1], &c[2])).into_owned();
         // "error:/usr/lib/x" is a file of the system
@@ -209,7 +223,7 @@ impl Private {
         };
         text =
             EXPORT.replace_all(&text, |c: &Captures| if of_system(c) { c[0].to_string() } else { format!("{HIDDEN}{}{HIDDEN}", &c[1]) }).into_owned();
-        for pattern in [&JOINED, &NETWORK] {
+        for pattern in [&JOINED, &NETWORK, &VPN] {
             text = first(pattern, &text);
         }
         text = self.scrubber.scrub(&text);
@@ -278,7 +292,16 @@ mod tests {
     fn who_you_are_is_taken_out() {
         let (_top, pc) = pc();
         pc.put("/etc/passwd", "root:x:0:0:root:/root:/bin/sh\nsam.harris:x:1000:1000:Samuel Harris,,,:/home/samuel:/bin/sh\n");
-        pc.put("/proc/self/mountinfo", "50 1 8:17 / /mnt/Family\\040Photos rw - ext4 /dev/sdb1 rw\n51 1 8:18 / /data rw - ext4 /dev/sdb2 rw\n");
+        pc.put(
+            "/proc/self/mountinfo",
+            "50 1 8:17 / /mnt/Family\\040Photos rw - ext4 /dev/sdb1 rw\n51 1 8:18 / /data rw - ext4 /dev/sdb2 rw\n\
+                  52 1 8:19 / /var/srv/Annas\\040Stuff rw - ext4 /dev/sdb3 rw\n",
+        );
+        // these two aren't there at the moment
+        pc.put(
+            "/etc/fstab",
+            "UUID=1 / ext4 defaults 0 1\nUUID=2 none swap sw 0 0\nUUID=3 /srv/Toms\\040Stuff ext4 nofail 0 0\nUUID=4 /films ext4 nofail 0 0\n",
+        );
         let hide = Private::new(&pc);
         for (text, left) in [
             (
@@ -292,6 +315,8 @@ mod tests {
             ("/home/anna/private/list.txt", "/home/(hidden)/(hidden)"),
             ("/mnt/Family Photos is 97% full, /data 3%", "/mnt/(hidden) is 97% full, /data 3%"),
             ("read /mnt/Family Photos/Kids 1.jpg: no", "read /mnt/(hidden)/(hidden): no"),
+            ("read /mnt/Family Photos1/Divorce/Letter.odt: no", "read /mnt/(hidden)/(hidden): no"),
+            ("read /srv/Toms Stuff-old/Divorce/Letter.odt", "read /srv/(hidden)/(hidden)"),
             ("run-media-samuel-Kids\\x20Photos.mount: failed", "run-media-(hidden).mount: failed"),
             ("logname=sam.harris user=sam.harris, Samuel Harris", "logname=(hidden) user=(hidden), (hidden)"),
             (
@@ -323,7 +348,16 @@ mod tests {
             ("1 failed: mnt-Family Photos.mount", "1 failed: mnt-(hidden).mount"),
             ("2 failed: run-media-samuel-Anna backup.mount, x.service", "2 failed: run-media-(hidden).mount, x.service"),
             ("app: can't open /data/Divorce/Letter to Anna.odt: no space", "app: can't open /data/(hidden): no space"),
-            ("in '/data/.cache/x', /srv/database/y", "in '/data/.cache/x', /srv/database/y"),
+            ("in '/data/.cache/x', /opt/database/y", "in '/data/.cache/x', /opt/database/y"),
+            ("/srv/Annas Stuff is 97% full", "/srv/(hidden) is 97% full"),
+            ("app: can't open /var/srv/Annas Stuff/Divorce/Letter.odt: no space", "app: can't open /var/srv/(hidden)/(hidden): no space"),
+            ("Failed to mount srv-Toms\\x20Stuff.mount - /srv/Toms Stuff.", "Failed to mount srv-(hidden).mount - /srv/(hidden)."),
+            ("no /films/Our holiday.mp4", "no /films/(hidden)"),
+            (
+                "vpn[0x55d1c0a8,1b1f,\"Kanzlei Meyer\"]: secrets: failed to request VPN secrets #3",
+                "vpn[0x55d1c0a8,1b1f,(hidden)]: secrets: failed to request VPN secrets #3",
+            ),
+            ("vpn-connection[0x55d1c0a8,1b1f,\"Kanzlei Meyer\",0]: no", "vpn-connection[0x55d1c0a8,1b1f,(hidden),0]: no"),
             (r"CIFS: VFS: \\annas-nas\Family Photos BAD_NETWORK_NAME", r"CIFS: VFS: \\(hidden)"),
             (r"CIFS: \\annas-nas\Family Photos: no answer", r"CIFS: \\(hidden): no answer"),
             ("mount error(2): //nas.local/Kids 2024", "mount error(2): //(hidden)"),

@@ -360,10 +360,13 @@ fn this_pc(pc: &Pc, way: &mut Way) -> Report {
     let title = tr!("This PC");
     let (all, routes) = (cards(pc), routes(pc));
     let real = |r: &&Route| !is_tunnel(pc, &r.card);
-    let first = routes.iter().find(|r| r.gateway.is_some() && real(r)).or_else(|| routes.iter().find(real));
+    // a PC that dials in by itself has nothing else
+    let dials = |r: &&Route| r.card.starts_with("ppp");
+    let first = routes.iter().find(|r| r.gateway.is_some() && real(r)).or_else(|| routes.iter().find(real)).or_else(|| routes.iter().find(dials));
     way.route = !routes.is_empty();
     way.vpn = pc.list("/sys/class/net").iter().filter_map(|at| at.file_name()?.to_str().map(String::from)).find(|name| {
         is_tunnel(pc, name)
+            && first.is_none_or(|r| r.card != *name)
             && pc.word(format!("/sys/class/net/{name}/operstate")) != "down"
             && pc.word(format!("/sys/class/net/{name}/carrier")) != "0"
     });
@@ -479,14 +482,25 @@ fn outside(pc: &Pc, way: &mut Way) -> Option<Report> {
         details.push(if one.sent > 0 { format!("{to}: {}", if one.came > 0 { one.words() } else { tr!("no answer") }) } else { format!("{to}: -") });
     }
     // the better one counts: a single server can have a bad day
-    let best = said.iter().map(|(_, one)| one).max_by_key(|one| one.came).cloned().unwrap_or_default();
+    let better = |a: &&Pinged, b: &&Pinged| {
+        let slow = |one: &Pinged| one.usual.unwrap_or(f64::MAX);
+        b.came.cmp(&a.came).then(slow(a).total_cmp(&slow(b)))
+    };
+    let best = said.iter().map(|(_, one)| one).min_by(better).cloned().unwrap_or_default();
     way.outside = best.judge(SLOW_OUTSIDE);
     let mut otherwise = None;
+    let mut newer = routes(pc).iter().any(|r| matches!(r.gateway, Some(IpAddr::V6(_))));
     if best.came == 0 {
         otherwise = OUTSIDE.iter().find_map(|to| connect(pc, SocketAddr::from((*to, 443))));
+        if otherwise.is_none() && newer {
+            otherwise = connect(pc, SocketAddr::from((OUTSIDE_V6, 443)));
+            if otherwise.is_some() {
+                newer = false; // it is known already
+                details.push(tr!("Only IPv6 works here."));
+            }
+        }
         way.outside = if otherwise.is_some() { Answers::Well } else { Answers::No };
     }
-    let newer = routes(pc).iter().any(|r| matches!(r.gateway, Some(IpAddr::V6(_))));
     let mut mark = Mark::Ok;
     let mut words = match (way.outside, otherwise) {
         (Answers::Well | Answers::Unknown, Some(ms)) => tr!("It works: {words}", words = milliseconds(ms)),
@@ -904,5 +918,37 @@ mod tests {
         assert_eq!(found, [Route { card: "enp5s0".into(), gateway: Some("fe80::211:22ff:fe33:4455".parse().unwrap()), metric: 1024 }]);
         let (found, _) = all(&pc);
         assert!(found[2].summary.contains("IPv6 is set up but doesn't work"), "{}", found[2].summary);
+        // and with nothing else
+        let six = pc.clone().answers(|cmd| match cmd[0] {
+            "ping" => Some((1, LOST.into())),
+            "connect" => Some((i32::from(!cmd.last()?.contains("::")), "12.5".into())),
+            _ => None,
+        });
+        let found = outside(&six, &mut Way { route: true, ..Way::default() }).unwrap();
+        assert!(found.status == Mark::Ok && found.summary == "It works: 12 ms" && found.details.contains("Only IPv6 works"), "{found:?}");
+    }
+
+    #[test]
+    fn the_better_server_counts() {
+        let (pc, _folder) = pc(works(), true);
+        let said = |ms: u32| format!("10 packets transmitted, 10 received, 0% packet loss\nrtt min/avg/max/mdev = {ms}.0/{ms}.0/{ms}.0/1.0 ms");
+        for (first, second) in [(20, 900), (900, 20)] {
+            let pc = pc.clone().answers(move |cmd| match cmd {
+                ["ping", .., last] => Some((0, said(if *last == OUTSIDE[0].to_string() { first } else { second }))),
+                _ => None,
+            });
+            assert_eq!(outside(&pc, &mut Way { route: true, ..Way::default() }).unwrap().summary, "It works: 20 ms");
+        }
+    }
+
+    #[test]
+    fn a_pc_that_dials_in() {
+        let (pc, _folder) = pc(works(), true);
+        let route = pc.read("/proc/net/route").unwrap().replace("enp5s0\t00000000\t0101A8C0", "ppp0\t00000000\t00000000");
+        pc.put("/proc/net/route", route);
+        pc.put("/sys/class/net/ppp0/operstate", "unknown\n");
+        let mut way = Way::default();
+        let found = this_pc(&pc, &mut way);
+        assert_eq!((found.status, found.summary.as_str(), way.vpn), (Mark::Ok, "Connected (ppp0)", None));
     }
 }

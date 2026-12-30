@@ -89,6 +89,17 @@ impl Own {
         self.look(name).is_ok()
     }
 
+    /// Is there nothing in this folder, whoever has it? Fails for a link, and for anything else that is no folder.
+    pub fn is_empty(&self, name: &str) -> io::Result<bool> {
+        let mut folder = nix::dir::Dir::openat(&self.fd, name, FOLDER, Mode::empty())?;
+        for one in folder.iter() {
+            if ![&b"."[..], b".."].contains(&one?.file_name().to_bytes()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub fn is_file(&self, name: &str) -> bool {
         self.look(name).is_ok_and(|about| about.st_mode & SFlag::S_IFMT.bits() == SFlag::S_IFREG.bits())
     }

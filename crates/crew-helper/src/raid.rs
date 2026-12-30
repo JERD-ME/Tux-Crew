@@ -8,7 +8,7 @@ use crew_base::disk::{self, No, Shut};
 use crew_base::ended;
 use crew_base::raid::{self, LEVELS, Raid, State};
 
-use crate::erase::{RAID, can_make, emptied, make, parted, settle, unmount, waits, why};
+use crate::erase::{RAID, can_make, emptied, let_go, make, parted, settle, unmount, waits, why};
 use crate::helper::{CHANGED, Helper, Step, WRONG};
 
 /// raid new <name> <level> <file system, or -> <drive> <its mark> <drive> <its mark>… | raid start |
@@ -18,10 +18,11 @@ pub fn raid(h: &mut Helper, words: &[&str]) -> Step {
     match *words {
         ["new", name, level, kind, ref drives @ ..] => new(h, name, level, kind, drives),
         ["start"] => {
-            let before = raid::all(&h.pc).len();
+            let running = || raid::all(&h.pc).iter().filter(|one| one.runs).count();
+            let before = running();
             h.run(&["mdadm", "--assemble", "--scan"]);
             settle(h);
-            if raid::all(&h.pc).len() > before { Ok(()) } else { h.end(ended::FAILED, "No RAID was started.") }
+            if running() > before { Ok(()) } else { h.end(ended::FAILED, "No RAID was started.") }
         }
         ["add", name, mark, drive, its] => add(h, &chosen(h, name, mark)?, drive, its),
         ["out", name, mark, member, _] => out(h, &chosen(h, name, mark)?, member),
@@ -73,18 +74,23 @@ fn chosen(h: &Helper, name: &str, mark: &str) -> Result<Raid, i32> {
     }
 }
 
-/// Nothing uses it, or only what comes and goes, and that is unmounted. named: a line in fstab may name it.
-fn free(h: &Helper, one: &Raid, named: bool) -> Step {
+/// Nothing uses it, or only what comes and goes, and that is unmounted. stays: its files do, so a line in fstab may name it, and so may the
+/// never-touch list.
+fn free(h: &Helper, one: &Raid, stays: bool) -> Step {
     let look = || disk::one(&h.pc, &one.name);
     let Some(disk) = look() else {
         // it doesn't run, so nobody uses it, and nobody can look into it either
-        return if named { Ok(()) } else { unmount(h, &[], &[Shut::default()]) };
+        return if stays { Ok(()) } else { unmount(h, &[], &[Shut::default()]) };
     };
-    let speaks = |no: &No| !(matches!(no, No::ReadOnly) || named && matches!(no, No::AtStart(_)));
+    let speaks = |no: &No| !(matches!(no, No::ReadOnly) || stays && matches!(no, No::AtStart(_)));
     if let Some(no) = disk.no.as_ref().filter(|no| speaks(no)) {
         return h.end(WRONG, format!("Refused: {}.", why(no)));
     }
-    unmount(h, &disk.places, &disk.shut)?;
+    if stays {
+        let_go(h, &disk.places)?
+    } else {
+        unmount(h, &disk.places, &disk.shut)?
+    }
     if look().is_some_and(|disk| !disk.places.is_empty()) { h.end(ended::HELD, crate::erase::IN_USE) } else { Ok(()) }
 }
 
@@ -345,6 +351,34 @@ mod tests {
         b.pc.put("/sys/block/md0/md/dev-sdb1/offset", "264192\n");
         assert_eq!(b.helper().act(&format!("raid add md0 {} {}", mark(&b), pair(&b, "sdd"))), Err(WRONG));
         assert_eq!(b.said(), "Refused: it is smaller than the others in this RAID.\n");
+    }
+
+    /// Nothing is deleted by that.
+    #[test]
+    fn the_never_touch_list_doesnt_keep_it_running() {
+        let b = bench();
+        let mut h = b.helper();
+        raid::made_up::raid(&b.pc, "md0", "raid1", 2, &[("sdb1", "in_sync"), ("sdc1", "in_sync")]);
+        h.act(&format!("keep {}", crate::testing::words(&["f/run/media/alex/A/photos"]))).unwrap();
+        let mounted = || drives::mounts(&b.pc, &[("9:0", "/dev/md0", "/run/media/alex/A")]);
+        b.program(
+            "umount",
+            &format!("echo \"RAN umount $*\"; echo '22 1 8:1 / / rw - ext4 /dev/sda1 rw' >{}", b.pc.path("/proc/self/mountinfo").display()),
+        );
+        mounted();
+        assert_eq!(h.act(&format!("raid delete md0 {}", mark(&b))), Err(ended::KEPT));
+        assert_eq!(h.act(&format!("raid stop md0 {}", mark(&b))), Ok(()), "{}", b.said());
+        assert!(b.said().contains("RAN umount /run/media/alex/A\nRAN mdadm --stop /dev/md0\n"));
+    }
+
+    #[test]
+    fn one_that_was_there_but_didnt_run() {
+        let b = bench();
+        raid::made_up::raid(&b.pc, "md0", "raid1", 2, &[("sdb1", "in_sync")]);
+        b.pc.put("/sys/block/md0/md/array_state", "inactive\n");
+        assert_eq!(b.helper().act("raid start"), Err(ended::FAILED));
+        b.program("mdadm", &format!("echo clean >'{}'", b.pc.path("/sys/block/md0/md/array_state").display()));
+        assert_eq!(b.helper().act("raid start"), Ok(()));
     }
 
     #[test]

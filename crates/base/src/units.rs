@@ -141,9 +141,32 @@ pub fn never_start(unit: &str) -> bool {
     ANYWHERE.iter().any(|word| unit.contains(word)) || FIRST.iter().any(|word| unit.starts_with(word))
 }
 
+/// These would do that at each start of the PC. The others only come when it goes to sleep or takes an update, such as those of a graphics driver, and
+/// a timer waits for the time that somebody has set.
+pub fn never_enable(unit: &str) -> bool {
+    let ends = ["poweroff", "reboot", "halt", "kexec"].iter().any(|word| unit.contains(word));
+    let opens = ["initrd-", "debug-shell", "console-shell", "emergency", "rescue", "systemd-exit"].iter().any(|word| unit.starts_with(word));
+    (ends || opens) && !unit.ends_with(".timer")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What only comes when the PC goes to sleep or takes an update can start with the PC.
+    #[test]
+    fn what_never_starts_with_the_pc() {
+        for unit in
+            ["debug-shell.service", "emergency.service", "my-reboot.service", "systemd-poweroff.service", "kexec-load.service", "initrd-x.service"]
+        {
+            assert!(never_enable(unit) && never_start(unit), "{unit}");
+        }
+        for unit in
+            ["nvidia-suspend.service", "nvidia-resume.service", "nvidia-hibernate.service", "tlp-sleep.service", "fwupd-offline-update.service"]
+        {
+            assert!(!never_enable(unit) && never_start(unit), "{unit}");
+        }
+    }
 
     #[test]
     fn the_unit_of_a_process() {
