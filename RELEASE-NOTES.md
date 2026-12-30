@@ -1,4 +1,4 @@
-# Tux Crew 1.3
+# Tux Crew 1.3.1
 
 Check-ups, cleanup, updates and hardware controls for Linux desktops, in one window and one file, without an installation. It shows what will happen and asks before it deletes, removes or installs anything.
 

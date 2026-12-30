@@ -10,7 +10,7 @@ use crew_base::scan::{self, Ports, Scan, Target};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::pc::{Emit, Pc, Stopper};
+use crate::pc::{Emit, Pc, Stopper, stays_open};
 use crate::step::{Closing, Ended, Fix, ended};
 use crate::text::printable;
 use crate::{netcheck, odd, tr, trn};
@@ -862,7 +862,8 @@ pub fn talk(host: &str, port: &str, how: How, text: &str, crlf: bool) -> Result<
         });
         cmd.extend([device.as_str(), &number]);
         let mut talk = Talk::new(emit, &text, how == How::Udp);
-        let code = pc.stream_with(&cmd, &mut talk, Some(&text), &stopper);
+        // at the end of its input, ncat hangs up, over UDP even before an answer can come
+        let code = pc.stream_typed(&cmd, &mut talk, Some(stays_open(&text)), &stopper);
         match (&talk.way, code) {
             _ if stopper.stopped() => ended::STOPPED.into(),
             _ if talk.idle => Ended::with(ended::DONE, trn!("Nothing more came for {n} second", "Nothing more came for {n} seconds", WAIT)),
@@ -908,7 +909,8 @@ pub fn listen(port: &str, udp: bool, from: &str) -> Result<Fix, String> {
         cmd.extend(from.iter().flat_map(|from| ["--allow", from]));
         cmd.push(&number);
         let mut talk = Talk::new(emit, "", udp);
-        let code = pc.stream_with(&cmd, &mut talk, Some(""), &stopper);
+        // without an end of the input, those who connect aren't told that nothing more comes
+        let code = pc.stream_typed(&cmd, &mut talk, Some(stays_open("")), &stopper);
         match code {
             _ if stopper.stopped() => ended::STOPPED.into(),
             0 => ended::DONE.into(),
@@ -1192,6 +1194,25 @@ mod tests {
         assert_eq!(did[0], "ncat -v -w 10s -i 10s -C 192.168.1.5 80");
         assert_eq!(did[1], "ncat -v -w 10s -i 10s --ssl 192.168.1.5 443");
         assert_eq!(did[3], "ncat -v -w 10s -i 10s -u 192.168.1.5 81");
+    }
+
+    #[test]
+    fn nobody_hangs_up_before_the_answer() {
+        let mut home = Home::new();
+        let folder = home.pc.home.join("programs");
+        // like the real one, it hangs up when its input ends
+        let ncat =
+            "#!/bin/sh\necho Ncat: Connected to 192.168.1.5:53.\nif said=$(timeout 0.5 cat); then echo hung up; else echo \"hello $said\"; fi\n";
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("ncat"), ncat).unwrap();
+        std::fs::set_permissions(folder.join("ncat"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        home.pc = home.pc.clone().with_env("PATH", format!("{}:/usr/bin:/bin", folder.display()));
+        for how in [How::Tcp, How::Tls, How::Udp] {
+            let out = does(&home, &talk("192.168.1.5", "53", how, "you", false).unwrap()).2;
+            assert_eq!(out, "Ncat: Connected to 192.168.1.5:53.\nyou\nhello you", "{how:?}");
+        }
+        // nor is anybody sent away who connects to this PC
+        assert!(does(&home, &listen("5000", false, "").unwrap()).2.ends_with("hello "));
     }
 
     #[test]

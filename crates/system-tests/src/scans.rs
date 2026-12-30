@@ -1,7 +1,12 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! Devices and ports with a real nmap and ncat. It needs a network of its own, 10.77.0.0/24, where this system is .1. The device .2 is the router, has
-//! the name nas.lan, gives out the names, and has open ports: 7 and 22, which speaks as SSH does, 80 with a web page, and 5353 for UDP. The device .3
-//! has none.
+//! the name nas.lan, gives out the names, and has open ports: 7 and 22, which speaks as SSH does, 80 with a web page, and 5353 for UDP, which says
+//! "hello" and what it got. `talks` needs three more there with the same web page: 17443 with TLS 1.3, 17080 plain and 17444 with TLS 1.3, both only after
+//! 2.5 seconds. The device .3 has none.
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::TcpStream;
+use std::time::Duration;
 
 use crew::netscan::{self, Here, How, Known};
 use crew::scan::{Ports, Scan, Target};
@@ -117,6 +122,44 @@ pub fn run(b: &mut Bench) {
         code == ended::STOPPED && out.contains("good morning") && out.contains("Connection from 127.0.0.1"),
         (code, &out),
     );
+}
+
+/// What is sent gets its answer, however long that takes, and who connects to this system isn't sent away.
+pub fn talks(b: &mut Bench) {
+    let web = "HEAD / HTTP/1.0\n\n";
+    for (what, port, how, text, wanted, tries) in [
+        ("a web page", "80", How::Tcp, web, "Server: example/1.0", 2),
+        ("a slow web page", "17080", How::Tcp, web, "Server: example/1.0", 1),
+        ("a web page over TLS", "17443", How::Tls, web, "Server: example/1.0", 8),
+        ("a slow web page over TLS", "17444", How::Tls, web, "Server: example/1.0", 1),
+        ("UDP", "5353", How::Udp, "hi", "hello hi", 3),
+        ("only a greeting", "22", How::Tcp, "", "SSH-2.0-OpenSSH_9.6", 1),
+    ] {
+        let ends: Vec<_> = (0..tries).map(|_| go(b, what, netscan::talk("10.77.0.2", port, how, text, true))).collect();
+        let came = ends.iter().filter(|(code, _, out)| *code == 0 && out.contains(wanted)).count();
+        b.expect(&format!("{what} answers each time"), came == tries, format!("{came} of {tries}, {:?}", ends[0].1));
+    }
+
+    let waits = netscan::listen("5000", false, "127.0.0.0/8").expect("a step");
+    let stopper = waits.stop.clone().expect("it can be stopped");
+    let pc = b.pc.clone();
+    let caller = std::thread::spawn(move || {
+        let connected = (0..50).find_map(|_| {
+            pc.sleep(0.2);
+            TcpStream::connect("127.0.0.1:5000").ok()
+        });
+        let mut line = connected.expect("somebody waits there");
+        line.set_read_timeout(Some(Duration::from_secs(2))).expect("a limit");
+        let stays = line.read(&mut [0; 10]).is_err_and(|e| matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut));
+        let _ = line.write_all(b"good evening\n");
+        pc.sleep(0.5);
+        stopper.stop();
+        stays
+    });
+    let (code, _, out) = go(b, "somebody who takes time", Ok(waits));
+    let stays = caller.join().unwrap_or_default();
+    b.expect("who connects isn't sent away", stays, &out);
+    b.expect("and what comes later is shown", code == ended::STOPPED && out.contains("good evening"), (code, &out));
 }
 
 /// What only root may do.

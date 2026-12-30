@@ -77,6 +77,7 @@ const TESTS: &[(&str, Who, fn(&mut Bench))] = &[
     ("links", Who::Root, links::run),   // needs one with three network cards
     ("scans", Who::User, scans::run),   // needs nmap, ncat and two other devices
     ("scans-admin", Who::Root, scans::admin),
+    ("talks", Who::User, scans::talks),  // the same
     ("stores", Who::Root, stores::run),  // needs the internet
     ("snaps", Who::Root, stores::snaps), // the same
     ("tools", Who::User, tools::run),

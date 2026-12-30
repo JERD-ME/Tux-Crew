@@ -220,6 +220,18 @@ fn code_of(status: ExitStatus) -> i32 {
 
 /// What types to a command. Its input ends when this does.
 pub type Types = Box<dyn FnOnce(ChildStdin) -> std::io::Result<()> + Send>;
+
+/// Types these words and nothing more, but the input only ends with the command. Some take its end for their own.
+pub fn stays_open(words: &str) -> Types {
+    let words = words.to_owned();
+    Box::new(move |mut to| {
+        to.write_all(words.as_bytes())?;
+        // it is asked for nothing, and then it only says when nobody is left who could read
+        while poll(&mut [PollFd::new(to.as_fd(), PollFlags::empty())], PollTimeout::NONE) == Err(Errno::EINTR) {}
+        Ok(())
+    })
+}
+
 type Answers = Arc<dyn Fn(&[String]) -> Option<(i32, String)> + Send + Sync>;
 type Errors = Arc<dyn Fn(&[&str]) -> String + Send + Sync>;
 
@@ -1181,6 +1193,27 @@ mod tests {
         });
         let code = Pc::real().stream_typed(&["sed", "-u", "s/^/got /"], &mut each, Some(types), &Stopper::default());
         assert_eq!((code, out), (0, vec!["got one".to_string(), "got two".to_string()]));
+    }
+
+    #[test]
+    fn an_input_that_stays_open() {
+        // timeout says 124 if it had to end cat, which waits for more
+        let ask = |types: Types| {
+            let mut out: Vec<String> = vec![];
+            Pc::real().stream_typed(&["sh", "-c", "timeout 0.5 cat; echo $?"], &mut out, Some(types), &Stopper::default());
+            out
+        };
+        assert_eq!(ask(Box::new(|mut to| to.write_all(b"one\n"))), ["one", "0"]);
+        let ((tell, told), begun) = (mpsc::channel(), Instant::now());
+        let types = stays_open("one\n");
+        let out = ask(Box::new(move |to| {
+            let end = types(to);
+            let _ = tell.send(end.is_ok());
+            end
+        }));
+        assert_eq!(out, ["one", "124"]);
+        // and whoever types ends with the command
+        assert_eq!((told.recv_timeout(Duration::from_secs(5)), begun.elapsed().as_secs() < 5), (Ok(true), true));
     }
 
     #[test]
