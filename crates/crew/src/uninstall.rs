@@ -82,6 +82,8 @@ pub struct Item {
     pub stays: Option<String>,
     /// A Snap app without a sandbox, which writes to the same folders as any package.
     pub classic: bool,
+    /// A snap for its makers, which has a sandbox that only writes down what it would forbid.
+    pub devmode: bool,
     /// Its updates are held back. Only known of Flatpak and Snap apps.
     pub held: bool,
 }
@@ -89,7 +91,7 @@ pub struct Item {
 impl Item {
     pub fn new(kind: Kind, key: &str, name: String) -> Item {
         let (more, version, place, branch, apps) = Default::default();
-        Item { kind, key: key.into(), name, more, version, size: 0, place, branch, apps, stays: None, classic: false, held: false }
+        Item { kind, key: key.into(), name, more, version, size: 0, place, branch, apps, stays: None, classic: false, devmode: false, held: false }
     }
 }
 
@@ -237,6 +239,16 @@ fn flatpaks(pc: &Pc) -> Vec<Item> {
     found
 }
 
+/// What "snap list" says. None: it didn't answer.
+pub fn snap_list(pc: &Pc) -> Option<String> {
+    // where each column stands, because the notes are only found as the last one
+    let head = |out: &str| {
+        let words: Vec<&str> = out.lines().next().unwrap_or_default().split_whitespace().collect();
+        out.is_empty() || words.starts_with(&["Name", "Version", "Rev"]) && words.last() == Some(&"Notes")
+    };
+    odd::ask(pc, &["INSTALLED APPS"], 60.0, &["snap", "list"], |out| head(out).then(|| out.to_string()))
+}
+
 /// text: the answer of "snap list", if somebody has asked already.
 pub fn snaps(pc: &Pc, text: Option<String>) -> Vec<Item> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A[a-z0-9][a-z0-9-]*(_[a-z0-9]+)?\z").expect("a pattern that is tested"));
@@ -244,14 +256,7 @@ pub fn snaps(pc: &Pc, text: Option<String>) -> Vec<Item> {
     if !pc.have("snap") {
         return vec![];
     }
-    let text = text.unwrap_or_else(|| {
-        // where each column stands, because the notes are only found as the last one
-        let head = |out: &str| {
-            let words: Vec<&str> = out.lines().next().unwrap_or_default().split_whitespace().collect();
-            out.is_empty() || words.starts_with(&["Name", "Version", "Rev"]) && words.last() == Some(&"Notes")
-        };
-        odd::ask(pc, &["INSTALLED APPS"], 60.0, &["snap", "list"], |out| head(out).then(|| out.to_string())).unwrap_or_default()
-    });
+    let text = text.or_else(|| snap_list(pc)).unwrap_or_default();
     // backwards, so that the first one wins
     let entries: HashMap<String, String> = apps::installed(pc).into_iter().rev().filter(|a| a.kind == Kind::Snap).map(|a| (a.key, a.name)).collect();
     let mut found = vec![];
@@ -264,8 +269,8 @@ pub fn snaps(pc: &Pc, text: Option<String>) -> Vec<Item> {
         }
         let size = pc.path(format!("/var/lib/snapd/snaps/{key}_{revision}.snap")).metadata().map_or(0, |m| m.len());
         let name = entries.get(key).cloned().unwrap_or_else(|| key.into());
-        let (classic, held) = (notes.contains(&"classic"), notes.contains(&"held"));
-        found.push(Item { version: version.into(), size, classic, held, ..Item::new(Kind::Snap, key, name) });
+        let [classic, devmode, held] = ["classic", "devmode", "held"].map(|note| notes.contains(&note));
+        found.push(Item { version: version.into(), size, classic, devmode, held, ..Item::new(Kind::Snap, key, name) });
     }
     found
 }

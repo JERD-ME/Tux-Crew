@@ -38,30 +38,13 @@ fn open() -> Rig {
     rig
 }
 
-/// Chooses a folder of the home folder in the picker.
-fn choose(rig: &mut Rig, folder: &str) {
-    rig.until("the picker is there", |app| !app.sheets.is_empty());
-    let path = rig.pc.home.join(folder).display().to_string();
-    rig.frames(20);
-    rig.write("Folder", &path);
-    rig.key(egui::Key::Enter);
-    for _ in 0..200 {
-        if rig.sees("There is nothing to choose in this folder.") || rig.sees("Documents/") && rig.can_use("Choose") {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        rig.frames(1);
-    }
-    rig.press("Choose");
-}
-
 #[test]
 fn a_new_one_and_a_run() {
     let mut rig = open();
     assert!(rig.sees("There is no backup yet. The buttons below make one."));
     rig.press("New, to a drive…");
-    choose(&mut rig, "Documents");
-    choose(&mut rig, "drive");
+    rig.pick("Documents");
+    rig.pick("drive");
     rig.until("the fields are there", |app| app.sheets.is_empty());
     rig.frames(4);
     assert!(rig.sees("Copy ~/Documents to ~/drive/Documents"));
@@ -110,7 +93,7 @@ fn a_new_one_and_a_run() {
 fn to_a_cloud_and_changed() {
     let mut rig = open();
     rig.press("New, to a cloud…");
-    choose(&mut rig, "Documents");
+    rig.pick("Documents");
     rig.until("the fields are there", |app| app.sheets.is_empty());
     rig.frames(4);
     rig.take("Storage", "my nas");
@@ -138,7 +121,7 @@ fn an_exact_copy_that_is_on_the_schedule() {
     std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
     std::fs::write(&mine, r#"{"time": "12:00", "often": {"backups": "daily"}}"#).unwrap();
     rig.press("New, to a cloud…");
-    choose(&mut rig, "Documents");
+    rig.pick("Documents");
     rig.until("the fields are there", |app| app.sheets.is_empty());
     rig.frames(4);
     rig.take("Files that you change or delete", "Delete and replace them, an exact copy");

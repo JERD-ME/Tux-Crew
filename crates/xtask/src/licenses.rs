@@ -61,12 +61,17 @@ fn libraries(target: &str) -> Result<Vec<Library>> {
     if found.len() < 50 { Err("cargo named hardly any library".into()) } else { Ok(found) }
 }
 
+/// "LICENSE-MIT", "MIT-LICENSE" and "third_party_licenses.txt", in small letters.
+fn is_notice(name: &str) -> bool {
+    name.split(['-', '_', '.']).any(|part| NAMES.iter().any(|n| part.starts_with(n)))
+}
+
 fn texts_of(folder: &Path) -> Result<Vec<String>> {
     let mut files: Vec<PathBuf> = vec![];
     for one in fs::read_dir(folder)? {
         let path = one?.path();
         let name = path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
-        if !NAMES.iter().any(|n| name.starts_with(n)) || [".rs", ".toml"].iter().any(|end| name.ends_with(end)) {
+        if !is_notice(&name) || [".rs", ".toml"].iter().any(|end| name.ends_with(end)) {
             continue;
         }
         if path.is_dir() { files.extend(fs::read_dir(&path)?.flatten().map(|f| f.path()).filter(|p| p.is_file())) } else { files.push(path) }
@@ -168,6 +173,14 @@ pub fn as_text(all: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notices_by_their_file_names() {
+        for name in ["license", "license-mit", "mit-license", "apache-license", "license.txt", "copying"] {
+            assert!(is_notice(name), "{name}");
+        }
+        assert!(!is_notice("cargo.toml") && !is_notice("readme.md"));
+    }
 
     #[test]
     fn a_web_page_as_text() {

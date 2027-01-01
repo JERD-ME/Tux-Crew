@@ -10,11 +10,14 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+pub(crate) use crew_base::signing::is_nvidia_module;
+
 use crate::checks::NEWEST;
 use crate::fixes::can_rebuild;
 use crate::hwinfo::{self, Names, link, name_of};
 use crate::pc::{Pc, in_folder};
 use crate::report::Report;
+use crate::signing;
 use crate::step::Mark;
 use crate::system::{Pm, System};
 use crate::text::{Version, printable};
@@ -242,7 +245,7 @@ fn basic_picture(pc: &Pc) -> Option<String> {
 // ---------- kernels and their modules -----------------------------------------
 
 /// The version of the running kernel. "" when it can't be told.
-fn running(pc: &Pc) -> String {
+pub(crate) fn running(pc: &Pc) -> String {
     text(&pc.path("/proc/sys/kernel/osrelease"))
 }
 
@@ -251,20 +254,13 @@ fn modules_folder(pc: &Pc) -> Option<PathBuf> {
 }
 
 /// The installed kernels: what an update removed can leave an empty folder behind.
-fn kernels(pc: &Pc) -> Vec<PathBuf> {
+pub(crate) fn kernels(pc: &Pc) -> Vec<PathBuf> {
     let folders = modules_folder(pc).map(|base| in_folder(&base)).unwrap_or_default();
     folders.into_iter().filter(|k| k.join("modules.dep").is_file()).collect()
 }
 
-/// Debian calls it nvidia-current. Its helpers and the kernel's own small NVIDIA modules don't count.
-fn is_nvidia_module(file: &str) -> bool {
-    let name = file.rsplit('/').next().and_then(|base| base.split_once(".ko")).map_or("", |(name, _)| name);
-    let main = name == "nvidia" || ["nvidia-current", "nvidia-legacy", "nvidia-tesla"].iter().any(|start| name.starts_with(start));
-    main && !["-drm", "-modeset", "-uvm", "-peermem"].iter().any(|end| name.ends_with(end))
-}
-
 /// The kernels that have NVIDIA's own module.
-fn nvidia_kernels(pc: &Pc) -> BTreeSet<String> {
+pub(crate) fn nvidia_kernels(pc: &Pc) -> BTreeSet<String> {
     let has =
         |k: &PathBuf| hwinfo::text(&k.join("modules.dep")).lines().filter_map(|row| row.split_once(':')).any(|(file, _)| is_nvidia_module(file));
     kernels(pc).into_iter().filter(has).map(|k| name_of(&k)).collect()
@@ -437,6 +433,14 @@ fn secure_boot(pc: &Pc) -> Option<bool> {
     if out.contains("SecureBoot enabled") { Some(true) } else { out.contains("SecureBoot disabled").then_some(false) }
 }
 
+fn to_blue_screen() -> String {
+    tr!("Restart the PC and agree on the blue screen. “Secure Boot” on the page “Fix something” says what to press there.")
+}
+
+fn to_signing() -> String {
+    tr!("“Secure Boot” on the page “Fix something” shows who signed the driver, and helps to sign it and to register the key.")
+}
+
 /// Why NVIDIA's own driver isn't used although some of it is there, and what to do about it. And whether the fix "nvidia" can help.
 fn why_no_nvidia(pc: &Pc, system: &System, log: Log) -> (Vec<String>, bool) {
     let says = |pattern: &Regex| log.unwrap_or_default().iter().any(|row| pattern.is_match(row));
@@ -461,10 +465,7 @@ fn why_no_nvidia(pc: &Pc, system: &System, log: Log) -> (Vec<String>, bool) {
             let unsure = if log.is_none() { tr!(" The kernel log couldn't be read, so this isn't certain.") } else { String::new() };
             tr!("Secure Boot is on. It blocks drivers without a trusted signature, so that may be the reason.") + &unsure
         });
-        lines.push(tr!(
-            "Your distro's page about NVIDIA and Secure Boot says how to register the key the driver is signed with. Turning Secure Boot off in \
-             the BIOS settings also works, but takes that protection away."
-        ));
+        lines.push(to_signing());
         return (lines, false);
     }
     if let Some(newer) = newer_kernel(pc, &there) {
@@ -526,6 +527,35 @@ fn nvidia_card(pc: &Pc, system: &System, d: &Device, others: bool, log: Log) -> 
                      distro's driver tool."),
             ];
             return Finding::new(tr!("{name}: restart the PC, its driver was changed", name), Mark::Warn, lines);
+        }
+        if let Some(refused) =
+            signing::any(pc).then(|| signing::look(pc, system)).and_then(|look| look.refuses_nvidia().filter(|one| !one.now).cloned())
+        {
+            if [signing::State::Waiting, signing::State::Maybe].contains(&refused.state) {
+                let maybe = || {
+                    tr!(
+                        "Secure Boot is on, and the PC asks about a key at its next start. Only the administrator can see whether it is that of the driver for the newer kernel {kernel}. If you haven't registered that one, do it first, on the page Secure Boot.",
+                        kernel = refused.kernel
+                    )
+                };
+                let sure = || {
+                    tr!(
+                        "Secure Boot is on, and the key of the driver for the newer kernel {kernel} was registered. The PC asks about it at its next start.",
+                        kernel = refused.kernel
+                    )
+                };
+                let lines = vec![if refused.state == signing::State::Maybe { maybe() } else { sure() }, to_blue_screen()];
+                return Finding::new(tr!("{name}: restart the PC and agree to its key", name), Mark::Warn, lines);
+            }
+            let lines = vec![
+                tr!(
+                    "Secure Boot is on, and the driver for the newer kernel {kernel} has no signature that this PC trusts. After the next restart, the screen can stay black or have a low resolution.",
+                    kernel = refused.kernel
+                ),
+                to_signing(),
+                tr!("Do that before you restart."),
+            ];
+            return Finding::new(tr!("{name}: its driver won't start with the newer kernel", name), Mark::Warn, lines);
         }
         let compared = now.is_some() && !installed.is_empty();
         let mut line = match &now {
@@ -776,7 +806,9 @@ pub fn check(pc: &Pc, system: &System) -> Option<Report> {
         [first, more @ ..] => first.to_string() + &trn!(", and {n} more device needs a look", ", and {n} more devices need a look", more.len()),
     };
     let suggest = findings.iter().any(|f| f.rebuild).then_some("nvidia");
-    Some(Report::new(tr!("Drivers"), status, words).details(lines.join("\n")).suggest(suggest))
+    let report = Report::new(tr!("Drivers"), status, words).details(lines.join("\n")).suggest(suggest);
+    let unsigned = findings.iter().any(|f| f.lines.contains(&to_signing()) || f.lines.contains(&to_blue_screen()));
+    Some(if unsigned { report.go("SECURE BOOT") } else { report })
 }
 
 #[cfg(test)]
@@ -1234,6 +1266,30 @@ alias pci:v*d*sv*sd*bc0Csc03i30* xhci_pci
         assert_eq!(secure_boot(&m.pc), None);
         m.says("mokutil", "SecureBoot enabled");
         assert_eq!(secure_boot(&m.pc), Some(true));
+    }
+
+    #[test]
+    fn a_warning_before_the_restart() {
+        let m = Made::new();
+        m.pci("0000:01:00.0", "0300", NVIDIA, "nvidia");
+        let check = |signer: &str, new: &str| {
+            let pc = signing::samples::pc(m.pc.clone(), signer, "", new);
+            check(&pc, &System { has_nvidia: true, ..System::default() }).unwrap()
+        };
+        for signer in ["box_17", ""] {
+            let r = check(signer, "");
+            assert!(r.status == Mark::Warn && r.summary.ends_with("its driver won't start with the newer kernel"), "{r:?}");
+            assert!(
+                r.details.contains(signing::samples::NEWER)
+                    && r.details.contains("Do that before you restart.")
+                    && r.go.as_ref().is_some_and(|go| go.part == "SECURE BOOT"),
+                "{r:?}"
+            );
+        }
+        // the key is registered, so the restart is what is missing
+        let r = check("box_17", &signing::samples::certificate(signing::samples::KEY, "box_17"));
+        assert!(r.summary.ends_with("restart the PC and agree to its key") && !r.details.contains("Do that before you restart."), "{r:?}");
+        assert!(r.details.contains("agree on the blue screen") && r.go.as_ref().is_some_and(|go| go.part == "SECURE BOOT"), "{r:?}");
     }
 
     #[test]

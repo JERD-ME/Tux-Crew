@@ -364,7 +364,7 @@ impl Saved {
     }
 
     fn add_sources(&self, pc: &Pc, home: &Home, here: &[sources::Source], found: &mut Missing) {
-        let mut other = vec![];
+        let (mut other, mut set_up) = (vec![], vec![]);
         for place in self.places.iter().filter(|place| place.tool != Tool::Flatpak) {
             if place.how == Err(Why::Closed) {
                 found.by_hand.push(tr!("Set up by hand what stood in {name}: only the administrator could read it.", name = place.name));
@@ -394,6 +394,7 @@ impl Saved {
                     Ok(codecs::install(&["epel-release".into()], None, tr!("Set up {name}", name = "EPEL"), about))
                 }
                 (Some(collection), ..) => codecs::set_up(pc, collection).ok_or(Why::Other),
+                (None, Some(_), _) if moved.is_twice(here, &set_up) => Err(Why::Twice),
                 (None, Some(action), _) => {
                     let mut note = vec![[&[moved.target()][..], &moved.parts()].concat().join(" ")];
                     let keys = moved.keys();
@@ -410,7 +411,10 @@ impl Saved {
                 (None, None, Ok(_)) => Err(Why::Other),
             };
             match fix {
-                Ok(fix) => found.fixes.push(Fix { group: SOURCES.into(), ..fix }),
+                Ok(fix) => {
+                    found.fixes.push(Fix { group: SOURCES.into(), ..fix });
+                    set_up.push(moved);
+                }
                 Err(why) => found.by_hand.push(by_hand(why)),
             }
         }
@@ -817,8 +821,25 @@ mod tests {
         assert_eq!(found.fixes.iter().map(|fix| &fix.title[..]).collect::<Vec<_>>(), ["Turn on stable"]);
         // and the question about a new one also says which part of it
         std::fs::remove_file(pc.path("/etc/apt/sources.list.d/tool.list.disabled")).unwrap();
-        let found = saved.missing(&pc.programs(&[]), &on(Pm::Apt)).unwrap();
+        let found = saved.missing(&pc.clone().programs(&[]), &on(Pm::Apt)).unwrap();
         assert!(found.fixes[1].note.starts_with("https://example.org/apt beta\n"), "{}", found.fixes[1].note);
+        // apt stops working with two that only differ in their parts
+        let part = |suite: &str, part: &str| {
+            let one = place(suite);
+            Place { how: one.how.map(|how| [how, vec![format!("parts={part}")]].concat()), id: part.into(), name: part.into(), ..one }
+        };
+        let saved = Saved { places: vec![part("stable", "main"), part("stable", "extra"), part("beta", "main")], ..saved };
+        let look = || {
+            let found = saved.missing(&pc.clone().programs(&[]), &on(Pm::Apt)).unwrap();
+            (found.fixes.iter().map(|fix| fix.title.clone()).collect::<Vec<_>>(), found.by_hand, found.here)
+        };
+        let (fixes, by_hand, _) = look();
+        assert_eq!(fixes, ["Set up main", "Set up main"]);
+        assert!(by_hand.len() == 1 && by_hand[0].starts_with("The source extra (https://example.org/apt) has to be set up by hand: there is one"));
+        // one that is here, with a slash at the end
+        pc.put("/etc/apt/sources.list.d/own.list", "deb [signed-by=/x] https://example.org/apt/ stable main\n");
+        let (fixes, by_hand, here) = look();
+        assert_eq!((fixes, by_hand.len(), here), (vec!["Set up main".to_string()], 1, 1));
     }
 
     #[test]

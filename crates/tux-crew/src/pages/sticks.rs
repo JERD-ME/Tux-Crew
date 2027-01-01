@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use crew::cleanup::{shown, user_place};
+use crew::cleanup::shown;
 use crew::sticks::{self, Image, Row};
 use crew::text::human;
 use crew::tr;
@@ -12,7 +12,7 @@ use crew::tr;
 use super::Pages;
 use crate::app::App;
 use crate::bridge::{Bridge, Work};
-use crate::picker::Wanted;
+use crate::picker::{DOWNLOADS, Wanted};
 use crate::tools::{Button, Face, Found, List, ListPage, Next, Read, Shade, Thing, Tool, Wide};
 
 pub type Sticks = ListPage<Writer>;
@@ -108,9 +108,7 @@ impl Tool for Writer {
     fn press(&mut self, act: Act, item: Option<&Row>, _: &List<Writer>, bridge: &mut Bridge) -> Next {
         match (act, item, &self.image) {
             (Act::Image, ..) => {
-                let downloads = user_place(&bridge.pc, "DOWNLOAD", "Downloads");
-                let place = if downloads.is_dir() { downloads } else { bridge.pc.home.clone() };
-                bridge.pick(&tr!("Choose this image"), Wanted::File(&["iso", "img", "raw"]), &place, |app, path| take(app, &path));
+                bridge.pick_in(&tr!("Choose this image"), Wanted::File(&["iso", "img", "raw"]), DOWNLOADS, |app, path| take(app, &path));
                 Next::Nothing
             }
             (Act::Check, _, Some(image)) => {

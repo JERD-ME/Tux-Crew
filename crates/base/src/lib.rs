@@ -1,6 +1,10 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! What the app and its admin helper both need: running programs, files, texts, and what kind of system this is.
 
+pub mod aide;
+pub mod apart;
+pub mod auditlog;
+pub mod bans;
 pub mod base64;
 pub mod boot;
 pub mod confine;
@@ -11,22 +15,36 @@ pub mod ended;
 pub mod files;
 pub mod fstab;
 pub mod goback;
+pub mod guards;
 pub mod installs;
 pub mod iptables;
 pub mod iscsi;
+pub mod lynis;
+pub mod managers;
 pub mod names;
 pub mod nft;
+pub mod pads;
 pub mod pc;
 pub mod printers;
 pub mod raid;
+pub mod realtime;
+pub mod recover;
 pub mod sandboxes;
 pub mod scan;
 pub mod secret;
+pub mod signing;
+pub mod snitch;
 pub mod stick;
+pub mod suricata;
 pub mod sysctl;
 pub mod system;
+pub mod talk;
 pub mod term;
 pub mod text;
+pub mod traffic;
 pub mod typed;
 pub mod units;
 pub mod updates;
+pub mod usb;
+pub mod veracrypt;
+pub mod wake;

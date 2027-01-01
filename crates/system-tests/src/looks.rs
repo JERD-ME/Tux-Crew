@@ -16,8 +16,8 @@ use crew::report::Report;
 use crew::step::Fix;
 use crew::system::{Pm, System, has_systemd};
 use crew::{
-    accounts, alerts, apps, bigfiles, capture, changes, checks, crashes, firewall, fixes, hwinfo, loads, logs, notices, preview, privacy, profiles,
-    security, services, sources, startup, tasks, tools, uninstall,
+    accounts, alerts, apps, bigfiles, capture, changes, checks, crashes, dashboard, firewall, fixes, hwinfo, loads, logs, notices, preview, privacy,
+    profiles, services, sources, startup, tasks, tools, uninstall,
 };
 
 use crate::bench::{Bench, put, wait_for};
@@ -156,7 +156,10 @@ pub fn as_user(b: &mut Bench) {
         // without systemd and a kernel of its own there is nothing to restart or rebuild
         b.expect("repairs: at least one, with systemd", !fixes.is_empty() || !has_systemd(&b.pc), ids(&fixes));
     }
-    if let Some(found) = look(b, "security", 90.0, |pc| all(pc, &system, security::checks())) {
+    if let Some(found) = look(b, "security", 90.0, |pc| {
+        dashboard::checks(dashboard::Pace::Slow).into_iter().flat_map(|look| (look.run)(pc, &system)).collect::<Vec<_>>()
+    }) {
+        found.iter().for_each(|r| println!("  [{}] {}: {}", r.status.word(), r.title, short(&r.summary)));
         b.expect("security: results", found.len() >= 4, found.len());
     }
     if let Some(found) = look(b, "privacy", 60.0, |pc| privacy::available(pc, &system, &mut |_| ())) {

@@ -2,7 +2,8 @@
 //! Services and programs that don't belong to the user: starting, stopping, and whether they start with the PC. The app asks first, and this has the
 //! last word on what holds the system together.
 
-use crew_base::units::{is_vital, is_vital_program, never_enable, never_start};
+use crew_base::units::{is_usb_guard, is_vital, is_vital_program, never_enable, never_start};
+use crew_base::wake::SAVERS;
 use crew_base::{ended, names, system, units};
 use nix::errno::Errno;
 use nix::sys::signal::Signal;
@@ -103,6 +104,12 @@ pub fn service(h: &mut Helper, words: &[&str]) -> Step {
         if what == "start" && never_start(name) || what == "enable" && never_enable(name) {
             return h.end(ended::FAILED, format!("Refused: {unit} can end the session or open the PC for others."));
         }
+        if is_usb_guard(name) {
+            return h.end(
+                ended::FAILED,
+                "Refused: without its rules, USBGuard blocks the keyboard and the mouse as well. The page “USB devices” turns it on and off.",
+            );
+        }
     }
     if ["start", "enable"].contains(&what)
         && let Some(rival) = std::iter::once(unit).chain(others.split_whitespace()).find_map(|name| firewall::beside(h, name))
@@ -158,6 +165,15 @@ pub fn service(h: &mut Helper, words: &[&str]) -> Step {
         return Ok(());
     }
     h.step_saying(&["systemctl", "stop", "--", unit], format!("{unit} was stopped."))
+}
+
+/// nvidia-sleep: turns on what saves the memory of an NVIDIA card while the PC sleeps.
+pub fn graphics(h: &mut Helper, _: &[&str]) -> Step {
+    let there: Vec<&str> = SAVERS.into_iter().filter(|unit| h.unit("LoadState", unit) == "loaded").collect();
+    if there.is_empty() {
+        return h.end(ended::FAILED, "Refused: the driver of NVIDIA has no services for sleep here.");
+    }
+    there.into_iter().try_for_each(|unit| service(h, &["enable", unit]))
 }
 
 /// A signal for exactly the process that was looked at: its number can belong to another one a moment later. still: asks again whether it is the
@@ -425,6 +441,10 @@ mod tests {
             ("start cups.service", real, "DID start --no-block -- cups.service\n"),
             ("start dbus.service", real, ""),
             ("start debug-shell.service", real, ""),
+            ("start usbguard.service", real, ""),
+            ("enable usbguard.service", real, ""),
+            ("stop usbguard.service", real, ""),
+            ("start usbguard-dbus.service", real, ""),
             ("start systemd-poweroff.service", real, ""),
             ("start my-reboot.service", real, ""),
             ("start nvidia-suspend.service", real, ""),
@@ -453,6 +473,26 @@ mod tests {
             let said = b.said();
             assert!(if did.is_empty() { !said.contains("DID") && !said.is_empty() } else { said == did }, "{words} {file}: {said}");
         }
+    }
+
+    #[test]
+    fn what_nvidia_needs_for_sleep() {
+        let b = Bench::new();
+        let real = "/usr/lib/real";
+        b.pc.put(real, "[Unit]\n[Install]\nWantedBy=systemd-suspend.service\n");
+        std::fs::create_dir_all(b.pc.path("/run/systemd/system")).unwrap();
+        let answers = |there: &str| {
+            format!(
+                "case \"$*\" in *LoadState*{there}*) echo loaded ;; *LoadState*) echo not-found ;; *FragmentPath*) echo {real} ;; show*) ;; *) echo \"DID $*\" ;; esac"
+            )
+        };
+        let mut h = b.helper();
+        b.program("systemctl", &answers("nothing"));
+        assert!(h.act("nvidia-sleep").is_err());
+        b.said();
+        b.program("systemctl", &answers("nvidia-"));
+        assert_eq!(h.act("nvidia-sleep"), Ok(()));
+        assert_eq!(b.said(), "DID enable -- nvidia-suspend.service\nDID enable -- nvidia-hibernate.service\nDID enable -- nvidia-resume.service\n");
     }
 
     /// One of them can empty the rules of the other.
@@ -486,8 +526,33 @@ mod tests {
         }
         b.said();
         b.pc.put("/etc/ufw/ufw.conf", "ENABLED=no\n");
+        b.program("ufw", "echo 'Status: inactive'");
         assert_eq!(h.act("service start nftables.service"), Ok(()));
         b.said();
+        // rules that somebody has loaded by hand block as well as those of a service
+        b.program("iptables-restore", "true");
+        b.program("iptables-save", "printf '*filter\\n:INPUT DROP [0:0]\\n:FORWARD ACCEPT [0:0]\\n:OUTPUT ACCEPT [0:0]\\nCOMMIT\\n'");
+        assert_eq!(h.act("service start firewalld.service"), Err(ended::FAILED));
+        assert!(b.said().starts_with("Refused: iptables is at work"));
+        assert_eq!(h.act("service start iptables.service"), Ok(()));
+        b.program("iptables-save", "true");
+        b.said();
+        // a PC of Docker's has such a policy, too, and no firewall
+        let docker =
+            "*filter\\n:INPUT ACCEPT [0:0]\\n:FORWARD DROP [0:0]\\n:OUTPUT ACCEPT [0:0]\\n:DOCKER - [0:0]\\n-A FORWARD -j DOCKER\\nCOMMIT\\n";
+        b.program("iptables-save", &format!("printf '%b' '{docker}'"));
+        assert_eq!(h.act("service start firewalld.service"), Ok(()));
+        b.said();
+        // starting nftables could also take them away
+        b.program(
+            "nft",
+            "printf 'table inet mine { # handle 1\\n\\tchain input { # handle 1\\n\\t\\ttype filter hook input priority filter; policy drop;\\n\\t}\\n}\\n'",
+        );
+        for unit in ["firewalld", "nftables"] {
+            assert_eq!(h.act(&format!("service start {unit}.service")), Err(ended::FAILED));
+            assert!(b.said().starts_with("Refused: the table inet mine of nftables is at work"));
+        }
+        b.program("nft", "true");
         is("firewalld");
         assert_eq!(h.act("service start nftables.service"), Err(ended::FAILED));
         assert!(b.said().starts_with("Refused: firewalld is at work"));

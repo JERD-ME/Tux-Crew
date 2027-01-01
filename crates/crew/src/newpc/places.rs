@@ -37,10 +37,12 @@ pub enum Why {
     Limits,
     /// It isn't a source, but a file of them that only the administrator can read.
     Closed,
+    /// apt refuses two with the same address and suite, if their keys are in different files.
+    Twice,
     Other,
 }
 
-const WHYS: [(Why, &str); 9] = [
+const WHYS: [(Why, &str); 10] = [
     (Why::Password, "password"),
     (Why::Key, "key"),
     (Why::Address, "address"),
@@ -49,6 +51,7 @@ const WHYS: [(Why, &str); 9] = [
     (Why::Version, "version"),
     (Why::Limits, "limits"),
     (Why::Closed, "closed"),
+    (Why::Twice, "twice"),
     (Why::Other, "other"),
 ];
 
@@ -63,6 +66,9 @@ impl Why {
             Why::Version => tr!("its address is for another version of the system"),
             Why::Limits => tr!("its settings say which packages may come from there, or before which others, and this list doesn't keep that"),
             Why::Closed => tr!("only the administrator could read it"),
+            Why::Twice => {
+                tr!("there is one with this address already, and with two of them apt may not work any more. Add what is missing to that one")
+            }
             Why::Other => tr!("the app doesn't know how"),
         }
     }
@@ -168,16 +174,34 @@ impl Place {
             |what: &str| self.how.iter().flatten().filter_map(|word| word.strip_prefix(what)).flat_map(|all| all.split(',')).collect::<Vec<_>>();
         match self.tool {
             Tool::Apt if self.how == Err(Why::Extra) => {
+                if !other.ours {
+                    return false; // others have parts of these names, too
+                }
                 let mut wanted = self.name.split_whitespace().filter_map(extra).peekable();
                 wanted.peek().is_some() && wanted.all(|kind| here.iter().any(|suite| extra(suite) == Some(kind)))
             }
-            Tool::Apt => {
-                !self.address.is_empty()
-                    && other.address == self.address
-                    && [words("suites="), words("parts=")].concat().iter().all(|word| here.contains(word))
-            }
+            Tool::Apt => self.is_at(&other.address) && [words("suites="), words("parts=")].concat().iter().all(|word| here.contains(word)),
             _ => plain(&other.id) == self.id || !self.address.is_empty() && other.address == self.address,
         }
+    }
+
+    /// For apt, a slash at the end makes no difference.
+    fn is_at(&self, address: &str) -> bool {
+        !self.address.is_empty() && address.trim_end_matches('/') == self.address.trim_end_matches('/')
+    }
+
+    /// The suites of a source for apt.
+    fn suites(&self) -> Vec<&str> {
+        self.how.iter().flatten().filter_map(|word| word.strip_prefix("suites=")).flat_map(|all| all.split(',')).collect()
+    }
+
+    /// apt would read a source with the same address and suite beside it. here: those that are on. set_up: those that this list brings.
+    pub fn is_twice(&self, here: &[Source], set_up: &[Place]) -> bool {
+        let of_here = || here.iter().filter(|other| other.tool == Tool::Apt && other.on && self.is_at(&other.address));
+        let suites = self.suites();
+        self.tool == Tool::Apt
+            && (of_here().any(|other| other.name.split_whitespace().any(|word| suites.contains(&word)))
+                || set_up.iter().any(|other| self.is_at(&other.address) && other.suites().iter().any(|suite| suites.contains(suite))))
     }
 
     /// For another version of the system and another kind of processor.
@@ -233,11 +257,14 @@ fn has_word(text: &str, word: &str) -> bool {
 fn names(address: &str, version: &str) -> bool {
     let digit = |c: Option<char>| c.is_some_and(|c| c.is_ascii_digit());
     let point = |c: Option<char>| c == Some('.');
+    // "node_22.x" and "9.x" are versions of a program, and "el9.x86_64" isn't
+    let of_a_program = |after: &str| after.strip_prefix(".x").is_some_and(|rest| !digit(rest.chars().next()));
     !version.is_empty()
         && address.match_indices(version).any(|(at, _)| {
             let (before, after) = (&address[..at], &address[at + version.len()..]);
             !digit(before.chars().last())
                 && !digit(after.chars().next())
+                && !of_a_program(after)
                 && !(point(before.chars().last()) || point(after.chars().next()) && digit(after.chars().nth(1)))
         })
 }
@@ -508,6 +535,16 @@ fn lines(text: &str) -> Vec<Entry> {
     text.lines().filter_map(entry).collect()
 }
 
+/// The file in which apt keeps what it has loaded from an address.
+fn name_of_list(address: &str) -> String {
+    let sign = |c: char| match c {
+        '/' => "_".to_string(),
+        c if "\\|{}[]<>\"^~_=!@#$%&*".contains(c) => format!("%{:02x}", u32::from(c)),
+        c => c.to_string(),
+    };
+    address.chars().map(sign).collect()
+}
+
 /// What the settings of apt prefer or keep back.
 #[derive(Default)]
 struct Pinned {
@@ -542,16 +579,20 @@ impl Pinned {
             return false;
         }
         // the lists that apt has loaded from there say it
-        let bare = address.split_once("://").map_or(address, |(_, rest)| rest).trim_end_matches('/').replace('_', "%5f").replace('/', "_");
+        let bare = address.split_once("://").map_or(address, |(_, rest)| rest).trim_end_matches('/');
         let files = entry.suites.iter().flat_map(|suite| {
-            let part = if suite.ends_with('/') { String::new() } else { format!("_dists_{}", suite.replace('/', "_")) };
-            ["InRelease", "Release"].map(|end| format!("/var/lib/apt/lists/{bare}{part}_{end}"))
+            let part = match suite.strip_suffix('/') {
+                Some("") => String::new(),
+                Some(folder) => format!("/{folder}"),
+                None => format!("/dists/{suite}"),
+            };
+            ["InRelease", "Release"].map(|end| format!("/var/lib/apt/lists/{}", name_of_list(&format!("{bare}{part}/{end}"))))
         });
         let says = |text: &str, key: &str| text.lines().take(40).find_map(|line| line.strip_prefix(key)).map(|word| word.trim().to_string());
         let mut known: Vec<[Option<String>; 2]> =
             files.map(|file| sources::read_file(&pc.path(file))).map(|text| [says(&text, "Origin:"), says(&text, "Label:")]).collect();
         // "ppa.launchpadcontent.net/owner/name/ubuntu"
-        if let ["ppa.launchpadcontent.net" | "ppa.launchpad.net", owner, name, ..] = bare.split('_').collect::<Vec<_>>()[..] {
+        if let ["ppa.launchpadcontent.net" | "ppa.launchpad.net", owner, name, ..] = bare.split('/').collect::<Vec<_>>()[..] {
             known.push([Some(if name == "ppa" { format!("LP-PPA-{owner}") } else { format!("LP-PPA-{owner}-{name}") }), None]);
         }
         let fits = |wanted: &Option<String>, says: &Option<String>| match (wanted, says) {
@@ -906,6 +947,19 @@ mod tests {
         assert_eq!(fits(), [true, false, true, true, true]);
         pc.put("/etc/apt/preferences.d/x", "Package: *\nPin: release a=stable\nPin-Priority: 700\n");
         assert_eq!(fits(), [true; 5]);
+        // the same for sources without "dists", which have their packages right in a folder
+        let flat = |rest: &str| format!("deb [signed-by=/usr/share/keyrings/one.gpg] https://{rest}\n");
+        pc.put(
+            "/etc/apt/sources.list.d/a.list",
+            [flat("pkg.example.org/debian-stable binary/"), flat("example.org/home:/x~y/xUbuntu_24.04/ ./"), flat("example.org/z/ /")].concat(),
+        );
+        for (n, file) in
+            ["pkg.example.org_debian-stable_binary", "example.org_home:_x%7ey_xUbuntu%5f24.04_.", "example.org_z"].into_iter().enumerate()
+        {
+            pc.put(&format!("/var/lib/apt/lists/{file}_InRelease"), format!("Origin: Maker {n}\n"));
+            pc.put("/etc/apt/preferences.d/x", format!("Package: *\nPin: release o=Maker {n}\nPin-Priority: 700\n"));
+            assert_eq!(fits(), [0, 1, 2].map(|one| one != n), "{file}");
+        }
     }
 
     /// The address or the suite says which system it was made for.
@@ -928,6 +982,8 @@ mod tests {
             ("https://apt.example.org/", "llvm-toolchain-bookworm-19", &old, &new, false),
             ("https://packages.example.com/ubuntu/24.04/prod", "noble", &noble, &resolute, false),
             ("https://example.org/node_24.x", "nodistro", &noble, &resolute, true),
+            ("https://example.org/node_22.x", "nodistro", &home("22", "noble"), &home("22.3", "noble"), true),
+            ("https://example.org/node_22.x", "nodistro", &home("22", "noble"), &home("23", "resolute"), true),
             ("https://example.org/debian", "bookworm,bookworm-updates", &old, &new, true),
             ("https://example.org/bookworms/", "stable", &old, &new, true),
             ("https://download.example.org/home:/x/Debian_12/", "./", &old, &old, true),

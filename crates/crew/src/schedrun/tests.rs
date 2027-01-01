@@ -110,13 +110,14 @@ fn look(id: &str, title: &str) -> Item {
     Item { id: id.into(), group: Group::Look, title: title.into(), note: String::new(), root: false, fix: None, risk: String::new() }
 }
 
-fn made_up_checks(item: &str) -> Vec<(String, Check)> {
+fn made_up_checks(item: &str) -> Vec<Look> {
     assert_eq!(item, "security");
-    vec![
+    let all: [(String, Check); 3] = [
         ("Firewall".into(), |_, _| Some(Report::new("Firewall", Mark::Warn, "Off"))),
         ("Broken (slow)".into(), |_, _| panic!("a check that is broken")),
         ("Nothing".into(), |_, _| None),
-    ]
+    ];
+    all.into_iter().map(Look::check).collect()
 }
 
 struct Rig {
@@ -124,7 +125,7 @@ struct Rig {
     ran: Ran,
     items: Vec<Item>,
     helper: Arc<Stand>,
-    checks: fn(&str) -> Vec<(String, Check)>,
+    checks: fn(&str) -> Vec<Look>,
     limits: RefCell<Vec<u32>>,
 }
 
@@ -145,7 +146,7 @@ impl Rig {
                 }),
             ),
             with_preview(step("empty", &ran, 0, nothing), job(|_, _| 0)),
-            look("security", "Security check"),
+            look("security", "Security dashboard"),
             look("remind", "Remind"),
             Item::of(Fix::admin("upgrade", "Install system updates", "")),
         ];
@@ -529,10 +530,22 @@ fn a_disk_that_was_full_at_the_start() {
 fn a_check_that_broke_is_not_fine() {
     let mut rig = Rig::new();
     rig.plan(2.0, &["security"]);
-    rig.checks =
-        |_| vec![("A".into(), |_, _| panic!("a")), ("B".into(), |_, _| panic!("b")), ("C".into(), |_, _| Some(Report::new("C", Mark::Ok, "Fine")))];
+    rig.checks = |_| {
+        vec![Look::new("A", |_, _| panic!("a")), Look::new("B", |_, _| panic!("b")), Look::new("C", |_, _| vec![Report::new("C", Mark::Ok, "Fine")])]
+    };
     rig.go();
     assert!(rig.text().contains("2 checks didn't work here") && !rig.text().contains("Nothing needs your attention"));
+}
+
+#[test]
+fn what_could_not_be_checked_is_not_fine() {
+    let mut rig = Rig::new();
+    rig.plan(2.0, &["security"]);
+    rig.checks =
+        |_| vec![Look::new("Firewall", |_, _| vec![Report::unknown("Firewall", "It takes your password"), Report::new("C", Mark::Ok, "Fine")])];
+    rig.go();
+    assert!(rig.text().contains("Security dashboard: Nothing found in what was looked at; couldn't be checked: 1"), "{}", rig.text());
+    assert!(!rig.text().contains("othing needs your attention"));
 }
 
 /// Nobody has a backup from one day to the next.
@@ -540,9 +553,9 @@ fn a_check_that_broke_is_not_fine() {
 fn a_missing_backup_is_not_told_every_time() {
     let mut rig = Rig::new();
     rig.plan(2.0, &["security"]);
-    rig.checks = |_| vec![("Backups".into(), |_, _| Some(Report::new("Backups", Mark::Warn, "None")))];
+    rig.checks = |_| vec![Look::new("Backups", |_, _| vec![Report::new("Backups", Mark::Warn, "None")])];
     rig.go();
-    assert!(rig.text().contains("Security check: 1 thing to look at"));
+    assert!(rig.text().contains("Security dashboard: 1 thing to look at"));
     assert_eq!(rig.runs()[0].run.attention.len(), 0);
 }
 
@@ -576,9 +589,9 @@ fn a_damaged_never_touch_list() {
 /// The real lists: the check-up also says what changed.
 #[test]
 fn the_real_checks() {
-    let names: Vec<String> = checks_of("check-up").into_iter().map(|(name, _)| name).collect();
+    let names: Vec<String> = checks_of("check-up").into_iter().map(|look| look.name).collect();
     assert_eq!(names[1], "What changed since the last check-up");
-    assert_eq!((names.len(), checks_of("security").len()), (checks::checks().len() + 1, security::checks().len()));
+    assert_eq!((names.len(), checks_of("security").len()), (checks::checks().len() + 1, dashboard::items().len() - 1));
 }
 
 // ---------- what the admin part did ----------
@@ -894,12 +907,12 @@ fn warnings_that_the_run_took_care_of_are_not_told() {
             let fine = UPDATED.load(Ordering::SeqCst);
             Some(if fine { Report::new("Updates", Mark::Ok, "Fine") } else { Report::new("Updates", Mark::Warn, "5 waiting") })
         };
-        vec![("Updates".into(), check)]
+        vec![Look::check(("Updates".into(), check))]
     };
     rig.wait(&mut [&mut || {}, &mut || rig.answer(Answer::Go)]);
     assert_eq!(rig.helped().len(), 1);
     assert!(!rig.text().contains("5 waiting") && !format!("{:?}", rig.bench.notes()).contains("5 waiting"));
-    assert_eq!(rig.text().matches("Security check").count(), 1);
+    assert_eq!(rig.text().matches("Security dashboard").count(), 1);
 }
 
 #[test]

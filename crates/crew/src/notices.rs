@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::files::write_whole;
+use crate::files::keep_whole;
 use crate::names;
 use crate::pc::Pc;
 use crate::tr;
@@ -53,7 +53,7 @@ pub fn icon(pc: &Pc) -> String {
     const PICTURE: &[u8] = include_bytes!("../icon.png");
     let file = names::data(pc).join("icon.png");
     let there = std::fs::read(&file).is_ok_and(|old| old == PICTURE);
-    let made = there || std::fs::create_dir_all(names::data(pc)).and_then(|()| write_whole(&file, PICTURE)).is_ok();
+    let made = there || keep_whole(&file, PICTURE).is_ok();
     made.then(|| file.to_str().map(String::from)).flatten().unwrap_or_else(|| names::ID.into())
 }
 

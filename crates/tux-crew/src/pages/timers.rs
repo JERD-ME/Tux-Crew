@@ -5,6 +5,7 @@ use crew::security;
 use crew::step::Fix;
 use crew::text::capital;
 use crew::timers::{self, New, Often, Timer, Whose};
+use crew::units::{is_vital, never_start};
 use crew::{names, tr};
 
 use super::Pages;
@@ -62,7 +63,9 @@ fn thing(t: &Timer) -> Thing<Clocks> {
     if of_the_app(t) {
         more.push(tr!("This one belongs to the page Schedule. Change it there."));
     } else {
-        if !t.cron && t.does.ends_with(".service") {
+        // the admin helper doesn't start what holds the system together, or what turns the PC off
+        let refused = t.whose == Whose::System && (is_vital(&t.does) || never_start(&t.does));
+        if !t.cron && t.does.ends_with(".service") && !refused {
             can.push(Act::Now);
         }
         if t.switch {

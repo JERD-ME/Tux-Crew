@@ -163,7 +163,7 @@ fn a_schedule_is_written() {
     let timer = std::fs::read_to_string(unit(&b, "tux-crew", "timer")).unwrap();
     let times: Vec<&str> = timer.lines().filter_map(|line| line.strip_prefix("OnCalendar=")).collect();
     assert_eq!(times, ["*-*-* 03:30:00", "Tue *-*-* 03:30:00", "*-*-15 03:30:00"]);
-    assert!(timer.ends_with("03:30:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"), "{timer}");
+    assert!(timer.ends_with("\nOnBootSec=3min\n\n[Install]\nWantedBy=timers.target\n"), "{timer}");
     let service = std::fs::read_to_string(unit(&b, "tux-crew", "service")).unwrap();
     let starts: Vec<&str> = service.lines().filter(|line| line.starts_with("Exec")).collect();
     assert_eq!(starts, [format!("ExecStart=/bin/sh -c 'exec {NEW}/{uid}/helper scheduled {uid}'")]);
@@ -238,6 +238,11 @@ fn refreshing_and_removing() {
     assert_eq!(mode(&at(&b, NEW, "helper")), 0o755);
     let names = crew_base::pc::in_folder(&at(&b, NEW, "")).len();
     assert_eq!(names, 6); // helper, keep, keep-mark, last, plan, results: nothing half is left
+    // the files for systemd are renewed as well, when they are from another version
+    let timer = unit(&b, "tux-crew", "timer");
+    let text = std::fs::read_to_string(&timer).unwrap();
+    std::fs::write(&timer, text.replace("OnBootSec=3min\n", "")).unwrap();
+    assert_eq!((refresh(&mut h, &[]), std::fs::read_to_string(&timer).unwrap()), (Ok(()), text));
 
     b.pc.put("/srv/precious", "x");
     b.link(&format!("{NEW}/{}/results/link", uid()), b.pc.path("/srv"));
@@ -638,13 +643,13 @@ fn it_waits_for_the_start_of_the_pc_and_for_the_network() {
     b.pc.put("/proc/net/ipv6_route", "");
     assert!(online(&b.pc));
 
-    // a signal ends the waiting for the start of the PC
+    // a signal ends the waiting for the start of the PC, and the run comes again after the next one
     b.pc.put("/proc/uptime", "20.1 5\n");
     b.end();
     ran_before(&b, [2, 0, 0]);
+    let (last, count) = (text_of(&b, NEW, "last"), results(&b).len());
     assert!(runs(&b).is_empty());
-    let name = results(&b).pop().unwrap();
-    assert_eq!(std::fs::read_to_string(at(&b, NEW, "results").join(name)).unwrap(), "@@ upgrade\n\n@= 0 0 ended\n");
+    assert_eq!((text_of(&b, NEW, "last"), results(&b).len()), (last, count));
 }
 
 #[test]

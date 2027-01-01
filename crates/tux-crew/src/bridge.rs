@@ -5,7 +5,6 @@
 
 use std::any::Any;
 use std::ffi::OsStr;
-use std::fs::File;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -16,6 +15,7 @@ use std::time::{Duration, Instant};
 use crew::admin::Admin;
 use crew::desk::Desk;
 use crew::download::{Download, names_size};
+use crew::files::Hold;
 use crew::history::Run;
 use crew::hwinfo::Screen;
 use crew::live::{self, Watch};
@@ -25,12 +25,13 @@ use crew::step::{Closing, Fix, ended, verb};
 use crew::system::System;
 use crew::text::date;
 use crew::typed::Typist;
-use crew::{instance, rescue, scan, schedrun, sticks, tr};
+use crew::{aide, instance, lynis, recover, rescue, scan, schedrun, sticks, tr, vaults};
 use egui::Context;
 
+use crate::answers::Answers;
 use crate::app::App;
 use crate::output::{Output, Part};
-use crate::prompt::{Ask, Prompt, Then, countdown};
+use crate::prompt::{Ask, Lapse, Prompt, Then, countdown};
 use crate::typist::{Line, Shell, Terminal};
 
 /// Settings: the live output also shows the commands with which pages look something up. On, unless somebody turns it off.
@@ -282,7 +283,20 @@ impl Job {
     }
     /// The admin helper can stop this step in the middle.
     fn hears_stop(&self) -> bool {
-        ["scrub", sticks::WRITE, rescue::RESCUE, scan::ACTION].contains(&verb(&self.fix)) || self.can_be_called_off()
+        [
+            "scrub",
+            sticks::WRITE,
+            rescue::RESCUE,
+            recover::RECOVER,
+            recover::SEARCH,
+            scan::ACTION,
+            aide::REMEMBER,
+            aide::CHECK,
+            lynis::RUN,
+            vaults::MAKE,
+        ]
+        .contains(&verb(&self.fix))
+            || self.can_be_called_off()
     }
     fn cut(&self) -> Cut {
         match self.closing {
@@ -373,7 +387,7 @@ pub struct Bridge {
     pub worked: bool,
     ticked: Instant,
     /// Held while this window changes something.
-    turn: Option<File>,
+    turn: Option<Hold>,
     /// What has to be finished before the app ends.
     pub unfinished: Arc<Mutex<Vec<JoinHandle<()>>>>,
     /// What the window system says about the screens right now. The window knows it, the pages don't.
@@ -388,6 +402,8 @@ pub struct Bridge {
     pub ended: bool,
     /// A job has ended, and nobody has pressed anything since.
     pub settled: bool,
+    /// The questions of OpenSnitch that are answered here.
+    pub answers: Answers,
 }
 
 impl Bridge {
@@ -425,6 +441,7 @@ impl Bridge {
             redress: false,
             ended: false,
             settled: false,
+            answers: Answers::default(),
         }
     }
 
@@ -538,7 +555,9 @@ impl Bridge {
 
     fn ask_boxed(&mut self, mut ask: Ask, then: Then) {
         if self.refusing {
-            self.later(|app| then(app, false));
+            if ask.lapse.is_none() {
+                self.later(|app| then(app, false));
+            }
             return;
         }
         let other = self.prompt.is_open();
@@ -547,8 +566,15 @@ impl Bridge {
             return;
         }
         if other {
-            self.answer(false, "");
-            ask.parts.insert(0, Part::Warn(tr!("This is another question. It can't wait, so the one before it was answered with no.")));
+            let lapse = self.prompt.lapse().cloned();
+            if lapse.is_some() {
+                self.withdraw()
+            } else {
+                self.answer(false, "")
+            }
+            let words =
+                lapse.map_or_else(|| tr!("This is another question. It can't wait, so the one before it was answered with no."), |lapse| lapse.words);
+            ask.parts.insert(0, Part::Warn(words));
         }
         if self.before.is_none() {
             self.before = Some(self.low);
@@ -572,6 +598,7 @@ impl Bridge {
             }),
         };
         self.prompt.open(ask.question, &ask.parts, then);
+        self.prompt.lapses(ask.lapse);
         if other || self.withdrawn.take().is_some_and(|then| then.elapsed() < Duration::from_secs(2)) {
             self.prompt.is_other();
         }
@@ -579,6 +606,9 @@ impl Bridge {
     }
 
     pub fn answer(&mut self, yes: bool, typed: &str) {
+        if self.prompt.lapse().is_some_and(Lapse::is_over) {
+            return self.lapse(); // it came too late, and nobody hears it any more
+        }
         let Some((line, then)) = self.prompt.close(yes, typed) else { return };
         self.out.append_for(&line, self.asked_by_job);
         self.after_question();
@@ -587,9 +617,26 @@ impl Bridge {
 
     /// No to the question that is open, and to those that wait for their turn.
     pub fn refuse(&mut self) {
-        self.answer(false, "");
-        for (_, then) in std::mem::take(&mut self.asked) {
+        if self.prompt.lapse().is_some() {
+            self.withdraw()
+        } else {
+            self.answer(false, "")
+        }
+        for (_, then) in std::mem::take(&mut self.asked).into_iter().filter(|(ask, _)| ask.lapse.is_none()) {
             self.later(|app| then(app, false));
+        }
+    }
+
+    /// Takes back what nobody waits for any more.
+    fn lapse(&mut self) {
+        self.asked.retain(|(ask, _)| !ask.lapse.as_ref().is_some_and(Lapse::is_over));
+        let Some(lapse) = self.prompt.lapse() else { return };
+        if lapse.is_over() {
+            let words = lapse.words.clone();
+            self.withdraw();
+            self.tell(words);
+        } else {
+            self.hand.ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
 
@@ -914,7 +961,15 @@ impl Bridge {
         if let Some(stopper) = &job.stopper {
             stopper.stop();
         }
-        self.refuse();
+        // what somebody else asks has nothing to do with the job
+        if self.prompt.lapse().is_none() {
+            self.answer(false, "");
+        }
+        let (others, asked) = std::mem::take(&mut self.asked).into_iter().partition(|(ask, _)| ask.lapse.is_some());
+        self.asked = others;
+        for (_, then) in asked as Vec<(Ask, Then)> {
+            self.later(|app| then(app, false));
+        }
     }
 
     /// The words of the stop button, if there is one now.
@@ -959,6 +1014,8 @@ impl Bridge {
     /// Once a second while something runs: what it is doing, and whether it still does anything.
     pub fn tick(&mut self) {
         self.out_paint();
+        self.lapse();
+        self.try_opensnitch();
         let now = Instant::now();
         if self.job.is_none() || now.duration_since(self.ticked) < Duration::from_secs(1) {
             return;

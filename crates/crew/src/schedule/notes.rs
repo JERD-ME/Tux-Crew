@@ -35,7 +35,7 @@ fn at_the_start() {
 #[test]
 fn all_well() {
     let done = summary(&[("Install system updates", Mark::Ok, "Done"), ("Check-up", Mark::Ok, "Nothing needs your attention")], &[]);
-    let text = "Done: Install system updates, Check-up.\nNothing needs your attention.";
+    let text = "Done: Install system updates, Check-up.\nNothing was found that needs your attention.";
     assert_eq!(end_words(&done, &nobody()), ("Scheduled run finished".into(), text.into()));
 }
 

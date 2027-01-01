@@ -174,6 +174,23 @@ fn a_copy_of_the_saves_and_the_never_touch_list() {
     assert_eq!((p.offered(), p.look().kept), (vec!["compatdata/78".to_string(), "shadercache/77".into()], 1));
 }
 
+/// SteamTinkerLaunch can start a game with Wine, which gets a drive C: of its own beside that of Proton.
+#[test]
+fn saves_on_the_drive_of_wine() {
+    let p = Player::new();
+    let stick = p.pc.path("/mnt/stick");
+    fs::create_dir_all(&stick).unwrap();
+    saves::set_place(&p.pc, &stick).unwrap();
+    let place = saves::place(&p.pc).unwrap();
+    assert_eq!(saves::back_up(&p.pc, &place, "77", &mut vec![], &Stopper::default()).code, ended::DONE);
+    p.pc.put(&format!("{BIG}/compatdata/77/wfx/drive_c/users/alex/Saved Games/Old/two.sav"), "played later");
+    let fix = p.fix("compatdata/77");
+    assert!(fix.note.contains("They have changed since their copy") && !fix.lost.is_empty() && p.look().unsaved == ["77"], "{}", fix.note);
+    p.pc.put(&format!("{BIG}/compatdata/78/wfx/drive_c/users/alex/Saved Games/Old/two.sav"), "only with Wine");
+    let fix = p.fix("compatdata/78");
+    assert!(fix.note.contains("They have NO copy") && !fix.lost.is_empty(), "{}", fix.note);
+}
+
 #[test]
 fn a_folder_that_an_installed_game_uses_through_a_link() {
     let p = Player::new();

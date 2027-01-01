@@ -53,6 +53,22 @@ pub fn date(at: f64, form: &str) -> String {
     String::from_utf8_lossy(&out[..n]).into_owned()
 }
 
+/// The moment at which a clock on the wall here shows what a clock in Greenwich shows at this one.
+pub fn as_local(at: f64) -> f64 {
+    let wall = at.floor() as i64;
+    // SAFETY: both structures belong to this function. tzset can be called at any time
+    let moment = unsafe {
+        tzset();
+        let mut tm: libc::tm = std::mem::zeroed();
+        if libc::gmtime_r(&wall, &mut tm).is_null() {
+            return at;
+        }
+        tm.tm_isdst = -1; // whatever holds on that day
+        libc::mktime(&mut tm)
+    };
+    if moment == -1 { at } else { moment as f64 }
+}
+
 /// Year, month, day, hour, minute, second and the day of the week (0 is Sunday), in the time zone of the PC.
 pub fn parts_of(at: f64) -> [i32; 7] {
     let at = at.floor() as i64;
@@ -74,6 +90,34 @@ pub fn moment(year: i32, month: i32, day: i32, hour: i32, minute: i32, second: i
         (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, tm.tm_isdst) = (year - 1900, month - 1, day, hour, minute, second, -1);
         libc::mktime(&mut tm) as f64
     }
+}
+
+/// "2026-12-31T20:00:00.5Z" or the same with "+01:00" at its end, as programs write a moment for others. A second isn't cut any finer.
+pub fn utc(text: &str) -> Option<f64> {
+    let number = |at: std::ops::Range<usize>| text.get(at)?.parse::<i32>().ok().filter(|n| *n >= 0);
+    let signs: &[(usize, &[u8])] = &[(4, b"-"), (7, b"-"), (10, b"Tt "), (13, b":"), (16, b":")];
+    let is_right = signs.iter().all(|(at, signs)| text.as_bytes().get(*at).is_some_and(|sign| signs.contains(sign)));
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    let zone = text.get(19..)?.trim_start_matches(|c: char| c == '.' || c.is_ascii_digit());
+    let ahead = match zone.split_at_checked(1)? {
+        ("Z" | "z", "") => 0,
+        (sign @ ("+" | "-"), rest) => {
+            let (hours, minutes) = rest.split_once(':')?;
+            (hours.parse::<i64>().ok()? * 3600 + minutes.parse::<i64>().ok()? * 60) * if sign == "-" { -1 } else { 1 }
+        }
+        _ => return None,
+    };
+    if !is_right {
+        return None;
+    }
+    // SAFETY: the structure belongs to this function
+    let at = unsafe {
+        let mut tm: libc::tm = std::mem::zeroed();
+        (tm.tm_year, tm.tm_mon, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec) = (year - 1900, month - 1, day, hour, minute, second);
+        libc::timegm(&mut tm)
+    };
+    Some((at - ahead) as f64)
 }
 
 /// Seconds since 1970.
@@ -245,6 +289,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_moment_that_a_program_wrote() {
+        for (text, at) in [
+            ("1970-01-01T00:00:00Z", 0.0),
+            ("2026-07-15T14:34:56Z", 1_784_126_096.0),
+            ("2026-07-15T14:34:56.123456789Z", 1_784_126_096.0),
+            ("2026-07-15T16:34:56+02:00", 1_784_126_096.0),
+            ("2026-07-15 09:04:56-05:30", 1_784_126_096.0),
+        ] {
+            assert_eq!(utc(text), Some(at), "{text}");
+        }
+        assert!(utc("0001-01-01T00:00:00Z").unwrap() < 0.0);
+        for wrong in [
+            "",
+            "2026-07-15",
+            "2026-07-15T14:34:56",
+            "2026-07-15T14:34:56 Z",
+            "2026/07/15T14:34:56Z",
+            "2026-07-15T14:34:56+0200",
+            "2026-07-15T14:34:5€Z",
+        ] {
+            assert_eq!(utc(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_code_inside_a_code() {
         for hidden in ["a\x1b[\x1b[0m2Jb", "a\x1b\x1b[0m[2Jb", "a\x1b\x1b\x1b[0m[0m[2Jb"] {
             let clean = without_colours(hidden);
@@ -272,6 +341,7 @@ mod tests {
             (date(0.0, "%H:%M"), parts_of(0.0)[3])
         };
         assert_eq!(set("AAA-3"), ("03:00".into(), 3));
+        assert_eq!(as_local(86_400.0), 86_400.0 - 3.0 * 3600.0);
         assert_eq!(set("BBB-9"), ("09:00".into(), 9));
     }
 

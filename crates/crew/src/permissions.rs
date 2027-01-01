@@ -897,6 +897,13 @@ fn of_folder(pc: &Pc, name: &str, access: Access) -> Option<Kind> {
     Some(Kind::new(Section::Filesystems, &[name], tr!("Folder {place}", place), about, level))
 }
 
+/// Is this folder enough to get around the limits of a sandbox, if a program may reach it like this?
+pub fn leads_out(pc: &Pc, folder: &Path, writes: bool) -> bool {
+    let short = folder.strip_prefix(&pc.home).map_or_else(|_| folder.display().to_string(), |rest| format!("~/{}", rest.display()));
+    // the sockets of programs are there, and reading is enough to talk to them
+    WAY_OUT.is_match(&short) && (writes || folder.starts_with("/run"))
+}
+
 /// Everything about one app, read anew each time.
 struct State {
     file: PathBuf,

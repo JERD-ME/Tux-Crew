@@ -157,8 +157,8 @@ fn rule(zone: &Said, key: &str, word: &str, one: &str, kept: Kept) -> Rule {
     Rule { what, how, who, place: zone.name.into(), kept, text, remove, ..Rule::default() }
 }
 
-/// All zones with their rules. usual: the zone for all that isn't in another one.
-pub fn read(usual: &str, now: &[&str], later: &[&str]) -> (Vec<Zone>, Vec<Rule>) {
+/// All zones with their rules. usual: the zone for all that isn't in another one. banned: the rules of fail2ban, each behind its zone and a tab.
+pub fn read(usual: &str, now: &[&str], later: &[&str], banned: &[&str]) -> (Vec<Zone>, Vec<Rule>) {
     let (now, later) = (split(now), split(later));
     let nothing = Said::default();
     let twin = |all: &'_ [Said], name: &str| all.iter().position(|z| z.name == name);
@@ -185,7 +185,9 @@ pub fn read(usual: &str, now: &[&str], later: &[&str]) -> (Vec<Zone>, Vec<Rule>)
             let (here, then) = (all(zone), all(after));
             for one in &here {
                 let kept = if then.contains(one) { Kept::Always } else { Kept::Now };
-                rules.push(rule(zone, key, word, one, kept));
+                let made = rule(zone, key, word, one, kept);
+                let theirs = key == "rich rules" && banned.iter().any(|line| line.split_once('\t') == Some((zone.name, one)));
+                rules.push(if theirs { Rule { taken: true, remove: None, ..made } } else { made });
             }
             rules.extend(then.iter().filter(|one| !here.contains(one)).map(|one| rule(zone, key, word, one, Kept::Later)));
         }

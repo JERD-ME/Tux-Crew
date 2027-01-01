@@ -14,7 +14,7 @@ use super::Pages;
 use crate::app::App;
 use crate::bridge::Bridge;
 use crate::output::Part;
-use crate::picker::Wanted;
+use crate::picker::{DOWNLOADS, Wanted};
 use crate::tools::{Button, Face, Field, Form, Found, List, ListPage, Missing, Next, Read, Shade, Thing, Tool, Wide, install_hint};
 
 pub type Network = ListPage<Wires>;
@@ -115,14 +115,29 @@ fn spot(s: &Spot) -> Thing<Wires> {
         .can(Item::Spot(s.clone()), can)
 }
 
+fn addresses_of(dns: &Dns) -> String {
+    dns.servers.iter().map(|s| s.split('#').next().unwrap_or(s)).collect::<Vec<_>>().join(", ")
+}
+
 /// The provider, or the addresses.
 fn servers_of(dns: &Dns) -> String {
-    let addresses = || dns.servers.iter().map(|s| s.split('#').next().unwrap_or(s)).collect::<Vec<_>>().join(", ");
     match network::provider(dns) {
         _ if dns.servers.is_empty() => tr!("The one of the network"),
         Some(name) => name.into(),
-        None => addresses(),
+        None => addresses_of(dns),
     }
+}
+
+/// Who looks names up before and after a change. Of one provider, it can be more servers than before, or fewer.
+fn who_changes(old: &Dns, new: &Dns) -> [String; 2] {
+    let names = [servers_of(old), servers_of(new)];
+    if names[0] != names[1] {
+        return names;
+    }
+    let addresses = [addresses_of(old), addresses_of(new)];
+    // if only the names behind the addresses are different, those are what changes
+    let all = if addresses[0] == addresses[1] { [old, new].map(|dns| dns.servers.join(", ")) } else { addresses };
+    [0, 1].map(|at| if names[at] == all[at] { names[at].clone() } else { format!("{} ({})", names[at], all[at]) })
 }
 
 fn dns_words(dns: &Dns) -> String {
@@ -179,7 +194,8 @@ fn saved(c: &Connection, net: &Net) -> Thing<Wires> {
     if made {
         can.push(Act::Change);
     }
-    if usual && net.resolved {
+    // before 1.34, NetworkManager doesn't know the setting, and then it refuses all of them
+    if usual && net.resolved && c.settings.contains_key("connection.dns-over-tls") {
         can.push(Act::Dns);
     }
     if c.wifi() {
@@ -528,8 +544,7 @@ impl Tool for Wires {
                 vec![Field::text("name", tr!("Name of the network")), password()],
             )),
             (Act::Import, _) => {
-                let start = crew::cleanup::user_place(&bridge.pc, "DOWNLOAD", "Downloads");
-                bridge.pick(&tr!("Add this VPN"), Wanted::File(&["conf", "ovpn"]), &start, |app, path| {
+                bridge.pick_in(&tr!("Add this VPN"), Wanted::File(&["conf", "ovpn"]), DOWNLOADS, |app, path| {
                     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                     let note = tr!("All your traffic can go through its server while it is connected. Only add a VPN that you trust.");
                     let fix = step(tr!("Add the VPN {name}", name), note, network::import(path), None);
@@ -591,8 +606,10 @@ impl Tool for Wires {
                 if dns == c.dns() {
                     return Next::Say(tr!("It is set like this already."));
                 }
-                let servers = (dns.servers != c.dns().servers)
-                    .then(|| tr!("Who looks names up now: {old}. Then: {new}.", old = servers_of(&c.dns()), new = servers_of(&dns)) + " ");
+                let servers = (dns.servers != c.dns().servers).then(|| {
+                    let [old, new] = who_changes(&c.dns(), &dns);
+                    tr!("Who looks names up now: {old}. Then: {new}.", old, new) + " "
+                });
                 let mut note = match (ask, dns.servers.is_empty()) {
                     (Tls::No, _) => tr!("Your provider and the network can read which websites you open."),
                     (_, true) => tr!("Few networks can do this by themselves."),
@@ -619,5 +636,21 @@ impl Tool for Wires {
     fn after(app: &mut App) {
         // connections of mobile modems are here too
         app.pages.modems.forget();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_looks_names_up() {
+        let dns = |servers: &[&str]| Dns { servers: servers.iter().map(|s| s.to_string()).collect(), ask: Tls::Always };
+        assert_eq!(who_changes(&dns(&[]), &dns(&["1.1.1.1#cloudflare-dns.com"])), [&tr!("The one of the network"), "Cloudflare"]);
+        // one of them before, and two now
+        let changes = who_changes(&dns(&["1.1.1.1"]), &dns(&["1.1.1.1#cloudflare-dns.com", "1.0.0.1#cloudflare-dns.com"]));
+        assert_eq!(changes, ["Cloudflare (1.1.1.1)", "Cloudflare (1.1.1.1, 1.0.0.1)"]);
+        let changes = who_changes(&dns(&["192.168.1.2"]), &dns(&["192.168.1.2#dns.lan"]));
+        assert_eq!(changes, ["192.168.1.2", "192.168.1.2 (192.168.1.2#dns.lan)"]);
     }
 }

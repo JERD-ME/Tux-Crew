@@ -63,7 +63,7 @@ pub fn awake(pc: &Pc) -> Option<Vec<Awake>> {
     if !has_systemd(pc) {
         return None;
     }
-    let said = odd::json(pc, &["POWER"], 10.0, &ASK, |said| said.pointer("/data/0").is_some_and(Value::is_array))?;
+    let said = odd::json(pc, &["SLEEP"], 10.0, &ASK, |said| said.pointer("/data/0").is_some_and(Value::is_array))?;
     let rows = said.pointer("/data/0").and_then(Value::as_array).cloned().unwrap_or_default();
     let one = |row: &Value| {
         let word = |n: usize| row.get(n).and_then(Value::as_str).unwrap_or_default().to_string();

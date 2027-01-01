@@ -10,7 +10,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{Rig, rig_with};
+use crew::admin::Admin;
 use crew::pc::Pc;
+use crew::traffic::COUNT;
 use egui::accesskit::{Role, Toggled};
 use egui::{Event, Key, PointerButton, pos2};
 use egui_kittest::kittest::{NodeT, Queryable};
@@ -607,4 +609,89 @@ fn games_and_apps_with_their_names_and_pictures() {
         ["org.mozilla.firefox", "org.gnome.TextEditor"].iter().all(|name| icons.has(name))
     });
     b.rig.picture("tasks-with-icons");
+}
+
+/// The helper is there already, so nothing asks for the password, and the answer to that can't say it.
+#[test]
+fn a_kernel_that_does_not_let_it_count() {
+    let mut b = open();
+    b.rig.helper.started.store(true, Ordering::SeqCst);
+    b.rig.helper.say(COUNT, crew::step::ended::FAILED, &["Linux doesn't let this look at the network: no such thing"]);
+    b.rig.press("Network use…");
+    b.until_sees("Linux doesn't let this look at the network: no such thing");
+    assert!(b.rig.can_use("Network use…") && !b.rig.sees("Counting what each program sends and receives…"));
+}
+
+/// The helper counts on in the background: 3 MB/s for the browser, 20 kB/s for the editor, and 1 MB/s that is of no program.
+fn wires(b: &Bench) -> Kernel {
+    let started = |pid| crew::tasks::read_stat(&b.rig.pc, pid).unwrap().started;
+    let (firefox, editor) = (started(4001), started(4003));
+    let (helper, ends) = (b.rig.helper.clone(), Arc::new(AtomicBool::new(false)));
+    let stop = ends.clone();
+    let begun = Instant::now();
+    let say = move || {
+        let ms = begun.elapsed().as_millis() as u64;
+        let first = format!("counted 5000 {} 0 {} 0", 5000 + ms, ms * 1000);
+        let (web, text) = (format!("4001 {firefox} {} {}", ms * 2900, ms * 100), format!("4003 {editor} {} 0", ms * 20));
+        helper.say(COUNT, 0, &[&first, &web, &text]);
+    };
+    say();
+    let thread = std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            say();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    });
+    Kernel { ends, thread: Some(thread) }
+}
+
+#[test]
+fn what_each_program_sends_and_receives() {
+    let mut b = open();
+    let _wires = wires(&b);
+    let asked = |b: &Bench| b.rig.helper.asked().iter().filter(|a| *a == COUNT).count();
+    std::thread::sleep(Duration::from_millis(600));
+    b.rig.frames(3);
+    assert_eq!(asked(&b), 0, "nobody wanted to know");
+    assert_eq!(b.row("Text Editor").unwrap(), "Text Editor, 0.0%, 88.0 MB, 4003");
+    b.rig.press("Network use…");
+    b.until("the browser", |b| b.row("Firefox (3)").is_some_and(|row| row.contains(", 3.0 MB/s")));
+    assert_eq!(b.row("Text Editor").unwrap(), "Text Editor, 0.0%, 88.0 MB, 0.02 MB/s, 4003");
+    assert!(b.rig.helper.running() && b.rig.can_use("Network use"));
+    b.until_sees("a VPN: 1.0 MB/s.");
+    b.choose("Firefox (3)");
+    b.until_sees("received and");
+    b.rig.picture("network-use");
+    // sorted by it, the one with the most is on top, and stays there while nothing is counted
+    b.rig.press("Network");
+    b.until("in order", |b| b.names().iter().take(2).eq(["Firefox (3)", "Text Editor"].iter()));
+    let (sender, waits) = std::sync::mpsc::channel::<()>();
+    b.rig.app().bridge.start(How::doing("A long step"), move |_| waits.recv().is_err(), |_, _| {});
+    b.until_sees("isn't read while a step runs");
+    assert!(!b.row("Text Editor").unwrap().contains("MB/s"));
+    let before = asked(&b);
+    std::thread::sleep(Duration::from_millis(2300));
+    b.rig.frames(3);
+    assert_eq!((asked(&b), &b.names()[..2]), (before, &["Firefox (3)".to_string(), "Text Editor".to_string()][..]));
+    drop(sender);
+    b.rig.idle();
+    b.until("it goes on", |b| b.row("Text Editor").is_some_and(|row| row.contains("0.02 MB/s")));
+    b.rig.press("Network use");
+    b.rig.frames(3);
+    assert!(b.rig.can_use("Network use…") && !b.rig.sees("a VPN"));
+    b.until("the column is gone", |b| b.row("Text Editor").unwrap() == "Text Editor, 0.0%, 88.0 MB, 4003");
+    // the password is there already
+    b.rig.press("Network use…");
+    b.until("at once", |b| b.row("Text Editor").is_some_and(|row| row.contains("0.02 MB/s")));
+    b.rig.helper.started.store(false, Ordering::SeqCst);
+    b.until("without the helper it is over", |b| b.rig.can_use("Network use…"));
+}
+
+#[test]
+fn without_the_password_nothing_is_counted() {
+    let mut b = open();
+    *b.rig.helper.refuses.lock().unwrap() = Some("No password was given.".into());
+    b.rig.press("Network use…");
+    b.until_sees("No password was given.");
+    assert!(b.rig.can_use("Network use…") && b.rig.helper.asked().is_empty());
 }

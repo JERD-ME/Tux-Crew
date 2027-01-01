@@ -301,12 +301,16 @@ fn is_behind(pc: &Pc, lines: &[Line]) -> bool {
 /// Writes down how it is now. logs: also asks the system log for the starts, which takes a moment.
 pub fn note(pc: &Pc, logs: bool) -> io::Result<()> {
     let today = day_of(pc.now());
+    // these can take a while, and meanwhile somebody can delete what is there
+    let values = now(pc);
+    // the log keeps those from a clock that was ahead
+    let started: Vec<_> = if logs { starts(pc).into_iter().filter(|(day, _)| *day <= today).collect() } else { vec![] };
     let mut lines = stored(pc);
     if is_behind(pc, &lines) {
         return Ok(());
     }
     let at: HashMap<(What, String), usize> = lines.iter().enumerate().map(|(n, line)| ((line.what, line.id.clone()), n)).collect();
-    for Now { what, id, name, full, value } in now(pc) {
+    for Now { what, id, name, full, value } in values {
         let n = at.get(&(what, id.clone())).copied().unwrap_or_else(|| {
             lines.push(Line { what, id, name: name.clone(), full, days: BTreeMap::new() });
             lines.len() - 1
@@ -316,8 +320,6 @@ pub fn note(pc: &Pc, logs: bool) -> io::Result<()> {
         let before = line.days.get(&today).copied().filter(|_| matches!(what, What::Heat(_)));
         line.days.insert(today.clone(), before.map_or(value, |before| before.max(value)));
     }
-    // the log keeps those from a clock that was ahead
-    let started: Vec<_> = if logs { starts(pc).into_iter().filter(|(day, _)| *day <= today).collect() } else { vec![] };
     if !started.is_empty() {
         let n = lines.iter().position(|line| line.what == What::Start).unwrap_or_else(|| {
             lines.push(Line { what: What::Start, id: String::new(), name: String::new(), full: None, days: BTreeMap::new() });
@@ -465,6 +467,25 @@ mod tests {
         note(&pc.clone().at(at + 900.0 * DAY), false).unwrap();
         note(&pc.clone().at(at + 5.0 * DAY), false).unwrap();
         assert_eq!(days(at + 5.0 * DAY), Some(6));
+    }
+
+    /// The log can take a minute to answer, and somebody deletes the values meanwhile.
+    #[test]
+    fn what_was_deleted_stays_away() {
+        let at = 1_798_000_000.0;
+        let (_folder, pc) = made_up(at, "50", 1, "");
+        note(&pc.clone().at(at - 3.0 * DAY), false).unwrap();
+        let (place, heard) = (file(&pc), pc.clone());
+        let slow = pc.answers(move |command| {
+            if command[0] == "journalctl" {
+                fs::remove_file(&place).unwrap();
+            }
+            let said = heard.run(command.iter().copied());
+            Some((said.0, said.1))
+        });
+        note(&slow, true).unwrap();
+        let days: std::collections::BTreeSet<String> = stored(&slow).iter().flat_map(|line| line.days.keys().cloned()).collect();
+        assert_eq!(days.into_iter().collect::<Vec<_>>(), [day_of(at)]);
     }
 
     /// The system log still has them after the clock was set right.

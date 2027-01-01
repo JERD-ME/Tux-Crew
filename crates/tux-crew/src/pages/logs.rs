@@ -113,6 +113,9 @@ impl Tool for Messages {
         Box::new(move |work, secret| {
             let pc = &work.pc;
             let journal = pc.have("journalctl");
+            let starts = if journal { logs::starts(pc) } else { vec![] };
+            // the chosen one can be gone, such as after deleting
+            let start = if starts.iter().any(|one| one.number == start) { start } else { 0 };
             let all = journal && logs::sees_all(pc);
             let mut found = match secret {
                 Some(lines) => logs::from_admin(pc, lines, source),
@@ -133,13 +136,7 @@ impl Tool for Messages {
                 note += &format!(" {}", tr!("Your account can't see everything that the system wrote."));
             }
             let things = logs::folded(&found).iter().map(thing).collect();
-            Ok(Found {
-                things,
-                note,
-                whole: all,
-                seen: if journal { (logs::starts(pc), logs::space(pc)) } else { Default::default() },
-                ..Found::default()
-            })
+            Ok(Found { things, note, whole: all, seen: if journal { (starts, logs::space(pc)) } else { Default::default() }, ..Found::default() })
         })
     }
 

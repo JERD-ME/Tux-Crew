@@ -488,6 +488,17 @@ fn words_before(c: &Connection) -> Vec<String> {
     words
 }
 
+/// Asks over this connection: systemd takes the answer of any other one, too.
+fn finds_names(pc: &Pc, uuid: &str) -> bool {
+    let devices = pc.run_for(20.0, ["nmcli", "-g", "GENERAL.DEVICES", "connection", "show", "uuid", uuid]).1;
+    let device = devices.split([',', ' ', '\n']).find(|name| !name.is_empty()).map(|name| format!("--interface={name}"));
+    let ask =
+        |fresh: Option<&str>| pc.run_for(20.0, ["resolvectl", "query"].into_iter().chain(fresh).chain(device.as_deref()).chain(["example.com"]));
+    let (code, said) = ask(Some("--cache=no"));
+    // before systemd 248 it always asks anew
+    code == 0 || said.contains("unrecognized option") && ask(None).0 == 0
+}
+
 /// Changes who looks names up, tries it, and puts the old way back if nothing is found that way.
 pub fn set_dns(c: Connection, dns: Dns) -> Job {
     job(move |pc, emit| {
@@ -508,7 +519,7 @@ pub fn set_dns(c: Connection, dns: Dns) -> Job {
         let up = |emit: &mut dyn Emit| commands(pc, emit, &Stopper::default(), &["--wait", "60", "connection", "up", "uuid", &c.uuid]) == 0;
         let connected = up(emit);
         // right after connecting, the first question can still get lost
-        if connected && (0..3).any(|_| pc.run_for(20.0, ["resolvectl", "query", "--cache=no", "example.com"]).0 == 0) {
+        if connected && (0..3).any(|_| finds_names(pc, &c.uuid)) {
             emit.line(&tr!("Names are looked up this way now."));
             return ended::DONE;
         }
@@ -600,8 +611,12 @@ mod tests {
         let home = Home::new();
         let works = Arc::new(Mutex::new(true));
         let asked = works.clone();
+        // another connection still finds them
         let (pc, did) = made_up(&home, move |cmd| match cmd {
-            _ if cmd.starts_with("resolvectl") => Some((i32::from(!*asked.lock().unwrap()), String::new())),
+            _ if cmd.contains("GENERAL.DEVICES") => Some((0, "wlan0\n".into())),
+            _ if cmd.contains("--cache=no") && *asked.lock().unwrap() => Some((1, "resolvectl: unrecognized option '--cache=no'\n".into())),
+            "resolvectl query --interface=wlan0 example.com" => Some((0, String::new())),
+            _ if cmd.starts_with("resolvectl") => Some((i32::from(cmd.contains("--interface=wlan0")), String::new())),
             _ if cmd.contains(" modify ") || cmd.contains(" up ") => Some((0, String::new())),
             _ => None,
         });
@@ -617,6 +632,7 @@ mod tests {
         assert_eq!(set_dns(wired, dns.clone())(&pc, &mut out).code, 0);
         let only = "nmcli connection modify uuid u1 connection.dns-over-tls yes ipv4.dns 1.1.1.1#cloudflare-dns.com 1.0.0.1#cloudflare-dns.com ipv4.ignore-auto-dns yes";
         assert_eq!(std::mem::take(&mut *did.lock().unwrap()), [only]);
+        assert_eq!((set_dns(wifi.clone(), dns.clone())(&pc, &mut out).code, out.last().unwrap().as_str()), (0, "Names are looked up this way now."));
         *works.lock().unwrap() = false;
         assert_eq!(set_dns(wifi, dns)(&pc, &mut out).code, ended::FAILED);
         assert_eq!(out.last().unwrap(), "No name could be looked up this way. The old setting is back.");

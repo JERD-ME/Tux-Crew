@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crew_base::system::Pm;
-use crew_base::{ended, names};
+use crew_base::{ended, managers, names};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 
@@ -26,7 +26,6 @@ const LOCKS: [&str; 6] = [
 /// ... and this one is only there while someone works.
 const PACMAN_LOCK: &str = "/var/lib/pacman/db.lck";
 
-const MANAGERS: &str = "dnf|dnf5|dnf-3|yum|microdnf|apt|apt-get|aptitude|dpkg|pacman|zypper|zypp-main|rpm|unattended-upgr|rpm-ostree";
 /// What the program file of one of them is called. Some are scripts.
 const PROGRAMS: &str = "dnf.*|yum.*|microdnf|apt|apt-get|aptitude.*|dpkg|pacman.*|zypper|rpm|rpm-ostree|python.*|perl.*|bash|dash|sh";
 
@@ -75,15 +74,6 @@ impl Process<'_> {
     fn program(&self) -> PathBuf {
         let link = std::fs::read_link(self.folder.join("exe")).unwrap_or_default();
         link.to_str().and_then(|l| l.strip_suffix(" (deleted)")).map(PathBuf::from).unwrap_or(link)
-    }
-
-    fn holds_a_lock(&self, pid: i32) -> bool {
-        let pid = pid.to_string();
-        let row = |row: &str| {
-            let words: Vec<&str> = row.split_whitespace().collect();
-            words.get(3) == Some(&"WRITE") && words.get(4) == Some(&&pid[..])
-        };
-        self.h.pc.read("/proc/locks").unwrap_or_default().lines().any(row)
     }
 
     /// Its name, and what "stat" says behind that: what it does, its parent and so on. None: it isn't there any more.
@@ -149,7 +139,7 @@ impl Helper {
         let holds = |pid: &i32| {
             let open: Vec<PathBuf> = self.pc.list(format!("/proc/{pid}/fd")).iter().filter_map(|f| std::fs::read_link(f).ok()).collect();
             open.iter().any(|f| f == Path::new(PACMAN_LOCK))
-                || open.iter().any(|f| LOCKS.iter().any(|l| f == Path::new(l))) && self.process(*pid).holds_a_lock(*pid)
+                || open.iter().any(|f| LOCKS.iter().any(|l| f == Path::new(l))) && managers::holds_a_lock(&self.pc, *pid)
         };
         let mut found: BTreeSet<i32> = self.processes().into_iter().filter(holds).collect();
         if self.pm == Pm::Zypper {
@@ -163,27 +153,25 @@ impl Helper {
         let name = process.text("comm").trim_end_matches('\n').to_string();
         let program = process.program();
         let program = program.file_name().unwrap_or_default().to_string_lossy();
-        let works = match &name[..] {
-            // these run all the time, and are only in the way while they hold a lock
-            "packagekitd" | "dnf5daemon-serv" => process.holds_a_lock(pid),
+        let works = if managers::is_service(&name) {
+            managers::holds_a_lock(&self.pc, pid)
+        } else {
             // the name alone proves nothing: any account can start "su" through a link that is called "apt"
-            _ => fits(MANAGERS, &name) && fits(PROGRAMS, &program) || holders.contains(&pid),
+            managers::is_manager(&name) && fits(PROGRAMS, &program) || holders.contains(&pid)
         };
         // with a number of its own in a container, it works on the container's packages, not on the PC's
         if !works || !process.runs_as_root() || process.status("NSpid").len() > 1 {
             return None;
         }
-        let args = process.args().join(" ");
-        let only_reads = name == "rpm" && [" -q", " -V", " --query"].iter().any(|w| args.contains(w));
-        let waits_for_the_end = name == "unattended-upgr" && args.contains("shutdown");
-        if args.is_empty() || only_reads || waits_for_the_end {
+        let args = process.args();
+        if args.is_empty() || managers::only_looks(&name, &args) {
             return None;
         }
         let helper = self.helper_of(pid);
         if helper == Some(std::process::id() as i32) {
             return None;
         }
-        let args = format!("{args} ");
+        let args = args.join(" ") + " ";
         let downloads = ["--downloadonly", "--download-only", " -Syuw ", " -Sw "].iter().any(|w| args.contains(w))
             || args.ends_with(" refresh ") // of all sources. With a name behind it, one is set up
             || args.split_once("apt-get ").is_some_and(|(_, rest)| rest.contains(" update "));

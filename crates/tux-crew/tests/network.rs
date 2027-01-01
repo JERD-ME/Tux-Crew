@@ -30,7 +30,7 @@ fn page(there: bool) -> (Rig, Arc<Mutex<Vec<String>>>) {
                     ["nmcli", .., "show", "uuid", "u1", "uuid", "u2"] => SAVED,
                     ["nmcli" | "resolvectl", ..] => {
                         log.lock().unwrap().push(cmd.join(" "));
-                        ""
+                        if cmd.contains(&"GENERAL.DEVICES") { "wlan0\n" } else { "" }
                     }
                     _ => return None,
                 };
@@ -107,7 +107,7 @@ fn encrypted_names_and_a_made_up_address() {
     rig.answer("y");
     let all = last(&mut rig, &did);
     assert!(all.starts_with("nmcli connection modify uuid u1 connection.dns-over-tls yes ipv4.dns 9.9.9.9#dns.quad9.net 149"), "{all}");
-    assert!(all.ends_with("nmcli --wait 60 connection up uuid u1\nresolvectl query --cache=no example.com"), "{all}");
+    assert!(all.ends_with("nmcli --wait 60 connection up uuid u1\nnmcli -g GENERAL.DEVICES connection show uuid u1\nresolvectl query --cache=no --interface=wlan0 example.com"), "{all}");
     rig.choose("Home (Wi-Fi)");
     rig.press("Wi-Fi address…");
     rig.take("Address to show", "A new one each time");

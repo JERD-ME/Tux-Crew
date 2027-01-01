@@ -137,7 +137,8 @@ struct Asked {
 type Place = (usize, usize);
 
 /// A line above what the running steps draw.
-fn put_on(screen: &Screen, text: &str, kind: Kind, of_job: bool) {
+/// Returns how far from the end of the screen it is.
+fn put_on(screen: &Screen, text: &str, kind: Kind, of_job: bool) -> usize {
     match of_job {
         true => screen.note(text, kind.style()),
         false => screen.aside(text, kind.style()),
@@ -219,7 +220,7 @@ impl Output {
     /// of_job: it belongs into the log of the running steps. What other pages say in the meantime doesn't.
     pub fn append_for(&mut self, text: &str, of_job: bool) {
         match &self.screen {
-            Some(screen) => put_on(screen, text, Kind::Plain, of_job),
+            Some(screen) => _ = put_on(screen, text, Kind::Plain, of_job),
             None => {
                 for line in lines_of(text) {
                     self.put(line, Kind::Plain);
@@ -232,7 +233,7 @@ impl Output {
     /// What the app types, and what comes back. A running step has a screen for that.
     pub fn typed(&mut self, lines: Vec<(String, Kind)>) {
         if let Some(screen) = &self.screen {
-            lines.iter().for_each(|(text, kind)| put_on(screen, text, *kind, false)); // they aren't from the step
+            lines.iter().for_each(|(text, kind)| _ = put_on(screen, text, *kind, false)); // they aren't from the step
             return;
         }
         for (text, kind) in lines {
@@ -291,18 +292,19 @@ impl Output {
     pub fn print_for(&mut self, title: &str, parts: &[Part], of_job: bool) {
         let wide = self.wide();
         if let Some(screen) = self.screen.clone() {
-            self.paint();
-            let first = self.end();
             let heading = std::iter::once((title.to_string(), Kind::Plain)).filter(|(t, _)| !t.is_empty());
             let lines = heading.chain(parts.iter().flat_map(|p| {
                 let kind = if matches!(p, Part::Warn(_)) { Kind::Warn } else { Kind::Plain };
                 lines_of(p.text()).into_iter().map(move |line| (line, kind))
             }));
-            for (line, kind) in lines {
-                fitted(&line, wide).iter().for_each(|line| put_on(&screen, line, kind, of_job));
+            let rows = lines.flat_map(|(line, kind)| fitted(&line, wide).into_iter().map(move |line| (line, kind)));
+            // it stands above what a program is drawing
+            let (mut count, mut last) = (0, 0);
+            for (line, kind) in rows {
+                (count, last) = (count + 1, put_on(&screen, &line, kind, of_job));
             }
             self.paint();
-            self.go_to = Some(first.min(self.end()));
+            self.go_to = Some((self.end() + 1).saturating_sub(last + count).min(self.end()));
             return;
         }
         let rows = rows(title, parts, wide);
@@ -640,6 +642,19 @@ mod tests {
         assert_eq!(texts(&out)[8..], ["Careful.", "", "NEW"]); // nothing goes away, as on a terminal
         out.print("", &[]);
         assert_eq!(out.lines().len(), 11);
+    }
+
+    /// The view goes to where the question is, also when that is above a display of many rows.
+    #[test]
+    fn a_question_above_what_a_program_draws() {
+        let mut out = Output::default();
+        let screen = out.open_screen();
+        screen.feed(&("start\n".to_string() + &"row\n".repeat(40) + "\x1b[40A"));
+        out.print("Close?", &["A step is still running.".into(), Part::Warn("Careful.".into())]);
+        let first = out.go_to.unwrap();
+        assert_eq!(texts(&out)[first - 1..first + 4], ["start", "Close?", "A step is still running.", "Careful.", "row"]);
+        out.print("", &[]);
+        assert_eq!(out.go_to, Some(out.end()));
     }
 
     #[test]

@@ -1,7 +1,12 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! Questions, the way a terminal asks them: what is about to happen stands in the live output, and below it one line waits for y or n.
 //! Only y, or yes, does it. An empty line, Escape and anything else mean no.
+//!
+//! A question that somebody else asks can come while the user types something for another place, and there a no does something as well. So that one
+//! only takes y or n, everything else is thrown away, and what was typed is never shown in the live output.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use crew::{tr, trn};
@@ -16,8 +21,10 @@ use crate::output::{Output, Part};
 
 /// Seconds until a question takes an answer, so that a key or a click meant for something else isn't one.
 pub const CALM: f64 = 0.5;
-/// The same for one that came in the place of another one, which somebody may have been about to answer.
+/// The same for one that nobody expects: it came in the place of another one, which somebody may have been about to answer, or by itself.
 const CALMER: f64 = 2.0;
+/// Whoever still types something for another place pauses less than this.
+const PAUSE: f64 = 0.7;
 
 /// What to ask, and what it is about.
 #[derive(Default, Clone)]
@@ -31,7 +38,24 @@ pub struct Ask {
     pub at_once: bool,
     /// The running job asks. It stands in the log then, together with what the steps print.
     pub of_job: bool,
+    /// Whoever asks only waits for a while.
+    pub lapse: Option<Lapse>,
 }
+
+/// For a question that somebody else asks, who does something without an answer. Then nobody hears one: neither yes nor no.
+#[derive(Clone)]
+pub struct Lapse {
+    /// They don't wait any more.
+    pub over: Arc<AtomicBool>,
+    /// What stands in the live output then.
+    pub words: String,
+}
+impl Lapse {
+    pub fn is_over(&self) -> bool {
+        self.over.load(Ordering::Relaxed)
+    }
+}
+
 impl Ask {
     pub fn new(question: impl Into<String>) -> Ask {
         Ask { question: question.into(), ..Ask::default() }
@@ -67,6 +91,9 @@ struct Open {
     /// The time of the first frame that showed it.
     since: Option<f64>,
     calm: f64,
+    /// The time of the last key that wasn't meant for it.
+    key: f64,
+    lapse: Option<Lapse>,
     then: Then,
 }
 
@@ -89,6 +116,11 @@ pub fn is_yes(text: &str) -> bool {
     ["y".into(), "yes".into(), tr!("y").to_lowercase(), tr!("yes").to_lowercase()].contains(&text)
 }
 
+fn is_no(text: &str) -> bool {
+    let text = text.trim().to_lowercase();
+    ["n".into(), "no".into(), tr!("n").to_lowercase(), tr!("No").to_lowercase()].contains(&text)
+}
+
 impl Prompt {
     pub fn is_open(&self) -> bool {
         self.open.is_some()
@@ -98,9 +130,23 @@ impl Prompt {
         self.open.as_ref().map(|o| o.question.as_str())
     }
 
+    /// Set for a question that may stay without an answer.
+    pub fn lapse(&self) -> Option<&Lapse> {
+        self.open.as_ref().and_then(|open| open.lapse.as_ref())
+    }
+
+    pub fn lapses(&mut self, lapse: Option<Lapse>) {
+        if let Some(open) = &mut self.open {
+            open.lapse = lapse;
+            if open.lapse.is_some() {
+                open.calm = CALMER;
+            }
+        }
+    }
+
     pub fn open(&mut self, question: String, about: &[Part], then: Then) {
         let about: String = about.iter().map(Part::text).collect::<Vec<_>>().join("\n").chars().take(1000).collect();
-        self.open = Some(Open { question, about, typed: String::new(), since: None, calm: CALM, then });
+        self.open = Some(Open { question, about, typed: String::new(), since: None, calm: CALM, key: 0.0, lapse: None, then });
     }
 
     /// It came in the place of another one.
@@ -127,7 +173,7 @@ impl Prompt {
         } else {
             tr!("n")
         };
-        Some((format!("{} {answer}", asked(&open.question)), open.then))
+        Some((format!("{} {answer}", asked(&open.question, open.lapse.is_some())), open.then))
     }
 
     /// After the last question, the keyboard goes back to where it was.
@@ -143,7 +189,8 @@ impl Prompt {
         let id = Id::unique("the answer");
         let open = self.open.as_mut()?;
         let now = ui.input(|i| i.time);
-        let calm = open.since.is_some_and(|since| now - since >= open.calm);
+        let both = open.lapse.is_some();
+        let calm = open.since.is_some_and(|since| now - since >= open.calm) && (!both || now - open.key >= PAUSE);
         if open.since.is_none() {
             open.since = Some(now);
             if let Some(place) = focus::current(ui.ctx()).filter(|place| !place.is(id)) {
@@ -153,7 +200,11 @@ impl Prompt {
         }
         if !calm {
             // typed before anybody could read the question
-            ui.input_mut(|i| i.events.retain(|e| !matches!(e, Event::Key { .. } | Event::Text(_) | Event::Paste(_) | Event::Ime(_))));
+            let typed = |e: &Event| matches!(e, Event::Key { .. } | Event::Text(_) | Event::Paste(_) | Event::Ime(_));
+            if ui.input(|i| i.events.iter().any(typed)) {
+                open.key = now;
+            }
+            ui.input_mut(|i| i.events.retain(|e| !typed(e)));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         // the key that pressed the button before can still be held
@@ -163,12 +214,12 @@ impl Prompt {
         let said: std::cell::RefCell<Option<(bool, String)>> = None.into();
         let say = |yes: bool, typed: &str| drop(said.replace(Some((yes, typed.to_string()))));
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
-            say(false, "");
+            if both { open.typed.clear() } else { say(false, "") }
         }
         if out.more_below {
             kit::dim(ui, tr!("The list goes on below the edge. Page Down shows more."));
         }
-        let words = asked(&open.question);
+        let words = asked(&open.question, both);
         let chooses = std::cell::Cell::new(false);
         let room = ui.available_width();
         let wide = look.px(90.0);
@@ -196,7 +247,11 @@ impl Prompt {
                         info
                     });
                     if response.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && calm {
-                        say(is_yes(&open.typed), open.typed.trim());
+                        match is_yes(&open.typed) {
+                            yes if !both => say(yes, open.typed.trim()),
+                            yes if yes || is_no(&open.typed) => say(yes, ""),
+                            _ => open.typed.clear(), // it was meant for something else
+                        }
                     } else if !response.has_focus() && ui.memory(|m| m.focused().is_none()) {
                         response.request_focus(); // the rest of the window can't be used until then
                     }
@@ -204,9 +259,11 @@ impl Prompt {
             },
             |ui| {
                 let (yes, no) = (tr!("Yes"), tr!("No"));
-                if button(&no).name(&format!("{no}: {}", open.question)).show(ui).clicked() {
-                    say(false, "");
-                }
+                ui.add_enabled_ui(calm || !both, |ui| {
+                    if button(&no).name(&format!("{no}: {}", open.question)).show(ui).clicked() {
+                        say(false, "");
+                    }
+                });
                 ui.add_enabled_ui(calm, |ui| {
                     if button(&yes).name(&format!("{yes}: {}", open.question)).show(ui).clicked() {
                         say(true, "");
@@ -221,8 +278,9 @@ impl Prompt {
     }
 }
 
-fn asked(question: &str) -> String {
-    format!("{question} [{}/{}]", tr!("y"), tr!("N"))
+/// both: it takes nothing but one of these two. Otherwise everything else is a no.
+fn asked(question: &str, both: bool) -> String {
+    format!("{question} [{}/{}]", tr!("y"), if both { tr!("n") } else { tr!("N") })
 }
 
 #[cfg(test)]

@@ -127,8 +127,12 @@ fn dnf(said: &str) -> Vec<Update> {
     let finish = |all: &mut Vec<Update>, gone: &mut Vec<(String, String, String)>| {
         let Some(update) = all.last_mut() else { return };
         for (name, arch, version) in gone.drain(..) {
-            match update.changed.iter_mut().find(|c| c.name == name && c.arch == arch && c.old.is_empty()) {
+            let open = |c: &Change| c.name == name && c.old.is_empty();
+            // for another kind of processor than before, such as "noarch", it can't be put back. But it isn't gone
+            let is_there = update.changed.iter().any(open);
+            match update.changed.iter_mut().find(|c| open(c) && c.arch == arch) {
                 Some(change) => change.old = version,
+                None if is_there => {}
                 None => update.removed.push(name),
             }
         }
@@ -351,6 +355,9 @@ mod tests {
                     dbus-1:1.14-2.noarch @l\n    Upgraded dbus-1:1.14-1.noarch @@System\n";
         let all = dnf(four);
         assert_eq!((all[0].at.as_str(), &all[0].changed[..]), ("2026-12-06 00:50", &[change("dbus", "noarch", "1:1.14-1", "1:1.14-2")][..]));
+        // it was for one kind of processor before, and is for all of them now
+        let all = dnf(&format!("{}    Upgrade  a-2-1.noarch @l\n    Replaced a-1-1.x86_64 @@System\n", four.split("    Upgrade").next().unwrap()));
+        assert_eq!((&all[0].changed[..], all[0].removed.len()), (&[change("a", "noarch", "", "2-1")][..], 0));
         // one that put earlier versions back
         let back = |more: &str| {
             dnf(&format!("Transaction ID : 5\n  Downgrade a-0:1-1.fc45.noarch User updates\n{more}  Replaced a-0:2-1.fc45.noarch User x\n"))

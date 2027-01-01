@@ -106,6 +106,15 @@ pub fn harmless(text: &[u8]) -> Vec<u8> {
     safe
 }
 
+/// The same for a whole file or a whole answer. It ends with the end of a line, so that what comes next begins one.
+pub fn harmless_lines(text: &[u8]) -> Vec<u8> {
+    let mut safe = harmless(text);
+    if safe.last().is_some_and(|b| *b != b'\n') {
+        safe.push(b'\n');
+    }
+    safe
+}
+
 /// look-accounts: the rules of sudo and doas, the SSH keys, which accounts have a password, and who signed in or tried to.
 pub fn accounts(h: &mut Helper, _: &[&str]) -> Step {
     let say_part = |name: String, text: Vec<u8>| {
@@ -172,7 +181,7 @@ pub fn accounts(h: &mut Helper, _: &[&str]) -> Step {
         }
     } else {
         let logs = ["/var/log/auth.log", "/var/log/secure"].iter().filter_map(|file| last_lines(&h.pc, file, 20000));
-        logs.for_each(|text| h.out.bytes(&harmless(&text)));
+        logs.for_each(|text| h.out.bytes(&harmless_lines(&text)));
     }
     Ok(())
 }

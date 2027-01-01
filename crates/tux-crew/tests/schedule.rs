@@ -326,7 +326,7 @@ fn systemd_can_refuse_the_timer_or_have_it_turned_off() {
     let mut b = bench();
     b.ready();
     b.set(|s| s.refuses = true);
-    b.rig.press("Security check");
+    b.rig.press("Security dashboard");
     b.save();
     b.rig.idle();
     assert!(b.rig.sees("systemd didn't accept the part that runs as you"));
@@ -340,7 +340,7 @@ fn the_whole_group_can_have_the_same_time() {
     let mut b = bench();
     b.ready();
     b.rig.press("Tick all: Check and report");
-    b.choose("How often: Security check", "Daily");
+    b.choose("How often: Security dashboard", "Daily");
     b.choose("How often, for the whole group: Check and report", "Monthly");
     b.save();
     b.rig.idle();
@@ -360,11 +360,11 @@ fn one_list_says_how_often_all_of_it_runs() {
     b.choose(ALL, "Daily");
     assert!(!has(&b, "Weekly on") && !has(&b, "Monthly on day"));
     // what is ticked after that follows
-    b.rig.press("Security check");
+    b.rig.press("Security dashboard");
     assert!(b.rig.sees("For everything that you tick below."));
     b.rig.picture("schedule-daily");
     // one of them has a rhythm of its own
-    b.choose("How often: Security check", "Monthly");
+    b.choose("How often: Security dashboard", "Monthly");
     assert!(has(&b, "Monthly on day") && b.rig.sees("Not everything that is ticked runs equally often."));
     b.choose("Monthly on day", "15");
     b.rig.picture("schedule-mixed");
@@ -388,7 +388,7 @@ fn one_list_says_how_often_all_of_it_runs() {
 fn no_run_in_the_system_that_was_kept() {
     let mut b = bench();
     b.ready();
-    b.rig.press("Security check");
+    b.rig.press("Security dashboard");
     b.save();
     b.rig.idle();
     b.rig.pc.put("/proc/self/mountinfo", "20 1 0:30 /root.before-20261226-013000 / rw - btrfs /dev/sda3 rw\n");
@@ -397,11 +397,28 @@ fn no_run_in_the_system_that_was_kept() {
     assert!(!b.rig.output().contains("Run everything on the saved schedule now?") && !b.did("start --no-block"));
 }
 
+/// It names what it runs, and says so where it can't.
+#[test]
+fn a_schedule_with_a_step_that_is_not_known() {
+    let mut b = bench();
+    b.ready();
+    b.rig.press("Security dashboard");
+    b.save();
+    b.rig.idle();
+    let file = crew::names::config(&b.rig.pc).join("schedule.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, text.replacen("\"security\"", "\"cache:gone\": \"daily\", \"security\"", 1)).unwrap();
+    println!("{}", std::fs::read_to_string(&file).unwrap());
+    b.rig.press("Run now…");
+    b.rig.asks("Run everything on the saved schedule now?");
+    assert!(b.rig.warned("1 of these steps can't be named now."), "{}", b.rig.output());
+}
+
 #[test]
 fn a_run_starts_waits_and_ends() {
     let mut b = bench();
     b.ready();
-    b.rig.press("Security check");
+    b.rig.press("Security dashboard");
     b.rig.press("Install system updates");
     b.save();
     b.rig.idle();
@@ -409,7 +426,7 @@ fn a_run_starts_waits_and_ends() {
     b.rig.press("Run now…");
     b.rig.asks("Run everything on the saved schedule now?");
     assert!(b.rig.output().contains("That is 2 steps. It runs in the background") && b.rig.output().contains("need your password."));
-    assert!(b.rig.output().contains("\n  Security check") && b.rig.output().contains("\n  Install system updates"), "{}", b.rig.output());
+    assert!(b.rig.output().contains("\n  Security dashboard") && b.rig.output().contains("\n  Install system updates"), "{}", b.rig.output());
     b.rig.answer("y");
     b.rig.idle();
     assert!(b.rig.sees("Started.") && b.did("start --no-block tux-crew-schedule.service"));
@@ -444,7 +461,7 @@ fn a_run_starts_waits_and_ends() {
 fn turning_it_off_takes_all_of_it_away() {
     let mut b = bench();
     b.ready();
-    b.rig.press("Security check");
+    b.rig.press("Security dashboard");
     b.save();
     b.rig.idle();
     put_root_plan(&b.rig.pc, "step clean weekly\n");
@@ -472,7 +489,7 @@ fn turning_it_off_takes_all_of_it_away() {
 fn turning_it_off_when_the_other_system_keeps_its_part() {
     let mut b = bench();
     b.ready();
-    b.rig.press("Security check");
+    b.rig.press("Security dashboard");
     b.save();
     b.rig.idle();
     put_root_plan(&b.rig.pc, "step clean weekly\n");
@@ -492,7 +509,7 @@ fn without_the_appimage_it_says_why() {
     b.until_sees("This needs the app to run as the AppImage itself.");
     b.until_sees("Terminal command history");
     b.rig.frames(3);
-    assert!(!b.rig.can_use("Save schedule…") && !b.rig.can_use("Security check") && !b.did("is-enabled"));
+    assert!(!b.rig.can_use("Save schedule…") && !b.rig.can_use("Security dashboard") && !b.did("is-enabled"));
 }
 
 #[test]

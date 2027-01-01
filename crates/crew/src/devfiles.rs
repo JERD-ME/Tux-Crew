@@ -177,6 +177,8 @@ pub enum Made {
     Python,
     Haskell,
     Elixir,
+    /// The packages that a project in Elixir has downloaded.
+    Mix,
     Zig,
     Dart,
     Godot,
@@ -195,7 +197,7 @@ impl Made {
             Made::Meson => "Meson",
             Made::Python => "Python",
             Made::Haskell => "Haskell",
-            Made::Elixir => "Elixir",
+            Made::Elixir | Made::Mix => "Elixir",
             Made::Zig => "Zig",
             Made::Dart => "Dart, Flutter",
             Made::Godot => "Godot",
@@ -209,6 +211,7 @@ impl Made {
             Made::Node => {
                 tr!("Downloaded packages. The project doesn't run without them until they are installed again, such as with \"npm install\".")
             }
+            Made::Mix => tr!("Downloaded packages. The project can't be built without them until they are fetched again, with \"mix deps.get\"."),
             Made::Godot | Made::Unity | Made::Unreal => {
                 tr!("Imported files and other work of the editor. It makes them again when the project is opened, which can take long.")
             }
@@ -253,7 +256,8 @@ pub fn made(pc: &Pc, path: &Path) -> Option<Made> {
         ".mypy_cache" | ".pytest_cache" | ".ruff_cache" if has(path, "CACHEDIR.TAG") => Made::Python,
         ".stack-work" if has(beside, "stack.yaml") => Made::Haskell,
         "dist-newstyle" if has(path, "cache") && (has(beside, "cabal.project") || has_end(beside, ".cabal")) => Made::Haskell,
-        "_build" | "deps" if has(beside, "mix.exs") => Made::Elixir,
+        "_build" if has(beside, "mix.exs") => Made::Elixir,
+        "deps" if has(beside, "mix.exs") => Made::Mix,
         "zig-cache" | ".zig-cache" if has(beside, "build.zig") => Made::Zig,
         ".dart_tool" if has(beside, "pubspec.yaml") => Made::Dart,
         ".godot" if has(beside, "project.godot") => Made::Godot,
@@ -280,6 +284,7 @@ pub fn made(pc: &Pc, path: &Path) -> Option<Made> {
 }
 
 /// Endings of what a build writes into its folder. All others can be the user's: what they write and collect, and what a program has made that was
+/// started there, such as the results of a simulation.
 const BUILT: &str = " a cmake dll dwo dylib elf exe exp gch gcda gcno gmo gresource hex ilk includecache ko la lib lo make marks ninja o pc pch \
     qm rsp so stamp symbols typelib ";
 /// What these tools write into a build, wherever in it.
@@ -354,6 +359,11 @@ fn has_company(pc: &Pc, path: &Path, kind: Made) -> bool {
 /// Something of the user's own can be in it: a repository, such as of a library that a build has fetched, and that somebody then has worked on.
 fn holds_repository(pc: &Pc, path: &Path) -> bool {
     entries(pc, path, 0.0).any(|(path, _)| path.file_name() == Some(OsStr::new(".git")))
+}
+
+/// Godot has the passwords of an export in there, and no other copy of them.
+fn has_passwords(path: &Path, kind: Made) -> bool {
+    kind == Made::Godot && path.join("export_credentials.cfg").symlink_metadata().is_ok()
 }
 
 /// Somebody has put it into the repository of the project, so it isn't only built.
@@ -527,7 +537,7 @@ pub fn look(pc: &Pc, stop: &dyn Fn() -> bool) -> Result<Found, Unreadable> {
             found.more += 1;
             continue;
         }
-        if is_kept(pc, &path) || holds_repository(pc, &path) || has_company(pc, &path, kind) {
+        if is_kept(pc, &path) || holds_repository(pc, &path) || has_company(pc, &path, kind) || has_passwords(&path, kind) {
             found.kept += 1;
             continue;
         }
@@ -538,7 +548,8 @@ pub fn look(pc: &Pc, stop: &dyn Fn() -> bool) -> Result<Found, Unreadable> {
         }
         let (at, mine) = (path.clone(), path.clone());
         let why = move |pc: &Pc| {
-            if made(pc, &at) != Some(kind) || has_company(pc, &at, kind) || is_kept(pc, &at) || holds_repository(pc, &at) {
+            let is_same = made(pc, &at) == Some(kind) && !has_company(pc, &at, kind) && !has_passwords(&at, kind);
+            if !is_same || is_kept(pc, &at) || holds_repository(pc, &at) {
                 return Some(tr!("{path} isn't what it was when it was listed, so it stays.", path = cleanup::shown(pc, &at)));
             }
             works_in(pc, Some(&project), std::slice::from_ref(&at))
@@ -575,6 +586,8 @@ mod tests {
             ("code/web/node_modules/x/x.js", &["code/web/package.json", "code/web/package-lock.json"]),
             ("code/web/.next/cache/x", &[]),
             ("code/jar/target/classes/x", &["code/jar/pom.xml"]),
+            ("code/mix/_build/dev/x", &["code/mix/mix.exs"]),
+            ("code/mix/deps/a/x", &[]),
             ("code/app/build/intermediates/x", &["code/app/build.gradle.kts"]),
             ("code/c/out/x.o", &["code/c/CMakeLists.txt", "code/c/out/CMakeFiles/a"]),
             ("code/m/out/x.o", &["code/m/meson.build", "code/m/out/meson-private/a", "code/m/out/meson-info/a", "code/m/out/build.ninja"]),
@@ -607,13 +620,36 @@ mod tests {
                 "~/code/c/out (CMake)",
                 "~/code/jar/target (Maven)",
                 "~/code/m/out (Meson)",
+                "~/code/mix/_build (Elixir)",
+                "~/code/mix/deps (Elixir)",
                 "~/code/web/.next (JavaScript)",
                 "~/code/web/node_modules (JavaScript)",
                 "~/games/mine/.godot (Godot)"
             ]
         );
+        for (name, says) in [("mix/_build", "The next build makes it again."), ("mix/deps", "mix deps.get"), ("web/node_modules", "npm install")] {
+            assert!(found.fixes.iter().any(|fix| fix.title.contains(name) && fix.note.contains(says)), "{name}");
+        }
         assert!(found.fixes.iter().all(|fix| fix.group == BUILDS && fix.deletes && fix.blocked.is_empty()) && found.size >= 16 << 20);
         assert!(titles(&look(&home.pc, &|| true).unwrap()).is_empty());
+    }
+
+    /// The editor can't make these again.
+    #[test]
+    fn passwords_of_an_export() {
+        let home = Home::new();
+        home.put("games/mine/project.godot", "");
+        big(&home, "games/mine/.godot/imported/x");
+        let found = look(&home.pc, &|| false).unwrap();
+        assert_eq!(titles(&found), ["~/games/mine/.godot (Godot)"]);
+        home.put("games/mine/.godot/export_credentials.cfg", "[preset.0]");
+        let (code, said) = act(&home.pc, &found.fixes[0]);
+        assert!(
+            code != 0 && said.iter().any(|line| line.contains("isn't what it was")) && home.path("games/mine/.godot/imported/x").exists(),
+            "{said:?}"
+        );
+        let found = look(&home.pc, &|| false).unwrap();
+        assert_eq!((titles(&found).len(), found.kept), (0, 1));
     }
 
     #[test]

@@ -17,7 +17,7 @@ use flate2::write::GzEncoder;
 use serde_json::{Value, json};
 use tar::{Archive, Builder, EntryType, Header};
 
-use super::{Game, LARGE, NAME, look, one};
+use super::{Game, LARGE, NAME, look, of_number, one};
 use crate::cleanup::shown;
 use crate::copies;
 use crate::files::{self, room};
@@ -50,6 +50,8 @@ pub struct Copy {
     /// The game that it belongs to.
     pub id: String,
     pub number: u32,
+    /// Which Steam it was in, see `Game::takes`. Can be empty.
+    pub steam: String,
     pub name: String,
     pub digest: String,
     /// The places that its files come from.
@@ -76,7 +78,7 @@ pub fn set_place(pc: &Pc, chosen: &Path) -> Result<(), String> {
     let chosen = if chosen.file_name() == Some(OsStr::new(FOLDER)) { chosen.parent().unwrap_or(chosen) } else { chosen };
     let text = chosen.to_str().filter(|text| !text.chars().any(char::is_control));
     let text = text.ok_or_else(|| tr!("The name of this folder has characters in it that don't work here."))?;
-    if let Some(backup) = copies::load(pc)?.into_iter().find(|backup| backup.takes(&chosen.join(FOLDER))) {
+    if let Some(backup) = copies::load(pc)?.into_iter().find(|backup| backup.takes(&copies::Place::Folder(chosen.join(FOLDER)))) {
         return Err(tr!(
             "The backup \"{name}\" keeps its copy in this folder and would take away what isn't its own. Choose another place.",
             name = backup.name
@@ -92,14 +94,16 @@ pub fn absent(pc: &Pc, place: &Path) -> Option<String> {
 }
 
 /// "Neon Town (1091500)": the name is for people, the number is what counts.
+fn known_as(place: &Path, id: &str) -> Option<PathBuf> {
+    let end = format!(" ({id})");
+    in_folder(place).into_iter().find(|path| path.is_dir() && path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(&end)))
+}
+
 fn folder_of(place: &Path, game: &Game) -> PathBuf {
-    let end = format!(" ({})", game.id);
-    let there =
-        in_folder(place).into_iter().find(|path| path.is_dir() && path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(&end)));
-    there.unwrap_or_else(|| {
+    known_as(place, &game.id).unwrap_or_else(|| {
         let name = |c: char| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c };
         let name: String = printable(&game.name, 80).chars().map(name).collect();
-        place.join(format!("{}{end}", name.trim_matches([' ', '.'])))
+        place.join(format!("{} ({})", name.trim_matches([' ', '.']), game.id))
     })
 }
 
@@ -125,6 +129,7 @@ fn read(path: &Path) -> Option<Copy> {
         day: name.replace('.', ":"),
         id: word("id")?,
         number: data.get("number")?.as_u64()?.try_into().ok()?,
+        steam: word("steam").unwrap_or_default(),
         name: printable(&word("name")?, NAME),
         digest: word("digest")?,
         roots: data.get("roots")?.as_array()?.iter().map(|root| root.as_str().map(String::from)).collect::<Option<_>>()?,
@@ -141,7 +146,15 @@ fn archives(folder: &Path) -> Vec<PathBuf> {
 
 /// The copies of this game, the newest first.
 pub fn copies(place: &Path, game: &Game) -> Vec<Copy> {
-    archives(&folder_of(place, game)).iter().filter_map(|path| read(path)).collect()
+    let of = |id: &str| known_as(place, id).map(|folder| archives(&folder)).unwrap_or_default().into_iter().filter_map(|path| read(&path));
+    let mut found: Vec<Copy> = of(&game.id).filter(|copy| game.takes(&copy.steam)).collect();
+    // from the time when this Steam was the only one, and had the plain number
+    let plain = game.number.to_string();
+    if game.id != plain && !game.second {
+        found.extend(of(&plain).filter(|copy| copy.steam == game.steam));
+        found.sort_by(|a, b| b.day.cmp(&a.day));
+    }
+    found
 }
 
 /// The copies of every game that has some, the newest first.
@@ -175,13 +188,19 @@ pub fn same<'a>(game: &Game, copies: &'a [Copy]) -> Option<&'a Copy> {
     copies.iter().find(|copy| copy.digest == digest)
 }
 
+/// Does it run, or another one that has the same Windows data? Its name. open: the numbers of the games that run.
+pub fn runs<'a>(game: &'a Game, open: &[u32]) -> Option<&'a str> {
+    let shared = game.shared.iter().map(|(number, name)| (*number, name));
+    [(game.number, &game.name)].into_iter().chain(shared).find(|(number, _)| open.contains(number)).map(|(_, name)| name.as_str())
+}
+
 /// open: the numbers of the games that run.
 pub fn state(game: &Game, copies: &[Copy], open: &[u32]) -> State {
     match () {
         () if game.cut => State::TooMany,
         () if game.files.is_empty() => State::Nothing,
         () if same(game, copies).is_some() => State::Same,
-        () if open.contains(&game.number) => State::Open,
+        () if runs(game, open).is_some() => State::Open,
         () if game.size() > LARGE => State::Large,
         () => State::Due,
     }
@@ -231,7 +250,7 @@ fn pack(game: &Game, files: &[&super::File], to: &Path, now: f64, stopper: &Stop
     let mut archive = Builder::new(GzEncoder::new(BufWriter::with_capacity(1 << 18, new), Compression::default()));
     let used: BTreeSet<&str> = files.iter().map(|file| &*game.roots[file.root].name).collect();
     let about = json!({
-        "app": names::NAME, "copy": "game saves", "form": 1, "id": game.id, "number": game.number, "name": game.name,
+        "app": names::NAME, "copy": "game saves", "form": 1, "id": game.id, "number": game.number, "steam": game.steam, "name": game.name,
         "digest": game.digest_of(files.iter().copied()), "roots": used, "files": files.len(), "left out": game.files.len() - files.len(),
     });
     let text = format!("{about:#}\n");
@@ -286,17 +305,31 @@ fn tidy(folder: &Path) {
     }
 }
 
+/// What it saves behind a link in its Windows data.
+fn elsewhere(game: &Game) -> Option<String> {
+    let name = game.title();
+    match () {
+        () if game.linked => Some(tr!("{name}: what it saves in its Windows data goes to another folder through a link, and isn't copied.", name)),
+        () if game.own => {
+            Some(tr!("{name}: in its Windows data, folders such as Documents are your own ones. There, only a folder with its name is copied.", name))
+        }
+        () => None,
+    }
+}
+
 /// Copies the saves of one game. spare: a copy that has to stay, because it is still needed.
 fn save(pc: &Pc, place: &Path, game: &Game, spare: Option<&Path>, emit: &mut dyn Emit, stopper: &Stopper) -> i32 {
     if let Some(why) = absent(pc, place) {
         emit.line(&why);
         return ended::FAILED;
     }
-    let there = copies(place, game);
-    match state(game, &there, &playing(pc)) {
+    let (there, playing) = (copies(place, game), playing(pc));
+    match state(game, &there, &playing) {
         State::Nothing => {
-            emit.line(&tr!("{name}: no saves were found.", name = game.title()));
-            return ended::DONE;
+            if !game.linked {
+                emit.line(&tr!("{name}: no saves were found.", name = game.title()));
+            }
+            return if game.linked { ended::PARTLY } else { ended::DONE };
         }
         State::Same => {
             let day = same(game, &there).map(|copy| copy.day.clone()).unwrap_or_default();
@@ -308,7 +341,8 @@ fn save(pc: &Pc, place: &Path, game: &Game, spare: Option<&Path>, emit: &mut dyn
             return ended::FAILED;
         }
         State::Open => {
-            emit.line(&tr!("{name} is running. Close it first, so that its saves are complete.", name = game.name));
+            let name = runs(game, &playing).unwrap_or(&game.name);
+            emit.line(&tr!("{name} is running. Close it first, so that its saves are complete.", name));
             return ended::BLOCKED;
         }
         State::Large | State::Due => {}
@@ -346,7 +380,11 @@ fn save(pc: &Pc, place: &Path, game: &Game, spare: Option<&Path>, emit: &mut dyn
     emit.line(&format!("{}: {words} -> {}", game.title(), shown(pc, &to)));
     match keep::guard(pc) {
         Ok(never) => {
-            for path in too_old(&archives(&folder)).iter().filter(|path| Some(path.as_path()) != spare && !never.covers(path)) {
+            // another Steam can have some in the same folder, and those are counted for themselves
+            let mine = |path: &PathBuf| read(path).is_none_or(|copy| game.takes(&copy.steam));
+            let mine: Vec<PathBuf> = archives(&folder).into_iter().filter(mine).collect();
+            // by a clock that was wrong, the new one can look older than the others
+            for path in too_old(&mine).iter().filter(|path| **path != to && Some(path.as_path()) != spare && !never.covers(path)) {
                 if fs::remove_file(path).is_ok() {
                     emit.line(&tr!("An old copy went: {path}", path = shown(pc, path)));
                 }
@@ -361,7 +399,10 @@ fn save(pc: &Pc, place: &Path, game: &Game, spare: Option<&Path>, emit: &mut dyn
 pub fn back_up(pc: &Pc, place: &Path, id: &str, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
     match one(pc, id, &|| stopper.stopped()) {
         _ if stopper.stopped() => ended::STOPPED.into(),
-        Some(game) => save(pc, place, &game, None, emit, stopper).into(),
+        Some(game) => {
+            elsewhere(&game).iter().for_each(|words| emit.line(words));
+            save(pc, place, &game, None, emit, stopper).into()
+        }
         None => {
             emit.line(&tr!("It isn't there any more."));
             ended::FAILED.into()
@@ -377,19 +418,22 @@ pub fn run_all(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
         return Ended::with(ended::HELD, tr!("the drive for the copies isn't connected")); // these words can be in a notification
     }
     emit.line(&tr!("Looking for game saves…"));
-    let (mut done, mut same, mut failed, mut open, mut part) = (0, 0, 0, 0, 0);
+    let (mut done, mut same, mut failed, mut open, mut part, mut linked) = (0, 0, 0, 0, 0, 0);
     for game in look(pc, &|| stopper.stopped()) {
         if stopper.stopped() {
             break;
         }
-        match state(&game, &copies(&place, &game), &playing(pc)) {
+        let what = state(&game, &copies(&place, &game), &playing(pc));
+        linked += i32::from(game.linked);
+        elsewhere(&game).iter().for_each(|words| emit.line(words));
+        match what {
             State::Nothing => {}
             State::Same if game.readable().1.is_empty() => same += 1,
             State::Large => {
                 let size = human(game.size());
                 emit.line(&tr!("{name} has {size}, so it isn't copied by itself. The page Game saves can do it.", name = game.title(), size));
             }
-            what => match save(pc, &place, &game, None, emit, stopper) {
+            _ => match save(pc, &place, &game, None, emit, stopper) {
                 ended::DONE => done += 1,
                 ended::PARTLY => part += 1,
                 ended::BLOCKED => open += 1,
@@ -410,6 +454,9 @@ pub fn run_all(pc: &Pc, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
     }
     if part > 0 {
         words.push(trn!("of {n}, some files couldn't be read", "of {n}, some files couldn't be read", part));
+    }
+    if linked > 0 {
+        words.push(trn!("{n} saves somewhere else", "{n} save somewhere else", linked));
     }
     if failed > 0 {
         words.push(trn!("{n} didn't work", "{n} didn't work", failed));
@@ -479,11 +526,17 @@ fn put(from: &mut impl Read, folder: &Path, path: &Path, passes: &dyn Fn(&Path) 
         let mut new = OpenOptions::new().write(true).create_new(true).open(&part)?;
         io::copy(from, &mut new)?;
         new.set_permissions(fs::Permissions::from_mode(mode | 0o600))?;
-        new.set_modified(UNIX_EPOCH + Duration::from_secs(time))?;
+        if let Some(time) = UNIX_EPOCH.checked_add(Duration::from_secs(time)) {
+            let _ = new.set_modified(time); // some drives don't know every time, and the file is what counts
+        }
         new.sync_all()?;
         fs::rename(&part, &to)
     };
     write().inspect_err(|_| drop(fs::remove_file(&part)))
+}
+
+fn open(pc: &Pc, game: &Game) -> Option<String> {
+    runs(game, &playing(pc)).map(str::to_string)
 }
 
 /// What a copy is about to be brought back into.
@@ -510,18 +563,21 @@ impl Way {
     /// The game as it is now. The error is the code for the end, and why.
     fn new(pc: &Pc, copy: &Copy, stopper: &Stopper) -> Result<Way, (i32, String)> {
         let stop = || stopper.stopped();
-        let game = one(pc, &copy.id, &stop).or_else(|| one(pc, &copy.number.to_string(), &stop));
+        let all: Vec<Game> = of_number(pc, copy.number, &stop).into_iter().filter(|game| game.installed).collect();
+        let same = all.iter().find(|game| game.id == copy.id && game.takes(&copy.steam));
+        let same = same.or_else(|| all.iter().find(|game| !game.second && !copy.steam.is_empty() && game.steam == copy.steam));
+        let game = same.or_else(|| all.iter().find(|game| game.id == copy.number.to_string())).cloned();
         if stopper.stopped() {
             return Err((ended::STOPPED, String::new()));
         }
-        let Some(game) = game.filter(|game| game.installed) else {
+        let Some(game) = game else {
             return Err((
                 ended::BLOCKED,
                 tr!("{name} isn't installed here. Install it in Steam and start it once. Then bring its saves back.", name = copy.name),
             ));
         };
-        if playing(pc).contains(&game.number) {
-            return Err((ended::BLOCKED, tr!("{name} is running. Close it first.", name = game.name)));
+        if let Some(name) = open(pc, &game) {
+            return Err((ended::BLOCKED, tr!("{name} is running. Close it first.", name)));
         }
         let targets: Vec<(String, Result<PathBuf, String>)> = copy.roots.iter().map(|name| (name.clone(), target(&game, name))).collect();
         if let Some(why) = targets.iter().find_map(|(_, to)| to.as_ref().err().filter(|why| !why.is_empty())) {
@@ -591,6 +647,10 @@ fn list_back(pc: &Pc, copy: &Copy, emit: &mut dyn Emit, stopper: &Stopper) -> i3
         }
     };
     way.tell_homeless(emit);
+    if !way.game.shared.is_empty() {
+        let names = way.game.shared.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>().join(", ");
+        emit.line(&tr!("It has the same Windows data as {names}. The saves of these games in the copy go back as well.", names));
+    }
     let copied = way.copied();
     let (mut replaced, mut new, mut stay) = (vec![], vec![], vec![]);
     let end = unpack(copy, &mut |path, entry| {
@@ -659,8 +719,8 @@ pub fn back(pc: &Pc, place: &Path, copy: &Copy, emit: &mut dyn Emit, stopper: &S
             return code.into();
         }
         // that can have taken minutes
-        if playing(pc).contains(&game.number) {
-            emit.line(&tr!("{name} is running. Close it first, so that its saves are complete.", name = game.name));
+        if let Some(name) = open(pc, game) {
+            emit.line(&tr!("{name} is running. Close it first, so that its saves are complete.", name));
             emit.line(&tr!("So nothing was changed."));
             return ended::BLOCKED.into();
         }

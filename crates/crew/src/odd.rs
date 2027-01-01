@@ -93,7 +93,9 @@ fn question<S: AsRef<str>>(cmd: &[S]) -> String {
 /// Such as "2.4.1" in "firewalld 2.4.1 (stable)", or "258" in "systemd 258 (258.1-1.fc45)".
 pub fn version(pc: &Pc, program: &str) -> String {
     static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[\sv:])([0-9]+(?:\.[0-9]+)*)\b").expect("a fixed pattern"));
-    let said = pc.ask(3.0, &[], [program, "--version"]);
+    // without "-t", this one opens a window
+    let text_only = (program == crate::vaults::PROGRAM).then_some("-t");
+    let said = pc.ask(3.0, &[], [program].into_iter().chain(text_only).chain(["--version"]));
     let line = said.out.lines().find(|line| !line.trim().is_empty()).unwrap_or_default();
     NUMBER.captures(line).filter(|_| said.code == 0).map_or(String::new(), |m| m[1].into())
 }

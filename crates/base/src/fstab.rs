@@ -2,6 +2,7 @@
 //! The file /etc/fstab, which says what is mounted at each start of the PC: its lines, which of them can be changed here, and what a new one must be
 //! like. The lines of the system itself are never touched, and all others stay as they are, letter for letter.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
 
 use crate::pc::Pc;
@@ -91,7 +92,11 @@ fn line(text: &str) -> Option<Line> {
     }
     let plain = |word: &str| String::from_utf8_lossy(&bytes_without_escapes(word.as_bytes())).into_owned();
     let options = rest.first().map_or("defaults".into(), |word| plain(word));
-    Some(Line { text: text.into(), on, what: plain(what), place: plain(place), kind: plain(kind), options })
+    let mut place = plain(place);
+    while place.len() > 1 && place.ends_with('/') {
+        place.pop(); // it is the same folder without it
+    }
+    Some(Line { text: text.into(), on, what: plain(what), place, kind: plain(kind), options })
 }
 
 pub fn read(text: &str) -> Vec<Line> {
@@ -104,6 +109,13 @@ pub fn is_extra(one: &Line, all: &[Line]) -> bool {
     let lies_on_it = |other: &Line| is_on_it(&other.what) || is_on_it(&other.place) || other.options.split([',', '=', ':']).any(is_on_it);
     let is_needed = |other: &&Line| other.on && other.text != one.text && !(other.is_extra() && other.is_safe());
     one.is_extra() && !all.iter().filter(is_needed).any(lies_on_it)
+}
+
+/// Does it have the key file of an encrypted drive, or such a drive in a file? The PC opens those at its start.
+pub fn has_a_key(pc: &Pc, one: &Line) -> bool {
+    let text = pc.read("/etc/crypttab").unwrap_or_default();
+    let words = text.lines().filter(|line| !line.trim_start().starts_with('#')).flat_map(|line| line.split_whitespace().skip(1).take(2));
+    words.into_iter().any(|word| Path::new(&String::from_utf8_lossy(&bytes_without_escapes(word.as_bytes())).into_owned()).starts_with(&one.place))
 }
 
 /// The same text, without the passwords that some lines for network drives have.
@@ -132,6 +144,16 @@ fn is_plain(path: &str) -> bool {
 /// Can something new be mounted there?
 pub fn is_place(path: &str) -> bool {
     is_plain(path) && !path.contains("/./") && !path.ends_with("/.") && TOPS.iter().any(|top| path.starts_with(&format!("{top}/")))
+}
+
+/// Can root mount something there? mount goes through links, so none of the folders above it may be one, or belong to somebody who could make one
+/// of it, as in the home folder of a user.
+pub fn is_safe_place(pc: &Pc, path: &str) -> bool {
+    let root = if pc.made_up() { nix::unistd::geteuid().as_raw() } else { 0 };
+    Path::new(path).ancestors().skip(1).all(|folder| match pc.path(folder).symlink_metadata() {
+        Ok(about) => about.is_dir() && about.uid() == root && about.mode() & 0o022 == 0,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    })
 }
 
 impl Line {
@@ -288,6 +310,41 @@ mod tests {
         }
         assert!(!new("/data", "x-initrd.mount").is_extra() && !new("/data", "nofail,x-systemd.required-by=x.service").is_extra());
         assert!(!Line { kind: "swap".into(), ..new("/data", "") }.is_extra());
+    }
+
+    /// It is the same folder without the slash at its end, and that is how everybody else names it.
+    #[test]
+    fn a_slash_at_the_end() {
+        let all = read("UUID=1 / ext4 defaults 0 1\nUUID=2 /home/alex/ ext4 defaults 0 2\nUUID=3 /mnt/x// ext4 nofail 0 2\n");
+        assert_eq!(all.iter().map(|line| line.place.as_str()).collect::<Vec<_>>(), ["/", "/home/alex", "/mnt/x"]);
+        assert!(all[2].text.contains(" /mnt/x// "), "the line itself stays as it is");
+        let all = read("UUID=1 / ext4 defaults 0 1\nUUID=2 /home/ ext4 defaults 0 2\n");
+        assert!(!is_extra(&all[1], &all), "the system needs this one");
+    }
+
+    #[test]
+    fn where_root_can_mount() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let top = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(top.path());
+        for folder in ["/mnt", "/home/alex", "/var/mnt"] {
+            std::fs::create_dir_all(pc.path(folder)).unwrap();
+        }
+        symlink("var/mnt", pc.path("/media")).unwrap();
+        std::fs::set_permissions(pc.path("/home/alex"), std::fs::Permissions::from_mode(0o775)).unwrap();
+        for (place, yes) in [("/mnt/x", true), ("/mnt/new/x", true), ("/home/alex", true), ("/home/alex/x", false), ("/media/x", false)] {
+            assert_eq!(is_safe_place(&pc, place), yes, "{place}");
+        }
+    }
+
+    #[test]
+    fn what_opens_an_encrypted_drive() {
+        let top = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(top.path());
+        let has = |place: &str| has_a_key(&pc, &new(place, "nofail"));
+        assert!(!has("/mnt/keys"));
+        pc.put("/etc/crypttab", "# x /mnt/remark/a\nhome UUID=1 /mnt/keys/home.key luks\nvault /data/vault.img none\n");
+        assert_eq!((has("/mnt/keys"), has("/data"), has("/mnt/key"), has("/mnt/remark")), (true, true, false, false));
     }
 
     #[test]

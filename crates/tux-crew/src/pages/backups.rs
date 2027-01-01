@@ -214,6 +214,19 @@ fn back(pc: &Pc, b: &Backup, how: Back) -> Result<Fix, String> {
     Ok(step(title, note, stop, work))
 }
 
+/// Where drives are mounted.
+pub fn drives(pc: &Pc) -> PathBuf {
+    let user = pc.home.file_name().map(PathBuf::from).unwrap_or_default();
+    let places = [pc.path("/run/media").join(&user), pc.path("/media").join(&user), pc.path("/mnt")];
+    places.into_iter().find(|p| p.is_dir()).unwrap_or(pc.home.clone())
+}
+
+pub fn no_storage() -> String {
+    tr!(
+        "rclone knows no storage yet. Type \"rclone config\" in a terminal: it asks for the kind of storage and signs you in. Then press \"Rescan\" here."
+    )
+}
+
 impl Copies {
     fn hint(&self, tool: &str) -> String {
         let how = install_hint(self.tools.pm.unwrap_or(Pm::None), &[(Pm::None, tool)]);
@@ -228,10 +241,7 @@ impl Copies {
             if act != Act::Drive {
                 return fields(app, act);
             }
-            // where drives are mounted
-            let user = app.bridge.pc.home.file_name().map(PathBuf::from).unwrap_or_default();
-            let places = [app.bridge.pc.path("/run/media").join(&user), app.bridge.pc.path("/media").join(&user), app.bridge.pc.path("/mnt")];
-            let start = places.into_iter().find(|p| p.is_dir()).unwrap_or(app.bridge.pc.home.clone());
+            let start = drives(&app.bridge.pc);
             app.bridge.pick(&tr!("Put the copy into this folder"), Wanted::Folder, &start, move |app, to| {
                 app.pages.backups.tool.to = to;
                 fields(app, act);
@@ -381,11 +391,7 @@ impl Tool for Copies {
         match (act, item) {
             (Act::Drive | Act::Computer, _) if !self.tools.rsync => return Next::Say(self.hint("rsync")),
             (Act::Cloud, _) if !self.tools.rclone => return Next::Say(self.hint("rclone")),
-            (Act::Cloud, _) if self.tools.storages.is_empty() => {
-                return Next::Say(tr!(
-                    "rclone knows no storage yet. Type \"rclone config\" in a terminal: it asks for the kind of storage and signs you in. Then press \"Rescan\" here."
-                ));
-            }
+            (Act::Cloud, _) if self.tools.storages.is_empty() => return Next::Say(no_storage()),
             (Act::Drive | Act::Computer | Act::Cloud, _) => self.choose(bridge, act),
             (Act::Look, Some(b)) => return ask_first(b, true, |_| {}).into(),
             (Act::Run, Some(b)) => run_now(bridge, b),
@@ -450,7 +456,7 @@ impl Tool for Copies {
         let was = item.filter(|_| act == Act::Change).map(|b| b.gone);
         // it looks at the folders of all of them, and one can be on a drive in the network that doesn't answer
         Next::Later(Box::new(move |pc| {
-            if let Some(why) = new.problem(&others, crew::saves::place(pc).as_deref()) {
+            if let Some(why) = new.problem(&others, crew::saves::place(pc).as_deref()).or_else(|| crew::sealed::in_the_way(pc, &new)) {
                 return Err(why);
             }
             let title = if new.id.is_empty() { tr!("Add {name}", name = new.name) } else { tr!("Change {name}", name = new.name) };

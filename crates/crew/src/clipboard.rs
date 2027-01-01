@@ -216,9 +216,15 @@ fn clear_one(pc: &Pc, manager: Manager) -> bool {
     }
 }
 
-/// Clears the history of each manager that lets it, and looks whether it is empty.
-/// full: these had something in them a moment ago.
-pub fn clear(full: Vec<Manager>) -> Job {
+impl Board {
+    /// It doesn't have to run, so there is something that can't be read, and clearing it can still work.
+    pub fn unread(&self) -> bool {
+        self.entries.is_none() && matches!(self.manager, Manager::Cliphist | Manager::Clipman)
+    }
+}
+
+/// Clears the history of these managers, and looks whether it is empty. They had something in them when the user was asked.
+pub fn clear(asked: Vec<Manager>) -> Job {
     job(move |pc, emit| {
         let (mut failed, mut spared, mut cleared) = (false, false, false);
         let never = match keep::guard(pc) {
@@ -235,16 +241,17 @@ pub fn clear(full: Vec<Manager>) -> Job {
                 emit.line(&format!("{name}: {}.", keep::stays()));
                 continue;
             }
+            let unread = board.unread();
             let before = board.entries.map(|all| all.len());
-            // these don't have to run, so there is something that can't be read, and clearing it can still work
-            let unread = before.is_none() && matches!(board.manager, Manager::Cliphist | Manager::Clipman);
-            if before.is_none() && full.contains(&board.manager) {
-                failed = true;
-                emit.line(&tr!("{name} doesn't answer any more, so it isn't known whether its history is empty.", name));
+            if !asked.contains(&board.manager) {
+                if unread || before.is_some_and(|n| n > 0) {
+                    emit.line(&tr!("{name}: its history wasn't in the question, so it stays.", name));
+                }
                 continue;
             }
             if before.is_none() && !unread {
-                emit.line(&tr!("{name} isn't running.", name));
+                failed = true;
+                emit.line(&tr!("{name} doesn't answer any more, so it isn't known whether its history is empty.", name));
                 continue;
             }
             let done = before == Some(0) || clear_one(pc, board.manager);
@@ -373,7 +380,7 @@ mod tests {
             })
         });
         let mut out = vec![];
-        assert_eq!(clear(vec![])(&pc, &mut out).code, ended::FAILED);
+        assert_eq!(clear(vec![Manager::GPaste])(&pc, &mut out).code, ended::FAILED);
         assert_eq!(out, ["GPaste doesn't answer any more, so it isn't known whether its history is empty."]);
     }
 
@@ -396,7 +403,10 @@ mod tests {
         home.put(".cache/cliphist/db", "x");
         assert_eq!(entries(&pc, Manager::Cliphist), None);
         let mut out = vec![];
-        assert_eq!(clear(vec![])(&pc, &mut out).code, 0);
+        assert_eq!(clear(vec![Manager::Clipman])(&pc, &mut out).code, 0);
+        assert_eq!(std::mem::take(&mut out)[0], "cliphist: its history wasn't in the question, so it stays.");
+        assert_eq!(entries(&pc, Manager::Cliphist), None, "nothing cleared it");
+        assert_eq!(clear(vec![Manager::Cliphist])(&pc, &mut out).code, 0);
         assert_eq!(out, ["cliphist: its history is empty now."]);
         assert_eq!(entries(&pc, Manager::Clipman), Some(vec![]));
         home.put(".local/share/clipman.json", "{");
@@ -420,7 +430,7 @@ mod tests {
         let mut out = vec![];
         let gone = |pc: &Pc| {
             let told = asked.lock().unwrap().iter().any(|cmd: &String| cmd.contains("wipe") || cmd.contains("delete"));
-            (told, clear(vec![])(pc, &mut vec![]).code, delete(Manager::Cliphist, entry("12", "one"))(pc, &mut out).code)
+            (told, clear(vec![Manager::Cliphist])(pc, &mut vec![]).code, delete(Manager::Cliphist, entry("12", "one"))(pc, &mut out).code)
         };
         let mut gone = gone;
         keep::save(&pc, &[keep::folder(&pc.home.join(".cache/cliphist"))]).unwrap();
@@ -457,10 +467,11 @@ mod tests {
         });
         keep::save(&pc, &[keep::folder(&pc.home.join(".cache/cliphist"))]).unwrap();
         let mut said = vec![];
-        assert_eq!(clear(vec![])(&pc, &mut said).code, ended::PARTLY, "{said:?}");
+        let both = || vec![Manager::Cliphist, Manager::Clipman];
+        assert_eq!(clear(both())(&pc, &mut said).code, ended::PARTLY, "{said:?}");
         assert_eq!(std::fs::read_to_string(file).unwrap(), "[]");
         // the next time there is nothing left to clear
-        assert_eq!(clear(vec![])(&pc, &mut said).code, ended::KEPT, "{said:?}");
+        assert_eq!(clear(both())(&pc, &mut said).code, ended::KEPT, "{said:?}");
     }
 
     /// Older versions of GPaste number the entries by their place.
@@ -538,8 +549,8 @@ mod tests {
         });
         let mut out = vec![];
         assert_eq!(delete(Manager::Cliphist, entry("11", "two"))(&pc, &mut out).code, 0);
-        assert_eq!(clear(vec![])(&pc, &mut out).code, 0);
-        assert_eq!(clear(vec![])(&pc, &mut out).code, 0);
+        assert_eq!(clear(vec![Manager::Cliphist])(&pc, &mut out).code, 0);
+        assert_eq!(clear(vec![Manager::Cliphist])(&pc, &mut out).code, 0);
         assert_eq!(out, ["The entry is gone.", "cliphist: 1 entry is gone.", "cliphist: it was empty already."]);
         assert!(!asked.lock().unwrap().iter().any(|cmd| cmd.contains("secret") || cmd.contains("two")));
     }

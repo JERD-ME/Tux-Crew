@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use regex::Regex;
 
+use crate::managers;
 use crate::names;
 use crate::pc::{Emit, Pc};
 use crate::report::Report;
@@ -266,8 +267,6 @@ impl Watch {
 
 // ---------- other package managers ---------------------------------------------
 
-pub const MANAGERS: [&str; 12] = ["dnf", "dnf5", "dnf-3", "yum", "apt", "apt-get", "aptitude", "dpkg", "pacman", "zypper", "Zypp-main", "rpm-ostree"];
-
 /// The process and those above it, up to the first. Two that name each other as parent don't make it endless.
 fn line_up<'a>(p: &'a Process, everything: &'a BTreeMap<i32, Process>) -> impl Iterator<Item = &'a Process> {
     std::iter::successors(Some(p), |p| everything.get(&p.parent)).take(everything.len() + 1)
@@ -276,8 +275,11 @@ fn line_up<'a>(p: &'a Process, everything: &'a BTreeMap<i32, Process>) -> impl I
 /// Another package manager of the system that runs now, except those under the given processes.
 pub fn other_manager(pc: &Pc, mine: &BTreeSet<i32>) -> Option<String> {
     let everything = processes(pc);
-    let other =
-        |p: &&Process| MANAGERS.contains(&p.name.as_str()) && !line_up(p, &everything).any(|up| mine.contains(&up.pid)) && by_admin(pc, p.pid);
+    let works = |p: &Process| {
+        managers::is_manager(&p.name) && !managers::only_looks(&p.name, &p.args(pc))
+            || managers::is_service(&p.name) && managers::holds_a_lock(pc, p.pid)
+    };
+    let other = |p: &&Process| works(p) && !line_up(p, &everything).any(|up| mine.contains(&up.pid)) && by_admin(pc, p.pid);
     let first = everything.values().filter(other).min_by_key(|p| p.started)?;
     Some(tr!("\"{command}\" ({time} old)", command = first.command(pc), time = minutes(first.seconds(pc) as f64)))
 }
@@ -286,7 +288,7 @@ pub fn other_manager(pc: &Pc, mine: &BTreeSet<i32>) -> Option<String> {
 /// helper, if there is one.
 pub fn left_over(pc: &Pc, helper: Option<i32>) -> Option<(String, u64)> {
     let everything = processes(pc);
-    for p in everything.values().filter(|p| MANAGERS.contains(&p.name.as_str()) && by_admin(pc, p.pid)) {
+    for p in everything.values().filter(|p| managers::is_manager(&p.name) && by_admin(pc, p.pid)) {
         for up in line_up(p, &everything).take_while(|up| up.pid > 1 && Some(up.pid) != helper) {
             // it shows by the folder that it runs from, or by the name of the app as its last word
             let args = up.args(pc);
@@ -722,6 +724,12 @@ mod tests {
         assert_eq!(left_over(&pc, None).is_some(), ours);
         pc.put("/proc/21/status", "Name:\tdnf5\nNSpid:\t21\t4\n"); // in a container
         assert_eq!((other_manager(&pc, &BTreeSet::new()), left_over(&pc, None)), (None, None));
+        // the one behind a software center runs all the time
+        put(&pc, 50, 1, "packagekitd", 90000, &["/usr/libexec/packagekitd"]);
+        put(&pc, 51, 1, "rpm", 90000, &["rpm", "-qa"]);
+        assert_eq!(other_manager(&pc, &BTreeSet::new()), None);
+        pc.put("/proc/locks", "1: POSIX  ADVISORY  WRITE 50 08:02:1 0 EOF\n");
+        assert_eq!(other_manager(&pc, &BTreeSet::new()).is_some_and(|name| name.contains("packagekitd")), ours);
     }
 
     #[test]

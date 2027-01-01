@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 use crate::power::Power;
 use crate::step::{Fix, Mark};
+use crate::tr;
 
 #[derive(Debug, Clone)]
 pub struct Report {
@@ -17,12 +18,26 @@ pub struct Report {
     pub facts: Facts,
     /// The check got no answer, so nobody knows.
     pub unknown: bool,
+    pub cover: Cover,
     /// What the log gets instead, when the details can hold secrets.
     pub for_log: Option<String>,
     /// What its button does.
     pub fix: Option<Fix>,
     /// Where in the app there is more about it.
     pub go: Option<Go>,
+}
+
+/// Does anything look after what a report is about?
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Cover {
+    #[default]
+    Looked,
+    /// It takes long, so somebody has to ask for it.
+    Later,
+    /// What it has to say can only be read with the password.
+    Locked,
+    /// No, and that must never look as if all were fine.
+    Nothing,
 }
 
 /// A part of a page of the window, such as "LOGS", and which view in it.
@@ -70,6 +85,7 @@ impl Report {
             suggest: BTreeSet::new(),
             facts: Facts::default(),
             unknown: false,
+            cover: Cover::Looked,
             for_log: None,
             fix: None,
             go: None,
@@ -79,6 +95,11 @@ impl Report {
     /// Nothing may look fine because it couldn't be read.
     pub fn unknown(title: impl Into<String>, why: impl Into<String>) -> Report {
         Report { unknown: true, ..Report::new(title, Mark::Info, why) }
+    }
+
+    /// Nothing on this PC looks after that. what: who would, and how.
+    pub fn gap(title: impl Into<String>, what: impl Into<String>) -> Report {
+        Report { cover: Cover::Nothing, ..Report::new(title, Mark::Info, tr!("Not covered. {what}", what = what.into())) }
     }
 
     pub fn go(mut self, part: &'static str) -> Report {

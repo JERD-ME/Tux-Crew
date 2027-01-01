@@ -33,9 +33,18 @@ pub enum Full {
     Completely,
 }
 
+/// An open volume of VeraCrypt. Nothing notes those by itself: two sizes at one place would show that there is a hidden one in it.
+pub fn is_vault(source: &str, target: &str) -> bool {
+    let numbered = |name: &str| name.strip_prefix("veracrypt").is_some_and(|nr| !nr.is_empty() && nr.bytes().all(|c| c.is_ascii_digit()));
+    source.strip_prefix("/dev/mapper/").is_some_and(numbered) || target.rsplit('/').next().is_some_and(numbered)
+}
+
 fn is_disk(kind: &str, source: &str, target: &str) -> bool {
     let elsewhere = SKIP_FS.contains(&kind) || NETWORK.contains(&kind) || kind == "fuse" || kind.starts_with("fuse.");
-    !elsewhere && !PLUGGED.iter().any(|p| target.starts_with(p)) && (source.starts_with("/dev/") || matches!(kind, "zfs" | "bcachefs"))
+    !elsewhere
+        && !is_vault(source, target)
+        && !PLUGGED.iter().any(|p| target.starts_with(p))
+        && (source.starts_with("/dev/") || matches!(kind, "zfs" | "bcachefs"))
 }
 
 /// What is built into the PC. Drives on the network could hang for minutes, and a full USB stick is normal.
@@ -145,6 +154,13 @@ mod tests {
     fn windows_disks() {
         let rows = [("/", "ext4", "/dev/sda1"), ("/mnt/data", "fuseblk", "/dev/sdb1"), ("/home/alex/x", "fuse.sshfs", "me@pc:/")];
         assert_eq!(found(&rows, "").0, ["/", "/mnt/data"]);
+    }
+
+    #[test]
+    fn volumes_of_veracrypt_are_left_out() {
+        let rows = [("/", "ext4", "/dev/sda1"), ("/srv/x", "ext4", "/dev/mapper/veracrypt1"), ("/mnt/veracrypt2", "vfat", "/dev/loop7")];
+        assert_eq!(found(&rows, "").0, ["/"]);
+        assert!(!is_vault("/dev/mapper/veracrypt-backup", "/srv/veracrypt"));
     }
 
     #[test]

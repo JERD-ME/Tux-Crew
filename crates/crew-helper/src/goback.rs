@@ -133,13 +133,13 @@ pub fn disks_come_along(h: &Helper, before: &[u8]) -> Step {
             return Ok(());
         }
         let text = "This only holds for this system, which runs for one time. The other system has a list of its own. Look at this page once more when that one runs.";
-        return h.end(ended::FAILED, text);
+        return h.end(ended::PARTLY, text);
     }
     if in_the_other(h, |other| todays_disks(h, other)) {
         return Ok(());
     }
     let text = "This only holds for this system. The other system still has its list from before, and may not start without a drive that is on it. Look at this page once more when that one runs.";
-    h.end(ended::FAILED, text)
+    h.end(ended::PARTLY, text)
 }
 
 /// Is this the system that is kept, started for one time?
@@ -288,7 +288,7 @@ fn accounts(h: &Helper, then: &Path) -> Result<Vec<String>, String> {
         if secret(then) != secret(&now) {
             facts.push("password".into());
         }
-        let is_admin = |top: &Path| leads(&read(top, "etc/group"), &have_all(top), me[0]);
+        let is_admin = |top: &Path| leads(&read(top, "etc/group"), &read(top, "etc/passwd"), &have_all(top), me[0]);
         if is_admin(&now) && !is_admin(then) {
             facts.push("no-admin".into());
         }
@@ -298,9 +298,13 @@ fn accounts(h: &Helper, then: &Path) -> Result<Vec<String>, String> {
     Ok(facts)
 }
 
-/// Is this account an administrator? table: the groups. all: who has all rights there.
-fn leads(table: &str, all: &BTreeSet<String>, name: &str) -> bool {
-    let member = |group: &str| row(table, group).is_some_and(|r| r.get(3).is_some_and(|all| all.split(',').any(|one| one == name)));
+/// Is this account an administrator? all: who has all rights there.
+fn leads(groups: &str, accounts: &str, all: &BTreeSet<String>, name: &str) -> bool {
+    let main = row(accounts, name).and_then(|r| r.get(3).copied());
+    let member = |group: &str| {
+        let named = |r: &Vec<&str>| r.get(3).is_some_and(|all| all.split(',').any(|one| one == name));
+        row(groups, group).is_some_and(|r| named(&r) || main.is_some() && main == r.get(2).copied())
+    };
     all.iter().any(|who| who.strip_prefix('%').map_or(who == name, member))
 }
 
@@ -311,13 +315,13 @@ fn revived(h: &Helper, then: &Path, me: Option<&str>) -> Vec<String> {
     let now = h.pc.path("/");
     let (shadow_then, shadow_now) = (read(then, "etc/shadow"), read(&now, "etc/shadow"));
     let (groups_then, groups_now) = (read(then, "etc/group"), read(&now, "etc/group"));
+    let (passwd, accounts_now) = (read(then, "etc/passwd"), read(&now, "etc/passwd"));
     let sign_in = |table: &str, name: &str| row(table, name).map(|r| [1, 7].map(|n| r.get(n).copied().unwrap_or_default().to_string()));
     let (all_then, all_now) = (have_all(then), have_all(&now));
     let changed = |name: &&str| {
         let other = Some(*name) != me && sign_in(&shadow_then, name) != sign_in(&shadow_now, name);
-        other || leads(&groups_then, &all_then, name) && !leads(&groups_now, &all_now, name)
+        other || leads(&groups_then, &passwd, &all_then, name) && !leads(&groups_now, &accounts_now, &all_now, name)
     };
-    let passwd = read(then, "etc/passwd");
     let keys = |top: &Path| -> BTreeSet<String> {
         let all = read(top, "root/.ssh/authorized_keys");
         all.lines().map(|line| line.trim().to_string()).filter(|line| !line.is_empty() && !line.starts_with('#')).collect()
@@ -1012,7 +1016,7 @@ mod tests {
             // and if the disk can't be opened as a whole, it is said
             b.pc.put("/etc/fstab", format!("{FSTAB}{line}\n"));
             b.program("mount", "exit 1");
-            assert_eq!(h.act(&off), Err(ended::FAILED));
+            assert_eq!(h.act(&off), Err(ended::PARTLY));
             let why = if (running, boot) == (KEPT, "b0") {
                 "The other system has a list of its own"
             } else {
@@ -1048,7 +1052,7 @@ mod tests {
         b.pc.put(&format!("/kept{}", timer(1000)), "x");
         let mut h = b.helper();
         h.user = Some(1000);
-        assert_eq!(h.act(&off), Err(ended::FAILED));
+        assert_eq!(h.act(&off), Err(ended::PARTLY));
         assert!(b.said().contains("The other system has a list of its own"));
         assert_eq!(b.pc.read("/etc/fstab").unwrap(), FSTAB);
         assert_eq!(b.pc.read("/kept/etc/fstab").unwrap(), newer);

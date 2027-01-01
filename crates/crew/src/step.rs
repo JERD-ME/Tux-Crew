@@ -59,6 +59,7 @@ impl Ended {
 pub type Job = Arc<dyn Fn(&Pc, &mut dyn Emit) -> Ended + Send + Sync>;
 /// Gets each line of a step while it runs.
 pub type Heard = Arc<dyn Fn(&str) + Send + Sync>;
+pub type Told = Arc<dyn Fn(&str, &str) + Send + Sync>;
 /// Turns what a step printed into a report, and says how the step ended.
 pub type Digest = Arc<dyn Fn(&Pc, &[String]) -> (Vec<String>, i32) + Send + Sync>;
 
@@ -141,6 +142,8 @@ pub struct Fix {
     /// Hears each line that comes out of it.
     pub heard: Option<Heard>,
     pub tells: Option<Tells>,
+    /// Hears what the admin helper says besides its output: a word, and what belongs to it.
+    pub told: Option<Told>,
     pub closing: Closing,
     /// It only looks at something or waits for others. So nobody has to wait for it, and it may be silent for as long as it likes.
     pub looks: bool,

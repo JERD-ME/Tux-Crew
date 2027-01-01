@@ -169,6 +169,20 @@ fn the_battery_of_a_bluetooth_device() {
     assert_eq!(hidden.matches("80%").count(), 3); // the PC's own one is in the overview as well
 }
 
+/// One that says neither maker nor model has its serial number in the name.
+#[test]
+fn the_battery_of_a_wireless_controller() {
+    let (made, clock, mut sensors) = (made(), Clock::default(), Sensors::default());
+    made.fill("/sys/class/power_supply/steam-controller-FXA9902B02D7F-battery", &[("type", "Battery"), ("scope", "Device"), ("capacity", "60")]);
+    made.fill("/sys/class/hwmon/hwmon7", &[("name", "steam_controller_FXA9902B02D7F_battery"), ("in0_input", "3000")]);
+    let pc = made.pc.clone().with_clock(&clock);
+    let live = Reading { all: sensors.read(&pc, None), at: 0.0 };
+    let pages = read(&made.pc, None);
+    assert_eq!(report(&made.pc, &pages, true, &live).matches("FXA9902B02D7F").count(), 2);
+    let hidden = report(&made.pc, &pages, false, &live);
+    assert!(!hidden.contains("FXA9902B02D7F") && hidden.contains("60%") && hidden.contains("Battery of a wireless device"), "{hidden}");
+}
+
 /// Laptops have their selling name where others have the version of the PC.
 #[test]
 fn the_version_of_the_bios() {
@@ -368,6 +382,9 @@ fn sensors() {
     let power = get("Processor", "Power (whole chip)").unwrap();
     assert_eq!(power.show(power.value), "100.0 W");
     assert_eq!(get("Processor", "Load").unwrap().value, 50.0);
+    clock.forward(3600.0);
+    made.put("/proc/stat", "cpu  250 0 250 1900 0 0 0 0 0 0\n");
+    assert!(sensors.read(&pc, None).iter().all(|s| s.group != "Processor" || s.name != "Load")); // the mean of the hour isn't the load of now
     assert_eq!(get("Processor", "Fastest core").unwrap().value, 3550.0);
     assert_eq!(get("Processor", "Chiplet 1 (Tccd1)").unwrap().value, 48.0);
     assert_eq!(get("NVIDIA GeForce RTX 3060", "Power").unwrap().value, 35.12);

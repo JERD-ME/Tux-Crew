@@ -74,7 +74,8 @@ fn group_of(chip: &str, folder: &Path) -> String {
 #[derive(Default)]
 pub struct Sensors {
     seen: HashMap<(String, String), (f64, f64)>,
-    before: HashMap<String, f64>,
+    /// Each thread of the processor: when it was last read, for how long it had nothing to do, and the time in all.
+    before: HashMap<String, (f64, f64, f64)>,
     /// Counters, and when each was last read: the energy meter isn't asked while the admin helper is busy.
     counted: HashMap<String, (f64, f64)>,
     resting: HashMap<PathBuf, (f64, Option<i64>)>,
@@ -166,8 +167,10 @@ impl Sensors {
                 continue;
             }
             let (idle, total) = (t[3] + t[4], t.iter().take(8).sum::<f64>());
-            let last = self.before.insert(format!("idle{thread}"), idle).zip(self.before.insert(format!("total{thread}"), total));
-            let Some((last_idle, last_total)) = last.filter(|(_, last)| total > *last) else { continue };
+            let now = pc.steady();
+            let last = self.before.insert(thread.into(), (now, idle, total));
+            // the mean of a long break isn't the load of now
+            let Some((_, last_idle, last_total)) = last.filter(|(when, _, last)| now - when <= STALE && total > *last) else { continue };
             // The time that it waits for a disk can go back a little
             let load = (100.0 * (1.0 - (idle - last_idle) / (total - last_total))).clamp(0.0, 100.0);
             out.push(match thread {

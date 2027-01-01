@@ -28,6 +28,7 @@ use crate::files::{keep_whole, mount_table, real_path};
 use crate::hwinfo::{cpu_info, folder, heat, link, name_of, processor_heat, text};
 use crate::menuentry::{exec_line, menu_target, odd_place};
 use crate::pc::Pc;
+use crate::realtime::{self, Found};
 use crate::text::human;
 use crate::{capture, health, names, notices, nvml, startup, tasks, tr, trn, words};
 
@@ -116,6 +117,8 @@ pub struct Config {
     pub full: bool,
     pub failing: bool,
     pub hot: bool,
+    /// ClamAV has found something in a file that was opened.
+    pub viruses: bool,
     pub limits: Limits,
     /// The history of the camera and the microphone.
     pub devices: bool,
@@ -126,11 +129,11 @@ pub struct Config {
 impl Config {
     /// Everything is off.
     pub fn off(pc: &Pc) -> Config {
-        Config { full: false, failing: false, hot: false, limits: Limits::usual(pc), devices: false, health: false }
+        Config { full: false, failing: false, hot: false, viruses: false, limits: Limits::usual(pc), devices: false, health: false }
     }
 
     pub fn alerting(&self) -> bool {
-        self.full || self.failing || self.hot
+        self.full || self.failing || self.hot || self.viruses
     }
 
     pub fn on(&self) -> bool {
@@ -458,6 +461,45 @@ fn fresh(found: Vec<Alert>, told: &mut Told, now: f64) -> Vec<Alert> {
     news
 }
 
+/// More new ones than this at once are told as one.
+const SINGLE: usize = 3;
+
+/// What ClamAV has found as files were opened. What stood in its log before anybody wanted to be told is no news.
+/// there: is this file still where it was found?
+fn virus_alerts(found: &[Found], there: impl Fn(&Found) -> bool, told: &mut Told, now: f64) -> Vec<Alert> {
+    const BEGUN: &str = "virus";
+    let key = |one: &Found| format!("{BEGUN} {} {}", one.name, one.path.display());
+    // what isn't in the log any more can be found once more
+    told.retain(|old, _| !old.starts_with("virus ") || found.iter().any(|one| key(one) == *old));
+    let known = Known { level: 1, at: now };
+    if told.insert(BEGUN.into(), known).is_none() {
+        told.extend(found.iter().map(|one| (key(one), known)));
+    }
+    // once it is gone, the same one at the same place is news: something brings it back
+    for one in found.iter().filter(|one| !there(one)) {
+        told.entry(key(one)).and_modify(|known| known.level = 0);
+    }
+    let alert = |one: &Found| {
+        let text = tr!(
+            "{path}: ClamAV calls it {name}. The page \"Virus scan\" shows what you can do.",
+            path = one.path.display().to_string(),
+            name = &one.name
+        );
+        Alert { key: key(one), level: 1, title: tr!("Virus found"), text, urgent: true, count: false }
+    };
+    let wanted = found.iter().rev().filter(|one| there(one) || !told.contains_key(&key(one))).map(alert).collect();
+    let news = fresh(wanted, told, now);
+    if news.len() <= SINGLE {
+        return news;
+    }
+    let text = trn!(
+        "ClamAV found a virus in {n} file. The page \"Virus scan\" shows which one.",
+        "ClamAV found viruses in {n} files. The page \"Virus scan\" shows which ones.",
+        news.len()
+    );
+    vec![Alert { key: BEGUN.into(), level: 1, title: tr!("Viruses found"), text, urgent: true, count: false }]
+}
+
 /// One that was shown before.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Past {
@@ -508,7 +550,7 @@ pub fn load(pc: &Pc) -> Config {
             Limits { cpu: cpu.unwrap_or(usual.cpu), gpu: gpu.unwrap_or(usual.gpu), ssd: ssd.unwrap_or(usual.ssd) }
         }
     };
-    Config { full: on("full"), failing: on("failing"), hot: on("hot"), limits, devices: on("devices"), health: on("health") }
+    Config { full: on("full"), failing: on("failing"), hot: on("hot"), viruses: on("viruses"), limits, devices: on("devices"), health: on("health") }
 }
 
 /// Other temperatures from which on it warns. What is watched stays as it is.
@@ -522,7 +564,8 @@ pub fn set_limits(pc: &Pc, limits: Limits) -> io::Result<()> {
 
 fn write(pc: &Pc, c: &Config) -> io::Result<()> {
     let limits = json!({"cpu": c.limits.cpu, "gpu": c.limits.gpu, "ssd": c.limits.ssd});
-    let all = json!({"full": c.full, "failing": c.failing, "hot": c.hot, "limits": limits, "devices": c.devices, "health": c.health});
+    let all =
+        json!({"full": c.full, "failing": c.failing, "hot": c.hot, "viruses": c.viruses, "limits": limits, "devices": c.devices, "health": c.health});
     keep_whole(&file(pc), all.to_string())
 }
 
@@ -697,12 +740,13 @@ fn stop_of(pc: &Pc, lock: &Path) {
 
 // ---------- watching --------------------------------------------------------------------
 
-/// The three boxes that can be ticked.
+/// The boxes that can be ticked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Topic {
     Full,
     Failing,
     Hot,
+    Virus,
 }
 
 impl Topic {
@@ -711,6 +755,7 @@ impl Topic {
         match key.split(' ').next() {
             Some("full") => Topic::Full,
             Some("hot") => Topic::Hot,
+            Some("virus") => Topic::Virus,
             _ => Topic::Failing,
         }
     }
@@ -801,7 +846,12 @@ impl Watcher {
             self.note_due = Some(now + HEALTH_EVERY);
         }
         let mut news = vec![];
-        let topics = [(Topic::Full, config.full, FULL_EVERY), (Topic::Failing, config.failing, HEALTH_EVERY), (Topic::Hot, config.hot, WARM)];
+        let topics = [
+            (Topic::Full, config.full, FULL_EVERY),
+            (Topic::Failing, config.failing, HEALTH_EVERY),
+            (Topic::Hot, config.hot, WARM),
+            (Topic::Virus, config.viruses, STEP),
+        ];
         for (topic, on, every) in topics {
             if !on {
                 self.forget(topic);
@@ -811,6 +861,11 @@ impl Watcher {
                     Topic::Full => fresh(full_alerts(&disks(pc), &self.told), &mut self.told, pc.now()),
                     Topic::Failing => fresh(failing_alerts(pc), &mut self.told, pc.now()),
                     Topic::Hot => self.heat.look(&temperatures(pc), &config.limits, now),
+                    Topic::Virus => {
+                        let found = realtime::found(pc).0;
+                        let there = realtime::still_there(pc, &found);
+                        virus_alerts(&found, |one| there.iter().any(|old| old.path == one.path), &mut self.told, pc.now())
+                    }
                 });
             }
         }
@@ -1451,6 +1506,43 @@ mod tests {
     }
 
     #[test]
+    fn viruses() {
+        let one = |path: &str| Found { at: None, path: path.into(), name: "Win.Test-1".into() };
+        let there = |_: &Found| true;
+        let mut told = Told::new();
+        assert_eq!(virus_alerts(&[one("/a")], there, &mut told, 1.0), []); // from before it was turned on
+        let news = virus_alerts(&[one("/b"), one("/a")], there, &mut told, 2.0);
+        assert_eq!(news.iter().map(|a| (a.title.as_str(), a.urgent)).collect::<Vec<_>>(), [("Virus found", true)]);
+        assert!(news[0].text.starts_with("/b: ClamAV calls it Win.Test-1."));
+        assert_eq!(virus_alerts(&[one("/b"), one("/a")], there, &mut told, 3.0), []);
+        assert_eq!(virus_alerts(&[], there, &mut told, 4.0), []); // the log begins anew
+        assert_eq!(virus_alerts(&[one("/a")], there, &mut told, 5.0).len(), 1);
+        assert_eq!(Topic::of("virus"), Topic::Virus);
+    }
+
+    #[test]
+    fn a_virus_that_comes_back() {
+        let found = [Found { at: None, path: "/a".into(), name: "Win.Test-1".into() }];
+        let mut told = Told::new();
+        virus_alerts(&[], |_| true, &mut told, 1.0);
+        // it is told, also when something has deleted it meanwhile, but only once
+        for (there, news) in [(false, 1), (false, 0), (false, 0), (true, 1), (true, 0), (false, 0), (true, 1)] {
+            assert_eq!(virus_alerts(&found, |_| there, &mut told, 2.0).len(), news, "{told:?}");
+        }
+    }
+
+    #[test]
+    fn many_viruses_are_one_alert() {
+        let found: Vec<Found> = (0..150).map(|nr| Found { at: None, path: format!("/x/{nr}").into(), name: "Win.Test-1".into() }).collect();
+        let mut told = Told::new();
+        virus_alerts(&[], |_| true, &mut told, 1.0);
+        let news = virus_alerts(&found, |_| true, &mut told, 2.0);
+        assert_eq!(news.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["Viruses found"]);
+        assert!(news[0].text.starts_with("ClamAV found viruses in 150 files."));
+        assert_eq!(virus_alerts(&found, |_| true, &mut told, 3.0), []);
+    }
+
+    #[test]
     fn a_long_pause_proves_nothing() {
         let mut heat = Heat::default();
         let processor = [hot(Part::Cpu, "Processor", 95.0)];
@@ -1486,12 +1578,23 @@ mod tests {
         }
         let old = r#"{"full": true, "failing": false, "hot": true, "limits": {"cpu": 90, "gpu": 80, "ssd": 70}, "devices": true}"#;
         keep_whole(&file(&b.pc), old).unwrap();
-        let config = Config { full: true, failing: false, hot: true, limits: Limits { cpu: 90, gpu: 80, ssd: 70 }, devices: true, health: true };
-        assert_eq!(load(&b.pc), Config { health: false, ..config }); // from a version that didn't have it yet
+        let config = Config {
+            full: true,
+            failing: false,
+            hot: true,
+            viruses: true,
+            limits: Limits { cpu: 90, gpu: 80, ssd: 70 },
+            devices: true,
+            health: true,
+        };
+        assert_eq!(load(&b.pc), Config { viruses: false, health: false, ..config }); // these two aren't in it
         write(&b.pc, &config).unwrap();
         assert_eq!(
             fs::read_to_string(file(&b.pc)).unwrap(),
-            old.replace('}', ", \"health\": true}").replacen(", \"health\": true}", "}", 1).replace(": ", ":").replace(", ", ",")
+            old.replace(", \"limits\"", ", \"viruses\": true, \"limits\"")
+                .replace("true}", "true, \"health\": true}")
+                .replace(": ", ":")
+                .replace(", ", ",")
         );
         assert_eq!(load(&b.pc), config);
     }

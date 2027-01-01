@@ -17,7 +17,7 @@ The live output shows what the app runs, as if you had typed it in a terminal: e
 - **Copy:** drag over the text, or click twice for a word or path and three times for a line. Then press Ctrl+C, Ctrl+Shift+C or **Copy**. If nothing is selected, the button copies everything. The question below the live output can be selected too.
 - The pages show there what they look up when you open them. **Settings**, "Also show the commands with which pages look something up", turns that off.
 - An answer that the app only reads is cut after 100 lines, and says how many are left. What a step prints is never cut.
-- Passwords and access keys in addresses are left out, also in what steps print. So are answers that can hold something private, such as the clipboard, jobs of crontab, messages of the system log (they say who signed in, and from where) and settings of software sources. It says so in their place.
+- Passwords and access keys in addresses are left out, also in what steps print. So are answers that can hold something private, such as the clipboard, jobs of crontab, messages of the system log (they say who signed in, and from where), who is signed in at the moment, and settings of software sources. It says so in their place.
 - What the app does itself, such as deleting files, has no command. Then it says that.
 - The log of a run has the commands too, and what the steps printed, but not the answers that the app only read.
 - What repeats all the time, such as the graphs, isn't shown.
@@ -29,21 +29,24 @@ Pages that belong to the same task are one entry in the menu, with a button for 
 
 | In the menu | Its parts |
 |---|---|
-| Fix something | What's wrong?, Repairs, Help report, Restore points, Undo an update |
+| Fix something | What's wrong?, Repairs, Help report, Restore points, Undo an update, Secure Boot |
 | Crashes and logs | Crashes, Logs |
 | Privacy | Clean up, Clipboard, Photos |
 | Files | Big files, Duplicates, Loose ends, Containers, Developer files |
-| Apps & Sources | Installed apps, Get new apps, Software sources, Move to a new PC |
-| Protection | Security check, Virus scan, Blocked programs, Camera and mic, App permissions, Browser extensions |
+| Apps & Sources | Installed apps, Get new apps, Sandboxes, Software sources, Move to a new PC |
+| Protection | Security dashboard, Virus scan, Blocked programs, Known security holes, Firmware security, USB devices, Changed files, Audit log, System audit, Camera and mic, App permissions, Browser extensions |
+| Firewall | Firewall, Blocked addresses, Online access, Network alerts |
 | Accounts | Accounts, Leaked passwords |
 | Startup | Startup, Timers, Default apps |
-| Gaming | Games, Winetricks & Protontricks, SteamTinkerLaunch, Game saves, Leftover game data, Memory & limits |
-| Drives | Drives, At each start (fstab), RAID, Server drives (iSCSI), Write a USB stick |
+| Gaming | Games, Controllers, Performance, Winetricks & Protontricks, SteamTinkerLaunch, Game saves, Leftover game data, Memory & limits |
+| Power | Power, Sleep |
+| Drives | Drives, At each start (fstab), RAID, Server drives (iSCSI), VeraCrypt, Recover files, Write a USB stick |
 | Connections | Network, Network check, Devices & ports, Mobile modem, Bluetooth, Printers |
 | System info | System info, Kernel settings |
 | Schedule | Schedule, Profiles |
+| Backups | Backups, Encrypted backups |
 
-A part is only listed where it is of use: Containers where Docker, Podman or Distrobox is installed, for example, Get new apps where Flatpak or Snap is, and Developer files where there are some. Where only the program for a part is missing, such as for RAID, server drives, mobile modems and devices & ports, the page says which one.
+A part is only listed where it is of use: Containers where Docker, Podman or Distrobox is installed, for example, Get new apps where Flatpak or Snap is, and Developer files where there are some. Where only the program for a part is missing, such as for RAID, server drives, VeraCrypt, recover files, mobile modems and devices & ports, the page says which one. Blocked addresses, online access, network alerts, USB devices, changed files, the audit log and the system audit appear once their tool is installed, and the security dashboard can install it.
 
 **Rescan** at the top of a page reads everything again and changes nothing. The arrow in the middle of the menu's edge, or F9, folds the menu away and brings it back.
 
@@ -63,8 +66,22 @@ What it says are causes that are often behind such a trouble, not a proof. If no
 
 "Write the report" puts into one text what others need to know to help: your description, the system, the main parts of the PC and their drivers, what a quick check finds (free space, services, drivers and blocked programs), programs that crashed, errors of the system since the start, and what changed lately.
 
-- Your name, the names of the account and the PC, addresses, serial numbers, the names of your files and of your networks, and the commands that programs were started with are taken out. No program finds everything, so read the text before you share it. You can change it on the page.
+- Your name, the names of the accounts and the PC, addresses, serial numbers, the names of your files, of your networks and of your VPN services, and the commands that programs were started with are taken out. No program finds everything, so read the text before you share it. You can change it on the page.
 - The app sends it nowhere. "Copy" and "Save as a file" are the only ways out.
+
+## Secure Boot
+
+With Secure Boot, the kernels of most distributions only load drivers that are signed with a key that the PC trusts. Drivers that come with the kernel are. One that is built on your PC, such as NVIDIA's, needs a key of your own, and that key has to be registered once. Without it, the screen stays black or has a low resolution, often right after an update of the kernel.
+
+The part "Secure Boot" of the page "Fix something" is listed on PCs that start with UEFI and have the driver of NVIDIA, akmods or DKMS. It shows whether Secure Boot is on, and for each such driver, in the running and in the newest kernel, who signed it and whether this PC trusts that. The Check-up says it before a restart, when the driver for the newest kernel isn't trusted.
+
+- **Sign the NVIDIA driver…** builds it again for the running and the newest kernel, with akmods or DKMS, whichever your system uses. They sign it with the key of this PC, and make one if there is none.
+- **Register its key…** asks the PC to trust that key. You choose a password for one time. At the next start, a blue screen asks for it, and the page says what to press there. Nobody else can agree for you, and neither can the app. If you miss it, the PC starts as before, and you do it here once more.
+- **Take back the request…** ends that before the next start.
+- **What it means:** everything that is signed with this key can run as part of the kernel. If the key was made on this PC, its private half stays here, where only the administrator can read it. Whoever is administrator there can sign with it. If it is from the package that the driver came with, whoever has the private half, such as the makers of that package, can do that. The question says which of the two it is.
+- **It stays:** once you have agreed on the blue screen, the PC trusts the key until it is taken out again, also when the driver or this Linux is gone. [Remove it](#remove-it) says how.
+- The app never proposes to turn Secure Boot off.
+- It needs `mokutil`, and a PC that starts with shim, as Fedora, openSUSE, Ubuntu and Debian do. With another way to start, such as systemd-boot with keys of your own, the key has to go into the firmware. The page says so when `mokutil` is installed and it finds such a key.
 
 ## The power profile
 
@@ -100,6 +117,10 @@ The app takes over what your desktop tells to an app like this one, and follows 
 
 The shapes of buttons and boxes are the app's own on every desktop. The styles of the desktops themselves, such as Breeze, are parts of Qt and GTK, and this app is built with neither.
 
+## Tools and licenses
+
+"Tools that Tux Crew uses" in Settings lists the programs of others that the app works with, each with the page where it uses it and a link to its makers. [The same list is here](tools.md). "Licenses and bundled components" has what is inside the app itself.
+
 ## Logs
 
 The page reads what the system, its services and the kernel wrote down (`journalctl`): since the PC started, from an earlier start or the last days, only errors or everything. "Only this program" shows the messages of one program. It never asks for command lines, because those can hold passwords. If your account may not see the messages of the system, the page says so. "Save as a file" writes what the list shows. Look at it before you share it: names of files and networks can be in there.
@@ -110,8 +131,8 @@ The page reads what the system, its services and the kernel wrote down (`journal
 
 - **Clipboard** is only listed where a clipboard manager runs that lets others ask: Klipper (KDE), GPaste, CopyQ, cliphist, clipman, Xfce's Clipman and GNOME's Clipboard Indicator. What was copied is shown when you ask for it, and gets into no log.
 - **Big files** has a list and a map. On the map, the larger the area, the more space a folder or a file takes. Press a folder to look into it. Both only look.
-- **Duplicates** finds files of 1 MB or more whose content is the same to the last byte, in your home folder or in a folder that you choose. Nothing is ticked. At least one of each always stays, and what you tick goes into the Trash. Before a file goes, the app looks again whether it and the one that stays are unchanged. Hidden files, games of Steam, Windows programs in Wine, the copies of your backups and the never-touch list are left out, because copies there have a reason. On btrfs and XFS, copies can share their space, and then less becomes free.
-- **Loose ends** lists installers in Downloads (AppImage, packages, images of discs, installers for Windows), and links and menu entries that lead nowhere. What you choose goes into the Trash. An AppImage that a menu entry starts is marked as in use. A link can also lead to a drive that isn't plugged in, and the page says where it leads.
+- **Duplicates** finds files of 1 MB or more whose content is the same to the last byte, in your home folder or in a folder that you choose. Nothing is ticked. At least one of each always stays, and what you tick goes into the Trash. Before a file goes, the app looks again whether it and the one that stays are unchanged. Hidden files, games of Steam, Lutris and Heroic, Windows programs in Wine, the copies of your backups and the never-touch list are left out, because copies there have a reason. If a list of these games can't be read, the app doesn't know which files are theirs, and then it looks for nothing and says why. On btrfs and XFS, copies can share their space, and then less becomes free.
+- **Loose ends** lists installers in Downloads (AppImage, packages, images of discs, installers for Windows), and links and menu entries that lead nowhere. What you choose goes into the Trash. An AppImage that a menu entry starts is marked as in use. A link can also lead to a drive that isn't plugged in, and the page says where it leads. What a sandbox starts is marked as in use, too, and can't be thrown away as long as it does.
 - **Containers** shows what Docker, Podman and Distrobox keep: images, containers, volumes and what was left from builds. What runs or is in use can't be deleted. Images that can be downloaded again are apart from what exists only here, such as volumes with the data of a database, containers with changes inside, and images that were built on this PC. Nothing is ticked.
 - **Developer files** lists packages that build tools have downloaded (npm, pip, Cargo, Gradle, Maven, Go and others), and what they have built in the folders of your projects. Only what the tool itself can make again is offered, and in a project only where the files beside it show that a tool made it. A build folder of CMake or Meson with something in it that no build makes, such as results or a repository, isn't offered, and the page says how many there are. Source code is never listed. A project in which a tool works right now is left alone. Nothing is ticked.
 - **Photos** reads only the pictures that you add: JPEG, PNG, WebP, HEIC and AVIF. It says what each one tells, such as the place, the time and the phone. Cleaning makes a copy without that, which takes the place of the picture. The old one goes into the Trash and still tells everything until you empty it. The picture itself isn't packed again, so it loses nothing. Only a short film or extra brightness (HDR) that some phones add is lost.
@@ -126,12 +147,31 @@ Where these keep their data was tried with the real browser, a throwaway profile
 
 Not tried with the real browser, only written from source code or documentation: Vivaldi, Opera, Opera GX, Yandex, Whale, Thorium, Waterfox, Pale Moon, Basilisk, FireDragon, IceCat, Midori, Vimb, normal Chrome, and the beta and developer versions of Chrome and Brave.
 
+## The security dashboard
+
+The first part of the page Protection shows all that protects this PC in one place, sorted by what it is for: viruses, firewall and network, apps, accounts and private files, device and firmware, updates, and changes to the system.
+
+- A line is either in order, worth a look, or **not covered**: nothing on this PC looks after that. What isn't installed isn't called fine. A tool that is missing can be installed from there, where your distribution has a package for it, and you needn't have all of them. A firewall, updates, a backup and care with what you open matter most.
+- It never says that the PC is safe, because no program can know that. "Nothing found" means that these checks found nothing.
+- It reads what it can as your user. Some tools only talk to the administrator: "Show the rest, with your password…" asks them, too, and until then the line says so. The searches that take a minute or go online only start when you press "Check everything".
+- The tools do the work, and this app is a window for them. What somebody has set up in their own files stays, and what the app has written can be taken back on the same page.
+- The check-up runs the quick ones of these checks, and the page Schedule also those that go online. What needs your password is only on this page.
+
 ## Virus scan
 
 - The page runs ClamAV. Where it isn't installed, the page shows the command that installs it.
 - A scan only looks. What it finds is listed, and you decide: leave it, or move it into quarantine. That is a folder that only you can open, and the files in it lose the right to run. From there you can put a file back or delete it for good.
 - ClamAV can be wrong in both directions. Search the web for the name that it gives a file before you delete something that you know.
 - It needs its list of known viruses. "Renew the list" loads it, some hundred megabytes at the first time.
+
+### Files as they are opened
+
+"Look at files as they are opened…" lets ClamAV look at each file in the folders that you name at the moment when a program opens it. It takes ClamAV's service (`clamd`) and its program `clamonacc`, which some distributions have in a package of its own. The dashboard says which one is missing, and how to get it.
+
+- It is set up for Downloads, Desktop and Documents, unless you write in others. System folders and all of `/home` at once aren't possible, because that would slow down everything. Files larger than 50 MB, or than the limit that ClamAV's settings have, are let through without a look.
+- You choose whether a file with a virus can't be opened, or is only reported. Blocking is safer, but ClamAV can be wrong.
+- The list of viruses stays in memory for that: about 1.3 GB. If the service stops, files open as always, and nothing is looked at. The dashboard says so then.
+- "Stop looking at opened files…" takes back all that was set up for it. Only the log of what it found stays (`/var/log/tux-crew`).
 
 ### Check a download
 
@@ -154,14 +194,61 @@ SELinux (Fedora, openSUSE and their relatives) and AppArmor (Ubuntu, Debian and 
 - Exceptions made here for AppArmor are files in `/etc/apparmor.d` whose names begin with `tux-crew.`
 - What was blocked can be in the part of the system log that needs your password.
 
+## Known security holes
+
+The part "Known security holes" compares the packages on this PC with the list that the distribution keeps. It only looks.
+
+- **Fedora, Red Hat's relatives and openSUSE** list the holes for which an update is ready.
+- **Debian** (with `debsecan`) and **Arch** (with `arch-audit`) also list holes without an update. Hundreds of them are normal: most are minor or hard to use, and your distribution decides what gets an update.
+- **Ubuntu** and its relatives: what the security updates close, as far as the system knows them. The page says how old that list is.
+- **Gentoo:** its own list, through `glsa-check`.
+- Apps from Flathub and the Snap Store, AppImages and programs that you built yourself are in none of these lists.
+
+## Firmware security
+
+fwupd compares the settings of the processor, the mainboard and the kernel with what keeps an attacker out below the system, and gives a level from 0 to 5. The page shows each point, what it means, and where it can be changed: mostly in the setup of the PC that you reach with a key at its start. Many PCs for home use reach level 1 or 2, and some points can't be changed by anybody but the maker. The app changes nothing there. The texts come from fwupd, in English.
+
+## USB devices
+
+USBGuard only lets USB devices work that you have allowed. That helps against sticks that pretend to be a keyboard.
+
+- "Turn on…" allows all that is connected at that moment, for good. Plug in what you use every day first. Then it is on trial: without your "y" within half a minute, it is turned off again, in case the keyboard stopped working.
+- A new device is blocked until you allow it on the page, once or for good. For good means at the same hub or port: plugged in elsewhere, USBGuard asks again. Where a rule of yours blocks a device, or the settings of USBGuard remove new devices at once, allowing it here isn't enough, and the page says so. Something that is storage and keyboard at once is marked.
+- Blocking a keyboard, a mouse or a hub is on trial in the same way. The rule of a device that is connected can't be deleted, because it would be blocked at the next start.
+- Turning it off lets every device work again and keeps the rules.
+- If you have only one keyboard and it breaks, a new one is blocked, too. Keep a second one that is allowed, or a way to sign in from another computer.
+
+## Changed files
+
+AIDE remembers what the programs and settings of the system look like, and says later which ones are different.
+
+- "Remember the files…" takes several minutes and counts all that is there as right. So do it when you trust the PC, best right after installing it.
+- A check names what is different, and the page asks the package manager which of it came with an update. What nobody can explain is worth a look. What is different after an update is normal.
+- "All of it is right…" accepts exactly the files as the check saw them, not what changed afterwards.
+- The report can only be read by the administrator, and the app keeps it in `/var/lib/tux-crew`.
+- Somebody who already is the administrator of your PC can also change what AIDE knows. It is a smoke detector, and no lock.
+
+## Audit log
+
+The kernel can write down who changes important files, and the system who signs in. The page shows the last seven days: sign-ins and wrong passwords, changes to accounts, admin rights, sign-in, what starts by itself, and to files and folders that you choose.
+
+- Each of these groups has a button "Watch it…", and "Watch a file…" and "Watch a folder…" add your own. They go into one file, `/etc/audit/rules.d/tux-crew.rules`. Rules from somebody else are only shown. Where somebody has written `/etc/audit/audit.rules` by hand, the app changes nothing, because that file would be written anew.
+- Files whose path has a space can't be watched. Neither can places where something changes all the time.
+- On Fedora, a rule of the system switches the audit off for all programs (`-a task,never`). The app takes it out of force when you let something be watched, and says so in the live output. Programs that run already are only watched after the next start.
+- The log stays on this PC. Only the administrator can read it, so the page asks for your password.
+
+## System audit
+
+Lynis goes through the settings of the system, which takes about a minute, and gives hints and a number of points. It changes nothing. A desktop PC never gets all points, because many hints are for servers. "Leave it out…" is for hints that don't fit: it only takes the test out of the next audits (`/etc/lynis/custom.prf`). An audit that is stopped leaves no results behind, so the page then says that there are none. Lynis asks online whether there is a newer version of itself.
+
 ## Firewall
 
 The page finds out which firewall is in charge, `firewalld`, `ufw`, `nftables` or `iptables`, and has the controls that this one offers. Only one is shown: with firewalld at work, which is how Fedora and openSUSE come, it is firewalld, even if iptables is installed as well. The page doesn't turn one on while another one is at work, and neither does the list of services under Task Manager. When the firewall is off and rules of nftables keep things out all the same, it names them as soon as it may read them with your password, and nothing is turned on on top of them before you have seen that. Rules of iptables from a script are only shown if nftables has rules in the same tables, because iptables can't show those.
 
 - **All of them:** let something in or block it, by port, program or address, coming in or going out. Remove a rule, turn the firewall on or off, and see which programs wait for others. Whether another computer gets through to one of them is up to the rules. Ports that Docker or Podman opens for a container as the administrator are an exception: they don't go past the rules for what comes in, so a rule here doesn't close them. Give the container a port of only this PC (`-p 127.0.0.1:8080:80`) if nobody else should reach it.
-- **firewalld:** zones too, with the network cards, networks and services in them, ports that are passed on, and what counts only until the next start. A limit, such as 6 times in a minute, takes the place of the rules in the same zone that let it in without one, whether they name the service or its ports. If such a rule lets in more than that, or more addresses, the page asks you to remove it first.
+- **firewalld:** zones too, with the network cards, networks and services in them, ports that are passed on, and what counts only until the next start. A limit, such as 6 times in a minute, takes the place of the rules in the same zone that let it in without one, whether they name the service or its ports. If such a rule lets in more than that, or more addresses, the page asks you to remove it first. What a rule with a priority of its own lets in before all others can't be blocked here, and the page names that rule.
 - **ufw:** what happens to all that no rule is about, and the log. The first rule that fits is the one that counts. So what you block goes in front of all other rules, and what you let in goes in front of a rule that would already decide about it. The rules can only be read with your password.
-- **nftables:** rules in the table that its start file makes (`/etc/nftables.conf`, on Fedora `/etc/sysconfig/nftables.conf`). Tables of firewalld, ufw, Docker, virtual machines and other programs are only shown, because their owner would write them again. The new rules are checked and shown before the question. Then they are on trial: unless you confirm them within 30 seconds, the old ones come back by themselves. Copies of the earlier rules are kept in `/var/lib/tux-crew/nftables`, and you can go back to them. A table of yours that iptables or another program uses, too, is left as it is at work, and the page says so. The file is loaded before the network is there: the page warns you when a rule names a network card in a way that only works while the card is there (`iif`, `oif`), and doesn't write a rule into the file that only has the number of a card.
+- **nftables:** rules in the table that its start file makes (`/etc/nftables.conf`, on Fedora `/etc/sysconfig/nftables.conf`). Tables of firewalld, ufw, Docker, virtual machines and other programs are only shown, because their owner would write them again. The new rules are checked and shown before the question. Then they are on trial: unless you confirm them within 30 seconds, the old ones come back by themselves. Copies of the earlier rules are kept in `/var/lib/tux-crew/nftables`, and you can go back to them. A table of yours that iptables or another program uses, too, is left as it is at work, and the page says so. The file is loaded before the network is there: the page warns you when a rule names a network card in a way that only works while the card is there (`iif`, `oif`), and doesn't write a rule into the file that only has the number of a card. Where several chains of yours look at the same packets, each of them has a say: what one lets in can still be blocked by another. The page names the others when you block all that no rule is about.
 - **iptables:** your own rules for IPv4 and IPv6 in one list, in every table. A change is shown first and is on trial for 30 seconds, as with nftables. It works with both kinds of iptables, the one on top of nftables and the old one.
   - Rules and chains that Docker, libvirt, fail2ban, Tailscale and others have made there are only shown. A change leaves them as they are, and they are never written into a file, because these programs make them anew by themselves. The chain `DOCKER-USER` is an exception: Docker makes it for your own rules, so they can be changed and are kept.
   - Rules of iptables are gone after the next start unless something loads them. The page uses the files that your system loads: `/etc/iptables/iptables.rules` and `ip6tables.rules` on Arch and its relatives, `/etc/sysconfig/iptables` and `ip6tables` on Fedora and its relatives (package `iptables-services`), `/etc/iptables/rules.v4` and `rules.v6` on Debian, Ubuntu and their relatives (package `iptables-persistent`). Without such a service, as on openSUSE, the page says so, and rules count until the next start.
@@ -172,6 +259,36 @@ The page finds out which firewall is in charge, `firewalld`, `ufw`, `nftables` o
 With nftables and iptables, three things are done for you, and the list before the question shows them. If you block all that no rule is about, the rules without which hardly anything works come with it: for answers to this PC, for programs on this PC that talk to each other, and for what IPv6 needs. If other rules are at work than the ones in the file, the file gets those, too. And when you turn the firewall off, a copy of the rules at work is kept if they aren't in the file.
 
 If you are signed in from another computer, a wrong rule can lock you out. With firewalld and ufw, a change counts at once and has no trial. With nftables and iptables there is one, but the connection you have goes on even if the new rules don't let another one in. So open a second one before you say yes. The page tells you when somebody is signed in from another computer.
+
+### Blocked addresses
+
+fail2ban and CrowdSec read the logs of the PC and block addresses that try to get in, mostly with wrong passwords. They only help where something on this PC can be reached from outside, such as SSH. The part "Blocked addresses" shows whichever of the two is there, or both.
+
+- See who is blocked and why, let an address in again, block one yourself, or never block one. This PC, its router, its DNS servers and the address from which somebody is signed in can't be blocked by hand.
+- For fail2ban, choose what it watches, and after how many tries and for how long it blocks. That goes into one file of this app, `/etc/fail2ban/jail.d/zz-tux-crew.local`, and "Back to the usual settings…" removes what was chosen there, for one rule at a time.
+- CrowdSec only decides. What carries it out is another program, a bouncer such as `crowdsec-firewall-bouncer`, and the page says so when there is none. CrowdSec also sends what it sees to its makers and gets their list of attackers. That is how it works, and this app neither turns that on nor off.
+- For a web server there are other bouncers. They only block what comes to that server, and the page says so.
+- Both write their own rules next to those of your firewall. The page Firewall leaves them alone.
+- **fail2ban with firewalld:** there, fail2ban can write its blocks into the rules of firewalld. Those only count for now, so the page marks them and never makes them permanent. When firewalld loads its rules again, they would be gone, so the app lets fail2ban write them again. On some distributions, fail2ban stops together with firewalld: the question says so, and it is started again with it. If the blocks go into a zone that no network card uses, they keep nobody out, and the page and the dashboard say that.
+
+### Online access
+
+OpenSnitch asks before a program goes online for the first time, and keeps your answers as rules.
+
+- With "Who answers its questions…", a question appears in the live output, with a notification: which program, which address, which port. In the same place you choose whether an answer counts once, until the next start or for good. After two minutes without an answer, OpenSnitch does what its own settings say. The same counts while Tux Crew is closed.
+- OpenSnitch asks one question at a time. What else wants to go online meanwhile gets what its settings say, and asks again at the next try.
+- When the PC is too busy for OpenSnitch to look at a packet in time, OpenSnitch lets that packet through. That is its own rule, and the app can't change it.
+- Only one window can answer. If OpenSnitch's own is open, close it first.
+- Rules can be looked at, turned off, deleted and added on the page. One that forbids always wins against one that allows, so "Allow it…" turns the opposite rule off. What happens without a window can be changed there, too: "not allowed" is stricter, but can also stop updates and the clock.
+- OpenSnitch goes by the path of a program. A script belongs to the program that runs it, such as `/usr/bin/python3`, and the page says so.
+
+### Network alerts
+
+Suricata compares the traffic of a network card with the patterns of known attacks. The app only sets it up to report. Where somebody has put it between the network and the PC, so that it can block, the page says that.
+
+- It needs rules. "Renew the rules" fetches the free ones of Emerging Threats with `suricata-update`, or those that somebody has set up. With all of them, Suricata takes about 500 MB of memory.
+- Most alerts on a PC at home are harmless. Look at who talks to whom. "Don't report it any more…" leaves out one kind of alert, for all or for one address (`threshold.config`), and can be taken back.
+- What is encrypted, and that is most of it, can't be looked into. Suricata then only sees who talks to whom.
 
 ## Accounts
 
@@ -196,15 +313,22 @@ The extensions of all browsers built on Chromium or Firefox, in every profile: w
 ## Task Manager
 
 - Programs are listed the way the system groups them: an app or service with all its processes. Open a line to see the single ones. Apps and games have their real names, those of Steam too, which the app reads from Steam's own files on this PC. Their icons stand in front.
-- **Close** asks a program to close. **Force stop** ends it at once, and unsaved work in it is lost. For a service, Stop ends it the way it was made to end, and Force stop ends all its processes at once. **Restart** does a real restart for services. A program is closed and started again with the same command, or an AppImage from its file and without the options that it had, so windows, tabs and unsaved work may not come back. A program in a terminal, and another account's program that is no service, can't be restarted from here.
-- What isn't yours needs your password. Programs that hold the system or your session together can't be stopped from here, such as systemd, D-Bus and the login screen. For the desktop, the network and package managers there is a warning first.
-- The list and the graphs are read twice a second, only while the page is visible. The box next to the graphs changes that, from four times a second to every 2 seconds.
+- **Close** asks a program to close. **Force stop** ends it at once, and unsaved work in it is lost. For a service, Stop ends it the way it was made to end, and Force stop ends all its processes at once. **Restart** does a real restart for services. A program is closed and started again with the same command, so windows, tabs and unsaved work may not come back. An AppImage, a Flatpak and a Snap app are started without the options or files that they were started with. A program in a terminal, and another account's program that is no service, can't be restarted from here.
+- What isn't yours needs your password. Programs that hold the system or your session together can't be stopped from here, such as systemd, D-Bus and the login screen. For the desktop, the network, and whatever installs packages or firmware there is a warning first, because something can be cut off half way.
+- The list and the graphs are read twice a second, only while the page is visible. The box below the graphs, at the end of the line with the search, changes that, from four times a second to every 2 seconds.
 - The memory graph shows what is in use and, fainter, what programs have reserved (allocated).
 - The swap graph shows how much swap space is in use and, fainter, how much there is (allocated): files, parts of drives, and memory that is used compressed (zram). Its own page has each of them. Without swap space, it says so.
 - Press a graph to see everything about that part. **Each thread** splits the processor's graph. **All graphs** goes back.
 - Each kind of graph has its color: blue for the processor, orange for memory, red for the graphics card, green for drives, purple for the network and yellow for swap space.
 - Graphics cards: NVIDIA with the maker's driver (asked directly, `nvidia-smi` isn't needed), AMD and Intel. A value that a driver doesn't give is left out, never guessed. A card that is turned off to save power isn't asked, because that would wake it up. One that could turn itself off and has nothing to do is asked only every 30 seconds.
-- **GPU** in the list is what the driver says about each program. For AMD and Intel cards the system shows this for your own programs only. The graph then says so where it depends on it. **Disk** is shown for your own programs only, because the system hides it for others. The processor's power needs your password once, on the page System info. Network use of single programs isn't shown: it would need a tool that listens to the traffic as root.
+- **GPU** in the list is what the driver says about each program. For AMD and Intel cards the system shows this for your own programs only. The graph then says so where it depends on it. **Disk** is shown for your own programs only, because the system hides it for others. The processor's power needs your password once, on the page System info.
+
+**Network use…** also shows what each program sends and receives. Linux itself only counts that for a whole network card, so the part that runs as the administrator counts the packets, and it needs your password for that.
+
+- It looks at how long a packet is and at its two ends, not at what is in it. Who the other end is never leaves the admin helper: the page only gets numbers. Nothing is stored.
+- "Of no program here" is what can't be put down to one: containers, virtual machines, a VPN such as WireGuard, and programs that were gone again within a quarter of a second.
+- What programs on this PC send to each other isn't counted. With a VPN, the same data can count twice: for the program, and for the VPN that carries them.
+- The numbers are read as long as the list of programs is visible and no step runs. When nobody reads them for half a minute, because of a long step, the view Services or another page, the counting ends, and the sums begin again.
 
 ## System info
 
@@ -222,7 +346,7 @@ These pages only read, also the one about the security chip (TPM). "Save as text
 
 Everything that `sysctl` can show: what the kernel does with memory, files, the network and protection. The page says what a setting has now, which file sets it, and what it was before it was changed here.
 
-- **Change…** tries the new value out first, except for the four settings under [Memory & limits](#memory--limits). Unless you confirm it within 30 seconds, the old one comes back by itself. "At each start" also writes it into `/etc/sysctl.d/99-tux-crew.conf`, a file that has only the settings from here. No other file is changed.
+- **Change…** tries the new value out first, except for the four settings under [Memory & limits](#memory--limits). Unless you confirm it within 30 seconds, the old one comes back by itself. "At each start" also writes it into `/etc/sysctl.d/99-tux-crew.conf`, a file that has only the settings from here. No other file is changed. Settings of a part of the kernel that is only loaded later, such as those of the firewall and of bridges, may not be there yet at that moment, and the question says so.
 - **Put back…** takes the setting out of that file and gives the kernel the value from before.
 - A value that protects the PC less than now gets a warning. So does one that the kernel doesn't take back before the next start.
 - Some settings can't be changed here: those that the kernel only shows, those that aren't a value but do something at once, such as emptying a cache or deleting the counters, and those that decide which program the kernel starts by itself. The question that comes with a change can't know what each of the more than thousand settings does. Only change what you know, or what a guide that you trust asks for.
@@ -237,7 +361,7 @@ Which app opens web links, email links, pictures, music, videos, PDF files, docu
 
 ## Gaming
 
-The installed games of Steam, with their launch options and what they run with: the version for Linux, a compatibility tool that you chose, such as a version of Proton, or what Steam decides. Games that you added to Steam by hand are in the list too. It works with Steam from your distribution, as a Flatpak and as a Snap. With several of these, or with several accounts, a choice at the top says which one the page is about, and it begins with the one that was used last. Launch options belong to an account, the compatibility tool counts for all of them. Where Steam isn't there, but Lutris, Heroic or Bottles is, the page has only the [tools to download](#compatibility-tools).
+The installed games of Steam, with their launch options and what they run with: the version for Linux, a compatibility tool that you chose, such as a version of Proton, or what Steam decides. Games that you added to Steam by hand are in the list too. It works with Steam from your distribution, as a Flatpak and as a Snap. With several of these, or with several accounts, a choice at the top says which one the page is about, and it begins with the one that was used last. Launch options belong to an account, the compatibility tool counts for all of them. The games of [Lutris, Heroic and Bottles](#games-of-lutris-heroic-and-bottles) are on the same page.
 
 - Tick the games that you want to change, or "Tick all". While something is in the search field, "Tick all" only takes the games that fit it.
 - **Launch options…** replaces what the ticked games have, adds to it, or removes it. What you type goes into Steam as it is, with one exception: where only settings and helpers are given that belong before the game, such as `gamemoderun`, the `%command%` that stands for the game is added. "Add" keeps what a game has: a setting that is there already gets the new value, and an option that is there already isn't doubled. Where an option is there several times, such as `+exec`, the new one is added. A game with a command line of its own, such as one with `;` or `&&`, is left out, and the page says so.
@@ -249,6 +373,42 @@ The installed games of Steam, with their launch options and what they run with: 
 Before anything is saved, the question names the account and the Steam that it is about, where there are several, and shows for each game what it has now and what it will have. Steam keeps these settings in memory and writes them when it closes, so an open Steam has to be closed for that. The app does it in the way that Steam has for it, and opens it again afterwards. While a game runs, nothing is changed.
 
 Only the few lines that need it are changed in Steam's files, and a file that has something unknown in it is left alone. The file as it was before stays beside it, with the ending `.before-tux-crew`. "Undo the last change…" gives the games back what they had, up to 20 changes back. Changes to a Steam or an account that is gone are passed over. What you changed in Steam since then stays.
+
+### Games of Lutris, Heroic and Bottles
+
+Where one of these programs is installed as well, or instead of Steam, "Games of" at the top of the page chooses whose games it shows. The list says what each game starts with: the version of Wine or Proton, its own options, its variables, and what stands in front of it. Options and variables that the program gives to all games are marked as such.
+
+- **Settings of the games…** changes one of these for the ticked games: the version of Wine or Proton that they run with, the options, the variables, the program in front of them, or whether MangoHud and GameMode are on. The question shows for each game what it has now and what it will have. What the program doesn't let you choose for a game is named, and left out.
+- In Bottles, the version belongs to a bottle, so it counts for all programs in it. So do MangoHud and GameMode, unless a program has a setting of its own for them. There is no field for variables: write them into the options, before `%command%`. Programs have to be added to a bottle in Bottles first.
+- Another version of Wine or Proton can change the Windows data of a game. Most games go on with it, but a step back to an older version can fail. If the saved games matter to you, make a copy first.
+- The program has to be closed for a change, because it could write its own settings over it. The app says so and closes nothing.
+- Only the lines that need it are changed, and the file as it was before stays beside it, with the ending `.before-tux-crew`. "Undo the last change…" brings the old values back.
+- Ratings, gamescope, game saves and leftover data are there for the games of Steam only.
+
+### Controllers
+
+The game controllers that Linux knows, over a cable, a receiver or Bluetooth: the level of their batteries, and what your account may do with them.
+
+- **Try it…** shows each button and stick while you use it. Press each button once: one that answered keeps a colored edge, so what has none didn't answer. The four directions of the cross only light up while you press them. Move the sticks around their edge: the drawing shows how far they get in each direction. Nothing is stored. A running game and Steam react to it, too, so close them first.
+- **Check the sticks for drift** looks for three seconds at how far the sticks and triggers are from their resting place while nobody touches them, and says what helps. **Let it shake** tries the motors.
+- **Allow full access…** is for controllers that work, but whose light, motion sensors or touchpad Steam and games can't use. It holds for the models that are connected now, and the question names them. **Allow it…** beside "Virtual controllers" is for Steam Input, which shows games a controller that only exists as a program. That right lets every program that you start press keys and move the mouse as if you did it, so the question warns you. Both are rules in `/etc/udev/rules.d/70-tux-crew-controllers.rules`, both need your password, and both can be taken back there. Many distributions have a package with such rules for most controllers, and the page names it.
+- A controller of the Xbox kind at USB that no driver works with is listed, too, with what is known about it, and so is the wireless adapter for Xbox controllers. Others without a driver can't be seen here.
+- The page changes nothing about the assignment of buttons. Steam does that, or the game.
+
+### Performance
+
+[MangoHud](https://github.com/flightlessmango/MangoHud) shows numbers over a game, and can write down how long each frame took. Here you set that up, see the recordings, and compare two of them: before and after a change, or with two versions of Proton.
+
+1. **Set up recordings…** says how a recording starts and ends: with a combination of keys, or by itself so many seconds after the game, and how long it takes. This goes into MangoHud's own settings, `MangoHud.conf`. The question names the lines that come, and those that are replaced or taken out. All others stay. Programs from Flathub have settings and folders of their own, or use those of the system if they may see them. So there is a choice for which ones it counts, and the question says when one changes over.
+2. Turn MangoHud on for the game: with `mangohud %command%` in the launch options of Steam, or with "Settings of the games…" for the others.
+3. Play, and press the keys where the recording should begin: the left Shift key and F2, if MangoHud's settings name no others. If you chose that it starts by itself, you don't have to. The recording is in the list afterwards. Tick one to see it, or two to compare them.
+
+- Besides the frames per second on average, the page shows the slowest 1 % and 0.1 % of the frames, the hitches in each minute, how busy the processor and the graphics card were, and their temperatures. A game with a higher average can still feel worse when its slowest frames are slower, and the page says so then.
+- For a fair comparison, record the same place in the game for the same time. The version of Proton is written down with a recording where that is certain, and **Write a note…** adds what you want to remember. Notes stay on this PC.
+- If `log_interval` in MangoHud's settings is more than 0, it only writes down one frame now and then. Then the page doesn't say how slow the slowest ones were. Setting up recordings here sets it to 0, which means all frames.
+- The newest 200 recordings are listed. Older ones stay in the folder until you delete them there.
+- A file for a single game in MangoHud's folder, and `MANGOHUD_CONFIG` in the launch options, come before these settings.
+- Deleted recordings are gone for good. The summary that MangoHud writes beside one goes with it.
 
 ### gamescope
 
@@ -289,10 +449,10 @@ Only the few lines that need it are changed in Steam's files, and a file that ha
 | [NorthstarProton](https://github.com/R2NorthstarTools/NorthstarProton) | For Titanfall 2 with the mod Northstar, whose people recommend GE-Proton by now | Steam |
 | [Steam-Play-None](https://github.com/Scrumplex/Steam-Play-None) | Runs a game's own version for Linux as it is | Steam |
 | [Wine-GE](https://github.com/GloriousEggroll/wine-ge-custom) | Wine with fixes for games. It has ended, GE-Proton does that job now | Lutris, Heroic, Bottles |
-| [Lutris-Wine](https://github.com/lutris/wine) | The Wine that Lutris came with for years | Lutris, Heroic, Bottles |
-| [Kron4ek's Wine-Builds](https://github.com/Kron4ek/Wine-Builds) | Wine without changes, for every distro | Lutris, Heroic, Bottles |
+| [Lutris-Wine](https://github.com/lutris/wine) | The Wine that Lutris came with for years. There are no new versions | Lutris, Heroic, Bottles |
+| [Kron4ek's Vanilla Wine-Builds](https://github.com/Kron4ek/Wine-Builds) | Wine without changes, for every distro | Lutris, Heroic, Bottles |
 | [DXVK](https://github.com/doitsujin/dxvk), [DXVK async](https://gitlab.com/Ph42oN/dxvk-gplasync) | Direct3D 8 to 11 with Vulkan. D8VK is a part of it by now. The async one is not for online games with a protection against cheats | Lutris, Bottles |
-| [VKD3D-Proton](https://github.com/HansKristian-Work/vkd3d-proton) | Direct3D 12 with Vulkan | Lutris, Bottles |
+| [VKD3D](https://github.com/HansKristian-Work/vkd3d-proton) | Direct3D 12 with Vulkan | Lutris, Bottles |
 
 - The app asks the page of the project for the newest version. The question then says how large it is, if the project tells that, where it comes from, where it goes and what it needs from your system. A version that its own makers call broken in the title is left out, and the question says so.
 - The file is compared with the checksum of the project. Some give none, and the question says that too. Then it is unpacked into the folder where the program looks for such tools. Versions that you have stay, except for the tools that only have one folder: there, a new version replaces the old one. That doesn't happen while a game runs, nor with a folder on your never-touch list.
@@ -303,7 +463,7 @@ Only the few lines that need it are changed in Steam's files, and a file that ha
 
 Some games and programs for Windows need parts of it that Proton and Wine don't have, such as Visual C++, .NET, a DLL of DirectX or the fonts of Microsoft. [Winetricks](https://github.com/Winetricks/winetricks) gets them. For games of Steam, [Protontricks](https://github.com/Matoking/protontricks) runs Winetricks with the version of Proton that the game has. This view is a window for both, and it is there with Steam or with Wine.
 
-- **Windows data of** chooses where: a game of Steam that has started with Proton at least once, the usual folder of Wine, or a folder that Winetricks has made. "Another folder…" takes any other, such as that of a game in Lutris or Heroic that runs with Wine. If it belongs to a game of Steam, Protontricks does the work. Data that a version of Proton has made for a game outside of Steam are refused, because the Wine of the system could damage them. "New…" makes a folder with a Windows of its own for a program that isn't from Steam.
+- **Windows data of** chooses where: a game of Steam that has started with Proton at least once, the usual folder of Wine, or a folder that Winetricks has made. "Another folder…" takes any other, such as that of a game in Lutris, Heroic or Bottles. If it belongs to a game of Steam, Protontricks does the work. If it belongs to a game of one of the others, Winetricks works with the version of Wine that this game has. Where that is a version of Proton, or a Wine that isn't here any more, nothing is done, because any other Wine could damage the data. Lutris and Heroic can start Winetricks themselves for such a game, and Bottles has the page "Dependencies" for it. "New…" makes a folder with a Windows of its own for a program that isn't from Steam.
 - The list has what your version of Winetricks knows, in groups: what games need most often, components, fonts, settings such as the version of Windows, and its programs and benchmarks. What Winetricks has installed there already is marked.
 - **Install…** installs what is ticked. The installers normally ask nothing, so your "y" accepts the terms of their makers. With "Show the windows of the installers", you go through them yourself. Afterwards the page looks at what is really there, and says so if something is missing.
 - Winetricks compares a file with a checksum, if it knows one. If that doesn't fit, it only says so in the output and goes on, so the app stops it at that line. The installer can have started by then. For some components it knows no checksum, and says that in the output too. A few it can't download at all: then it opens the website and the folder where the file has to go, and ends with an error.
@@ -322,7 +482,7 @@ Some games and programs for Windows need parts of it that Proton and Wine don't 
 - **Settings for** chooses a game, or SteamTinkerLaunch itself: its own settings, which count for all games.
 - A game only uses these settings when it starts with SteamTinkerLaunch. The page says whether it does. **Start it with it…** makes it the compatibility tool of a game for Windows, and puts it into the launch options of one with a version for Linux. **Start it without…** takes it away again. The question shows what changes in Steam. Protontricks can't work with a game that starts with it.
 - **Show** has what is changed most often, what isn't as usual, or all of them. The names in capitals are those that SteamTinkerLaunch uses in its files and its help. The texts of the less common ones are its own, in English.
-- **Save…** has SteamTinkerLaunch write what you changed, one command for each setting, and looks afterwards whether it did. "The same for the other games" gives the changed settings to every game that has some already.
+- **Save…** has SteamTinkerLaunch write what you changed, one command for each setting, and looks afterwards whether it did. **The same for the … other games that have settings** gives the changed settings to every game that has some already.
 - **Its own menu**, **Vortex…** and **Mod Organizer 2…** open its windows. It downloads and installs the two first if they aren't here, from their makers.
 - It can't store quotation marks, so the app doesn't take them. The key for SteamGridDB isn't shown, because every program on the PC could read it in the command that saves it. Enter that one in its own menu.
 - With the Snap of Steam it doesn't work. For a Steam from Flathub, there is an add-on.
@@ -333,8 +493,8 @@ What the games of Steam keep for you: saves and settings, with their size, the d
 
 - **Choose the folder for copies…** first, best on another drive. The app makes the folder "Tux Crew game saves" there.
 - **Back up now…** and **Back up all…** make one file for each game, a normal `.tar.gz`. A game that hasn't changed since the last copy gets no new one. The newest 5 stay, and of the older ones the last of each month, for 12 months.
-- **Bring saves back…** puts the files in place as they were on the day that you choose. Before the question you see which files are replaced and which are made anew. What is there now is copied first, and files that aren't in the copy stay. A file only goes where this game keeps its saves: anything else in the copy is left out, and the page says so. On another PC, install the game and start it once before.
-- No list says which file is a save. So the copy has everything from the folders for the user's files, without caches and logs. A game with more than 1 GB there is only copied when you choose it yourself, because that is often mods. One with more than 50,000 files can't be copied here.
+- **Bring saves back…** puts the files in place as they were on the day that you choose. Before the question you see which files are replaced and which are made anew. What is there now is copied first, and files that aren't in the copy stay. Games that share one folder of Windows data are named before the question, because their saves go back as well. A file only goes where this game keeps its saves: anything else in the copy is left out, and the page says so. On another PC, install the game and start it once before.
+- No list says which file is a save. So the copy has everything from the folders for the user's files, without caches and logs. A game with more than 1 GB there is only copied when you choose it yourself, because that is often mods. One with more than 50,000 files can't be copied here. Where the folder of the user in the Windows data is a link to another place, what is there isn't copied, and the page says so. Wine makes folders such as Documents links to your own ones. There, only a folder with the name of the game is copied.
 - The page Schedule can make the copies by itself, once the folder is chosen.
 
 ### Leftover game data
@@ -358,6 +518,17 @@ Four settings of the kernel that games and their launchers can profit from. They
 - **What keeps the PC awake**, and which program says why.
 - **powertop**, if it is installed, measures for ten seconds what uses power. The settings that it proposes are only shown.
 
+### Sleep
+
+The last 12 times that the PC slept in the last 30 days, for how long, what woke it, and why it couldn't sleep or didn't come back, as far as the log of the system says so. If your account may not read that log, the page says it.
+
+- **What woke it** is known for the last time since the start of the PC only, and not each device leaves a note. Where it isn't certain, the page says what is likely, or that it isn't known.
+- **What can wake the PC** lists the devices at USB and PCI that may do that, such as a keyboard or mouse with a cable or receiver, the network card and the controllers of USB. The lid, the built-in keyboard and the charger of a laptop aren't in it, and can't be changed here. **Keep it from waking the PC…** and **Let it wake the PC…** change that with a rule in `/etc/udev/rules.d/70-tux-crew-wake.rules`, which holds after each start, and can be taken back there. For something at USB, it holds for all devices of that model. What is connected to a device that you keep from it, such as a keyboard at a USB controller, can't wake the PC any more either. The power button always can. **Take it back…** removes the rules for devices that aren't connected any more.
+- **Wakes the PC at a set time** shows the timers of the system that may do that. If there are none, it says whether a program has set the clock of the mainboard.
+- **How this PC sleeps:** deeply (S3) or lightly (s2idle), and what that means. This is only shown.
+- **NVIDIA:** depending on how it is set up, the driver of NVIDIA needs three services of its own to sleep and wake up in order. Where it counts on them and they are off, the page offers to turn them on. Everywhere else, they don't matter.
+- The page never sends the PC to sleep.
+
 ## Drives
 
 Mounting, unmounting, unlocking and safe removal go through `udisks2`, the service that your file manager uses too. What the system itself needs can't be taken away, erased or encrypted. LVM is only shown.
@@ -380,7 +551,7 @@ For a drive that fails: `ddrescue` copies what can still be read into a file on 
 
 - It can take days. You can stop it at any time: start the same copy again, and it goes on there. A map in `/var/lib/tux-crew/rescue` remembers where it was. Only a copy of a drive without a serial number, or onto one, has to begin again, and the question says so.
 - A copy into a file is an image of the whole drive. It needs as much space as the drive has, and goes to a drive that isn't formatted with FAT.
-- After a copy onto another drive, both have the same ids. Take the failing one out before the next start of the PC.
+- After a copy onto another drive, both have the same ids. Take the failing one out before the next start of the PC. Don't open the copy before it is complete.
 - If files on it are worth a lot of money to you, don't try at home: each hour that a broken drive runs can make it worse, and there are firms for that.
 
 ### At each start (fstab)
@@ -390,6 +561,7 @@ What is mounted when the PC starts, from the files `fstab` and `crypttab`.
 - **Add a drive…** mounts one in a folder of its own at each start, below `/mnt`, `/media` or `/srv`. "Mount at each start…" on the page Drives leads there with the drive filled in.
 - The lines of the system are only shown: a mistake in one of them can keep the PC from starting. Lines for other drives, also your own ones, can be changed, turned off and taken out. A line with a password in it can be turned off and taken out here, and is only changed by hand.
 - Each new line has the option `nofail`, so that the PC also starts when the drive isn't there.
+- A line for a place below a folder that isn't root's alone can be turned off and taken out here, but only be turned on again by hand.
 - The file is checked before it is saved, and the line is tried out right away. If it doesn't work, the file is again as it was. The earlier versions are kept in `/var/lib/tux-crew/fstab`.
 - `crypttab` is only shown, if your account may read it. On many systems only the administrator can, and then the page says that its lines are missing.
 
@@ -413,6 +585,39 @@ Drives that a server or a NAS lends to this PC over the network. For the PC, the
 - To mount one at each start, add it under "At each start". Its line gets the option `_netdev`, so that the PC waits for the network first.
 - It needs `iscsiadm` (package `open-iscsi`, on Fedora `iscsi-initiator-utils`).
 
+### VeraCrypt
+
+A window for the command line version of VeraCrypt. A volume is a file, or a whole drive, that is encrypted and opens like a drive once you type its password. VeraCrypt on Windows and macOS opens the same volumes, if they have the file system FAT or exFAT.
+
+Nearly only Arch and its relatives have VeraCrypt in their own sources, because of its license. Its makers have packages for many other systems on [their website](https://veracrypt.io/en/Downloads.html). The one with "console" in its name is enough here. The app neither contains nor downloads it.
+
+- **Open a volume…** asks for the password, and for the PIM and the keyfiles if it has some. Its files are then in a folder that the list names, such as `/media/veracrypt1`. This step needs the administrator, and so does everything with a volume on a drive.
+- **New volume…** makes one in a new file, which never replaces another one, or on a drive. **Everything on that drive is erased.** You are asked twice, and the drive that the system runs from is never offered.
+- **A hidden volume** lies in the free space of another one and has its own password: the one you type decides which of the two opens, and nobody can tell from the outside that there are two. What you write into the outer one later can destroy the hidden one, unless you open it with "Protect the hidden volume in it".
+- **Change a password…** also changes the PIM, the keyfiles and the hash. **Header…** saves the small part at the beginning that the password opens, or brings it back after damage. An old copy opens with the old password, so delete it when you change that.
+- **New keyfile…** makes a file with random content that a volume can ask for, beside its password. If it is lost or changes, whatever it opens stays shut for good.
+- **Close…** works once no program uses the files any more. An open volume stays open when the app is closed.
+- Passwords, PIMs and the names of keyfiles reach VeraCrypt over a pipe. They are in no command, log or history, and the app doesn't keep them. Nor does it note which volumes you have.
+- A drive with a volume looks like an empty one: VeraCrypt leaves no sign on it. The list of drives to open therefore has those without anything known on them.
+- Volumes from the time of TrueCrypt don't open with VeraCrypt 1.26 and newer, and whole systems that are encrypted with it can't be opened here.
+
+### Recover files
+
+[PhotoRec](https://www.cgsecurity.org/wiki/PhotoRec) finds files that were deleted, and [TestDisk](https://www.cgsecurity.org/wiki/TestDisk) finds partitions that are gone. This view is a window for both.
+
+**Stop using the drive first.** Everything new on it can go over what was deleted. And look into the Trash, your backups and restore points before: there, files still have their names.
+
+- **Recover deleted files…** reads a drive, a partition or an image, and looks for what files of the chosen kinds begin with. Such files have no names and no folders any more. Files that were in several pieces on the drive come back damaged or not at all.
+- What is found goes into a new folder, in a place that you choose. **It can't be on the drive that is searched**, also not through a link or an encrypted part of it, and the admin helper looks at that once more by itself. The search ends before that place is full.
+- The page says how good the chances are. On an SSD they are small: the system tells it what was deleted, and it soon empties these places. What btrfs has compressed can't be found this way, and an encrypted drive has to be unlocked first.
+- **Recover from an image…** does the same with a file that has all of a drive in it, such as the one that [Rescue its data](#rescue-its-data) makes. For a drive that is failing, that is the better way.
+- **Look for lost partitions…** changes nothing. The quick search looks at the usual places, the deep one reads all of the drive. What is found and isn't in the table of the drive is listed.
+- **Put it back…** writes a line for that partition into the table again, after a warning and a question. Nothing in the partition is changed. The table from before is saved first in `/var/lib/tux-crew/tables`: as a text, or as an image of the start and the end of the drive where the table can't be read any more. If the second copy of the table at the end of the drive still has the partition, all partitions of that copy come back.
+- Partitions within an extended one, and those at a place that belongs to another partition now, are only named. TestDisk can put them back by hand, in a terminal. The drive that the system runs from isn't changed.
+- Both programs get only the right to read the drive, and run with your rights and not as the administrator.
+- A search for files can be stopped, and what was found until then stays. A search for partitions has to run to its end: when it is stopped, there is no result.
+- What a search for partitions found stands on the page until you close the app.
+
 ## Write a USB stick
 
 Writes the image of a system, a file that ends with `.iso` or `.img`, to a USB stick or a memory card, so that a PC can start from it.
@@ -428,7 +633,7 @@ The app writes the image as it is. That is right for nearly every Linux system. 
 ## Network
 
 - It needs NetworkManager, which most desktops use.
-- **Encrypted DNS** hides the names that this PC looks up from your provider and the network. The service that looks them up sees them instead. You choose one from the list or your own. It needs `systemd-resolved`. If no name can be looked up after the change, the old setting comes back by itself. A connection that isn't in use can't be tried, and the page says so.
+- **Encrypted DNS** hides the names that this PC looks up from your provider and the network. The service that looks them up sees them instead. You choose one from the list or your own. It needs `systemd-resolved`. If no name can be looked up over this connection after the change, the old setting comes back by itself. A connection that isn't in use can't be tried, and the page says so.
 - **A made-up Wi-Fi address** keeps places from recognising this PC. Networks that only let known devices in then shut it out.
 - **VPN** files of WireGuard and OpenVPN can be added. They are only used when you connect them.
 - Networks that want a name or a certificate, as in companies and universities, have to be connected once in the settings of your desktop.
@@ -452,7 +657,7 @@ The internet and text messages over a modem with a SIM, built in or as a USB sti
 
 It follows the way out step by step and says at which one it ends: this PC and its cable or Wi-Fi, the router, the internet behind it, the names (DNS), and web pages. It changes nothing. It asks your router, the public DNS servers 1.1.1.1 (Cloudflare) and 9.9.9.9 (Quad9), Cloudflare also at its IPv6 address where the PC has one, looks at the first steps of the way there (`tracepath`), looks up `github.com`, and opens a small test page of GNOME (`nmcheck.gnome.org`) to notice networks that want you to sign in. Those see your network address, like any website.
 
-A router that doesn't answer to a ping isn't broken. The page says so and goes on.
+A router that doesn't answer to a ping isn't broken. The page says so and goes on. Where your session goes online through a proxy, the page says that it can't look through it.
 
 ## Devices & ports
 
@@ -505,6 +710,26 @@ Finds Flatpak and Snap apps that you don't have yet, and installs them. Write a 
 - **Flathub** is the largest source for Flatpak apps. If it isn't one of yours, the page offers to add it, after a question.
 - Packages of your distribution aren't in the list. The app store of your desktop has those.
 
+## Sandboxes
+
+What you download and start yourself can read and delete all that you can: your pictures, the passwords in your browser, your keys. In a sandbox it can't. The part "Sandboxes" starts an AppImage, a program or a script with Bubblewrap (package `bubblewrap`).
+
+- The program sees the programs of the system, which it can't change, and a home folder of its own, which is empty at first. It doesn't see your files, other programs that run, or what is on the drives. It can find out the name of your account, where the folders are that you share with it, and which drives the PC has.
+- You choose for each one what it may reach: windows, the network, sound, the graphics card, the other files in its folder (not for an AppImage, which has all it needs in itself), and folders that it may read or change. These lie at `/shared` inside. If such a folder becomes a link to another place later, the program doesn't start until you have allowed that place.
+- "Keep what it saves": its home folder stays for the next time. Otherwise it forgets everything when it ends.
+- The sandbox can go into the app menu, and then starts from there. "Start and listen" shows what the program prints, which helps when it doesn't open.
+- An AppImage is unpacked for that, in a sandbox as well, and then takes up two to three times its size as well.
+
+What you should know:
+
+- It makes it much harder for a bad program to do harm, but it is no guarantee. A hole in the kernel can be a way out. Don't start something on purpose that you know is a virus.
+- **Windows:** with Wayland, programs can't see what you type in others. On Sway, Hyprland and similar desktops, they can still take pictures of the screen and read the clipboard. With X11, each program can see what you type in all others and take pictures of the screen, also out of the sandbox. So choose X11 only if a program doesn't open without it.
+- **Online** means everything on the network: the internet, other devices at home, and what listens on this PC itself. The screen of X11 and some programs of the desktop listen there, too. From Linux 6.12 on, the app keeps those from the program. With an older kernel it can't, and then the page says so.
+- **Sound** includes the microphone, and what other programs play, such as the other side of a call. The sound service takes many commands, so only allow it for a program that you trust a little. **The graphics card** also shows the program what is built into your PC.
+- It can't use cameras, controllers, notifications, the trash or the file picker of the desktop. Some programs don't work without them, and programs with a sandbox of their own, such as browsers, often don't start in another one.
+- Apps from Flathub and the Snap Store have a sandbox already, see "App permissions". On systems without all that Snap needs for it, such as Fedora, Arch and openSUSE, a Snap app still reaches some of what you take from it. The page says so there.
+- On Ubuntu 24.04 and newer, the system itself stops Bubblewrap unless a rule of AppArmor allows it. The page then shows the commands for that.
+
 ## Software sources
 
 Where the package manager and Flatpak get programs and updates from, who runs each source, whether its packages are checked and whether the way to it is encrypted. You can turn most sources off and on, but not on Arch and its relatives, and not those of the distribution itself. What you installed from one stays, but gets no more updates while it is off.
@@ -527,7 +752,7 @@ For another PC, or after a fresh installation: a file with the names of your app
 
 - **A folder**: nothing in it is deleted. A cache or something in the Trash that has such a folder inside stays as a whole.
 - **A browser**: it disappears from the page Privacy, and nothing else deletes its files.
-- **An app**: its settings and data in your home folder stay. No step removes its package. If a cleanup of packages would take one along, that step does nothing and says so.
+- **An app**: its settings and data in your home folder stay. No step removes its package. If the app is there twice, such as from a package and from Flathub, both are protected. If a cleanup of packages would take one along, that step does nothing and says so.
 - It holds for every step of this app, scheduled runs included, and the part that runs as root checks it by itself. Admin steps that run without asking use the list as it was when you saved the schedule: after a change, save the schedule again. The page reminds you.
 - If the list can't be read, the app deletes nothing at all until you start a new one.
 - System updates still bring new versions of listed apps, and can replace a package with its successor. Other programs don't know about the list.
@@ -571,7 +796,7 @@ Choose a restore point and press "Go back to it…", and it becomes the system t
 
 ## Backups
 
-- A backup is a folder that is copied somewhere else as normal files, under its own name: to another drive (rsync), to another computer through SSH (rsync), or to a cloud storage that rclone knows. Nothing is packed, so you get at your files without this app. The copy isn't encrypted by this app.
+- A backup is a folder that is copied somewhere else as normal files, under its own name: to another drive (rsync), to another computer through SSH (rsync), or to a cloud storage that rclone knows. Nothing is packed, so you get at your files without this app. The copy isn't encrypted: for that, see [Encrypted backups](#encrypted-backups).
 - **What you change or delete** can be kept: then the old files go into a folder beside the copy, one for each run ("Documents, older versions"). Or deleted files stay in the copy, or the copy is made exactly like the folder.
 - Before the first run and whenever you like, "What would change?" compares both without changing anything.
 - When a run would take away more than half of a backup, the question says so. The same if files with the same names are there already that this app didn't put there. A scheduled run leaves that backup alone and waits for you. For an exact copy, no more files are deleted there than the question said: if more are gone by then, some stay until the next run.
@@ -582,6 +807,28 @@ Choose a restore point and press "Go back to it…", and it becomes the system t
 - Another computer has to let you in with an SSH key. Cloud storages are set up with `rclone config` in a terminal. This app never sees their passwords.
 - The page Schedule can make all backups by itself. A scheduled run stops a backup after 12 hours, and the next run goes on from there, so start a first big one by hand.
 
+### Encrypted backups
+
+The part "Encrypted backups" on the same page lets restic do the work. Nobody can read such a backup without its password: neither who finds the drive, nor who runs the cloud storage.
+
+- **Without the password, nobody can open the backup again. Not you, and not this app.** Write it down and keep it somewhere else than on this PC.
+- A backup can go to a folder on another drive, to another computer through SSH, or to a cloud storage that rclone knows. Several folders can go into one. The places of normal backups can't be used, and the other way round.
+- Each run keeps a version. Only what is new takes up space. You choose which versions stay: one for each day of a week, each week of a month and each month of a year, or all of the last 30 days, or the last five, or all of them. Once a week, a run frees the space of the others. As long as a folder, a drive that is mounted in one, or a single file can't be read, all old versions stay: they can be the last ones that have it. The same when the backup is on your never-touch list.
+- **"Can it be restored?…"** tries it out. It looks through the lists of the backup, brings some of your files back into a temporary folder and compares them with those on the PC. "Read every byte of it" also finds parts that are damaged on the drive. That takes as long as the first backup did, and a cloud storage sends all of it. Files that have changed since then are counted, and not taken for a fault. The list shows when the last trial was, and how it ended. If the drive goes away in the middle, nothing is noted.
+- **Bringing files back:** choose a version, and all of it or one file or folder. It goes into a new folder, so nothing is overwritten. "Find a file…" looks through all versions. It finds names, parts of names and whole paths, and doesn't write them into the history or a log. Both also work when the drive is full or write-protected.
+- The password is asked for when you need it, and is known to the app until you close it. One that is remembered stays remembered even if it is refused once, because restic says the same when another drive is connected at that place. For the schedule, it has to be kept on this PC: in `~/.config/tux-crew/backup-passwords.json`, readable only by you. Who can read your files can then also read the password, but those are your files anyway. This file is in none of your backups, so write the passwords down.
+- A backup can't protect itself from a program that deletes it. Take the drive off the PC after a run, or keep a second backup somewhere else.
+- It is a normal backup of restic, which also opens without this app. restic wants to have the place in its own way, and the page shows that for a computer and a cloud when you choose the line:
+
+```bash
+restic -r "/run/media/me/USB/Encrypted backup" snapshots        # a drive. The quotes matter: there is a space in the name
+restic -r sftp:me@nas:encrypted-backup snapshots                # another computer
+restic -r rclone:mycloud:encrypted-backup snapshots             # a cloud storage
+restic -r "…" restore 1a2b3c4d --target ~/back                  # one of the versions that "snapshots" has listed, by its number
+```
+
+With `latest` instead of a number, you get the newest version at that place. If several backups go there, that is only one of them: look at the folders in the list.
+
 ## Profiles
 
 - "Save as a profile" on the pages Check-up and Privacy keeps what is ticked. Under Schedule, Profiles you can also make one from the whole list of steps.
@@ -591,11 +838,13 @@ Choose a restore point and press "Go back to it…", and it becomes the system t
 
 ## Alerts
 
-Each of the three has its own box. While one is ticked, a small part of the app without a window runs from signing in to signing out. It runs as you, only reads, and never goes online.
+Each of the four has its own box. While one is ticked, a small part of the app without a window runs from signing in to signing out. It runs as you, only reads, and never goes online.
 
 - **Nearly full:** less than 5 % free, or less than 10 % if that is under 50 GB. A second alert comes when almost nothing is left. Drives on the network and those that you plug in are left out.
 - **Starts to fail:** what the drives say about themselves (through `udisks2`), errors that ext4 and btrfs count, and a RAID that lost a disk. A disk can also die without any warning, so this doesn't replace a backup.
 - **Too hot:** a processor, graphics card or SSD that stays at its limit for two minutes. You choose the limits. Graphics cards that are switched off to save power aren't woken, and hard disks aren't asked.
+
+- **A virus:** when ClamAV finds one in a file that is opened. Only where [that](#files-as-they-are-opened) is set up.
 
 An alert comes once, and again only when it gets worse or comes back. Desktops that don't start programs by themselves, such as Sway and i3, need a line in their settings, which the page shows.
 
@@ -664,7 +913,7 @@ There is one file for each kind of processor: `Tux_Crew-x86_64.AppImage` for Int
 - It ticks only these steps for you, and only when the check-up finds a reason: updates, old kernels, old "failed" marks, SSD trim and the rebuild of the NVIDIA driver. Everything else starts unticked, such as unused packages, old system logs, the Trash, firmware and the whole Privacy page. A profile has the ticks that you saved.
 - It never follows links out of a folder that it empties, never empties a folder in which something is mounted, and leaves files of running programs alone. It also stays away from other disks and shared folders that are mounted somewhere in your home folder. Only `~/.cache` and `~/.var` may be on a disk of their own.
 - It doesn't lift write protection (`chattr +i`) from files. It tells you about them.
-- It keeps no copy of what it deletes, except for the restore points on btrfs, see above. Its logs and its history hold the lists that you saw before a run: names of folders and files with their sizes, and names of networks or devices that you changed something about. Only you can read them.
+- It keeps no copy of what it deletes, except for the restore points on btrfs, see above, and the files of software sources that you removed. Its logs and its history hold the lists that you saw before a run: names of folders and files with their sizes, and names of networks or devices that you changed something about. Only you can read them.
 
 ## Limits
 
@@ -729,11 +978,18 @@ It also starts programs of your system that go online:
 - "What would change?" on the Check-up page asks the same programs, and `flatpak` where there are Flatpak apps.
 - The update steps download updates: your package manager, `flatpak` and `fwupdmgr`. "Repair Flatpak apps" downloads again what is damaged.
 - Topgrade, if you have it and tick its box. It calls the updaters of your developer tools, and some of them go online for the list already.
-- "Renew the list" under Protection, Virus scan runs `freshclam`, which asks ClamAV's servers.
-- Backups go to the computer or the cloud storage that you chose, through `rsync` with `ssh`, or `rclone`. The page asks the storage while it compares.
+- "Renew the list" under Protection, Virus scan runs `freshclam`, which asks ClamAV's servers. When they were asked too often, they make you wait for some hours, and the live output says until when.
+- Backups go to the computer or the cloud storage that you chose, through `rsync` with `ssh`, or `rclone`, and encrypted ones through `restic`. The page asks the storage while it compares.
 - "Look on a server…" under Drives, Server drives asks the server that you name which drives it has, and a drive that you connect is used over the network.
 - Mobile modem connects to the internet through your provider, and sends a text message once you said yes. After a new VLAN or bond, the way out, mostly your router, is asked for an answer (`ping`), to see whether it works.
 - Devices & ports calls at the addresses that you choose, with `nmap` or `ncat`, only when you press a button. For the names of the devices, `nmap` asks the DNS server of your network.
+- [Known security holes](#known-security-holes) asks the list of your distribution when you open that part, press "Check everything" on the dashboard, or put "Security dashboard" on the Schedule: through `dnf`, `zypper`, `apt`, `debsecan` (security-tracker.debian.org) or `arch-audit` (security.archlinux.org).
+- "Renew the rules" under [Network alerts](#network-alerts) runs `suricata-update`, which fetches rules from rules.emergingthreats.net or where somebody has set it up. Nothing renews them by itself unless your distribution does.
+- The dashboard installs missing tools through your package manager, after you said yes.
+- "Watch it…" for CrowdSec under [Blocked addresses](#blocked-addresses) fetches rules from CrowdSec's servers (cdn-hub.crowdsec.net), after you said yes.
+- [CrowdSec](#blocked-addresses) talks to its makers all the time by itself, if you have it: it sends the addresses of attackers and gets their list. That doesn't depend on this app.
+- [Lynis](#system-audit) asks for its newest version during an audit.
+- A program in a [sandbox](#sandboxes) is only online if you ticked that for it.
 - After a change of the encrypted DNS on the page Connections, `example.com` is looked up to see whether it works.
 
 ## Files it writes
@@ -741,7 +997,7 @@ It also starts programs of your system that go online:
 | Where | What |
 |---|---|
 | `maintenance-logs` in your Documents folder | A log of each run, readable only by you, with the names of what was deleted. The last 60 of each kind are kept |
-| `~/.local/share/tux-crew` | The last 10 snapshots for "What changed?" (package names and versions, services, disk space), the schedule's history, the last 2,000 runs for the History page, the last 50 alerts, the values of health over time, which version an update replaced, the last 20 changes of the page Gaming, the ratings from ProtonDB if you turned them on, your settings from before you opened a file with others, which crash reports you deleted, and the history of the camera and the microphone if you turned it on. Files in quarantine are in there too |
+| `~/.local/share/tux-crew` | The last 10 snapshots for "What changed?" (package names and versions, services, disk space), the schedule's history, the last 2,000 runs for the History page, the last 50 alerts, the values of health over time, which version an update replaced, the last 20 changes to games of Steam and the last 20 to those of the other launchers, your notes about recordings, the ratings from ProtonDB if you turned them on, your settings from before you opened a file with others, which crash reports you deleted, and the history of the camera and the microphone if you turned it on. Files in quarantine are in there too, and recordings of games, unless you chose another folder for them |
 | `~/.config/tux-crew` | Settings, your profiles, your never-touch list, your choice of alerts, your list of backups, the folder for copies of game saves, the folders in which Steam's games were seen, and your part of the schedule |
 | `~/.config/systemd/user/tux-crew-schedule.*` | Your timer, only with a schedule |
 | `~/.config/autostart/tux-crew-alerts.desktop` | Starts the alerts and the history of the camera and the microphone when you sign in, only while one of them is on |
@@ -751,10 +1007,20 @@ It also starts programs of your system that go online:
 | `~/.config/systemd/user/own-<name>.timer` and `.service`, or your crontab | Jobs that you made under Startup, Timers. The first line of the files says so, and lines in your crontab have no mark |
 | `~/.local/share/wineprefixes/<name>` | Windows data that you made with "New…" under Winetricks & Protontricks |
 | `compatdata/<number>` in Steam's folders, `~/.wine` or the folder that you chose | Only what Winetricks and the programs that you started there changed under Winetricks & Protontricks |
-| `~/.cache/winetricks` | The installers that Winetricks has downloaded. It keeps them |
+| `~/.cache/winetricks`, with Protontricks from Flathub in its folder in `~/.var/app` | The installers that Winetricks has downloaded. It keeps them |
 | `~/.config/steamtinkerlaunch`, for a Steam from Flathub in its folder in `~/.var/app` | The settings of SteamTinkerLaunch and all that it downloads, only if you use that view |
+| `MangoHud.conf` in `~/.config/MangoHud`, for an app from Flathub in its folder in `~/.var/app` | Only the lines about recordings that you set under Performance |
+| `~/.local/share/tux-crew/recordings`, for an app from Flathub `recordings` in its data folder | The recordings that MangoHud makes, unless you chose another folder |
+| The files of Lutris, Heroic and Bottles for their games | Only the settings of games that you changed under Gaming. Beside each is the file as it was before, with the ending `.before-tux-crew` |
+| `Recovered files <day>` in the folder that you chose | What PhotoRec has found |
 | `Tux Crew game saves` | The copies of your game saves, in the place that you chose |
 | `.tux-crew-backup` and `<name>, older versions` | Beside your backups, in the place that you chose |
+| The folder of an encrypted backup, in the place that you chose | Written by restic. Only its password opens it |
+| `~/.cache/restic` | The lists of encrypted backups, so that restic is faster. They are encrypted, too |
+| `~/.cache/tux-crew/trial` | Only while "Can it be restored?…" runs: the files that came back. If the PC goes off meanwhile, they stay until the next trial |
+| `~/.config/tux-crew/backup-passwords.json` | Only the passwords of encrypted backups that you let the app remember, readable only by you |
+| `~/.config/tux-crew/sandboxes.json`, `~/.local/share/tux-crew/sandboxes/<number>` | Your sandboxes: what each may reach, its home folder, and the files of an unpacked AppImage |
+| `~/.local/share/applications/tux-crew-sandbox-<number>.desktop` | Only for a sandbox that you added to the app menu |
 | `/.tux-crew` | Restore points, only on btrfs. Only root can open them. The folder goes with the last one |
 | `/var/lib/tux-crew/<user id>`, `/etc/systemd/system/tux-crew-<user id>.*` | The admin part, only with admin steps that run without asking |
 | `/etc/yum.repos.d`, `/etc/zypp/repos.d` or `/etc/apt/sources.list.d`, and `/etc/pki/rpm-gpg` or `/etc/apt/keyrings` | Only the sources that you set up, turned off, turned on or removed here, and the keys of those that you set up |
@@ -767,6 +1033,16 @@ It also starts programs of your system that go online:
 | `/etc/iptables/…` or `/etc/sysconfig/iptables` and `ip6tables` | Only if you changed rules of iptables here |
 | The rules of firewalld (`/etc/firewalld`) and ufw (`/etc/ufw`) | Only those that you made or changed here, written by their own programs |
 | `/var/lib/tux-crew/turned-off` | The names of system services that you turned off on the page Task Manager, so that you find them again |
+| `/etc/systemd/system/tux-crew-realtime.service`, `/etc/tux-crew/realtime.conf`, `/etc/logrotate.d/tux-crew-realtime`, `/var/log/tux-crew` | Only while ClamAV looks at files as they are opened. The log with the names of files with a virus stays afterwards |
+| `/var/lib/tux-crew/realtime` | What belongs to that, so that it can be taken back |
+| `/etc/fail2ban/jail.d/zz-tux-crew.local` | Only what you chose for fail2ban under Blocked addresses |
+| The lists of CrowdSec, its allowlist `tux-crew` too, and the collections in `/etc/crowdsec` | Only addresses that you blocked, let in or never want to be blocked, and the rules that you chose with "Watch it…", written by its own program |
+| `/etc/audit/rules.d/tux-crew.rules` | Only what the audit log watches because you chose it |
+| `/etc/lynis/custom.prf` | Only the tests that you left out of the system audit |
+| `/var/lib/tux-crew/aide-report`, `aide-result`, and the files with what AIDE knows | What the last check of AIDE found. Only root can read it. AIDE's own files are where your distribution keeps them, mostly `/var/lib/aide` |
+| `threshold.config` and the network card in the settings of Suricata, in `/etc/suricata` or `/etc/sysconfig/suricata` | Only the alerts that you don't want to see, and the card that you chose |
+| `/etc/usbguard/rules.conf` | Only the devices that you allowed or blocked |
+| `/etc/opensnitchd` | Only the rules that you made or changed, and what happens without a window |
 | `/etc/tmpfiles.d/tux-crew-battery.conf` | Only if you chose where charging stops |
 | `/etc/apparmor.d/tux-crew.*`, links in `/etc/apparmor.d/force-complain` | Only exceptions and "only log" that you chose under Blocked programs. For SELinux, its own tools keep the switches, `/etc/selinux/config` says that it stays on, and `/.autorelabel` is there until the next start if you let all labels be made anew |
 | `~/.config/mimeapps.list` | Only the choices that you made under Default apps |
@@ -774,9 +1050,14 @@ It also starts programs of your system that go online:
 | `compatibilitytools.d` in Steam's folder, and the folders of Lutris, Heroic and Bottles for such tools | Only the compatibility tools that you downloaded under Gaming |
 | `/etc/sysctl.d/99-tux-crew.conf` | Only the settings of the kernel that you changed here for each start, and what they were before |
 | `/run/tux-crew-kernel` | What settings of the kernel were before a change that ends with the next start. The file ends then, too |
+| `/etc/udev/rules.d/70-tux-crew-controllers.rules` | Only if you allowed more for controllers under Gaming, Controllers |
+| `/etc/udev/rules.d/70-tux-crew-wake.rules` | Only the devices that you keep from waking the PC, or let do it, under Power, Sleep |
+| The key for drivers in `/etc/pki/akmods`, `/var/lib/dkms` or, on Ubuntu, `/var/lib/shim-signed/mok` | Made by akmods or DKMS when you let the NVIDIA driver be signed, if there is none yet. The request to trust it is kept by the firmware until the next start, and the key itself for good once you have agreed |
+| A volume, a copy of its header or a keyfile, in the place that you chose | Only what you made under Drives, VeraCrypt. Only you can read the files |
 | `/etc/fstab` | Only if you changed something under Drives, At each start |
 | `/var/lib/tux-crew/fstab` | The file fstab as it was before your changes |
 | `/var/lib/tux-crew/rescue` | How far each copy of a failing drive with ddrescue got |
+| `/var/lib/tux-crew/tables` | The tables of partitions as they were before you put a partition back |
 | Settings of `open-iscsi` in `/etc/iscsi` or `/var/lib/iscsi` | Only the drives of servers that you looked for or connected, written by its own program. A password is in there, too |
 | The connections of NetworkManager | Only those that you added or changed under Connections, written by NetworkManager |
 | `/.tux-crew/before`, and an entry in the menu at the start | Only after the whole system was set back, until you delete the other system |
@@ -784,25 +1065,58 @@ It also starts programs of your system that go online:
 
 ## Remove it
 
-Turn on again what you turned off on the Startup page, and the app permissions you took away, if you want them back. Delete the restore points on "Fix something", because they hold on to disk space. If you have set the whole system back, delete the other system there first. Press "Turn off" on the Schedule page and untick everything on the Alerts page and the history under "Camera and mic", remove the jobs that you made under Startup, Timers, take files that you want back out of quarantine, take back the exceptions under Blocked programs, put back what you changed under Kernel settings and Memory & limits, remove rules of the firewall that you don't want to keep, take drives out under At each start that shouldn't be mounted any more, let games start without SteamTinkerLaunch again if you want that, then delete the AppImage and the files above. If the app is already gone:
+First take back in the app what you don't want to keep. Leave out what you never used:
+
+- **Startup:** turn on again what you turned off, and remove the jobs that you made under Timers.
+- **App permissions** that you took away, if you want them back.
+- **Fix something:** delete the restore points, because they hold on to disk space. If you have set the whole system back, delete the other system there first.
+- **Schedule:** press "Turn off".
+- **Alerts:** untick everything, and the history under "Camera and mic".
+- **Virus scan:** take files that you want back out of quarantine, and press "Stop looking at opened files…".
+- **Encrypted backups:** write the passwords down that the app remembers. The backups themselves stay, and restic opens them.
+- **Sandboxes:** take them out of the app menu, and copy what you want to keep out of their home folders. The commands below delete them.
+- **The security tools:** fail2ban, CrowdSec, USBGuard, OpenSnitch, Suricata, AIDE, Lynis and the audit go on without this app. Turn off on their pages what you don't want any more, and take back what you chose there. Turn USBGuard off before you remove it.
+- **Blocked programs:** take back the exceptions.
+- **Kernel settings** and **Memory & limits:** put back what you changed.
+- **Firewall:** remove the rules that you don't want to keep.
+- **Drives:** take out under "At each start" what shouldn't be mounted any more, and close open volumes of VeraCrypt. The volumes stay, and VeraCrypt opens them without this app.
+- **Gaming:** take back the changes to games, let them start without SteamTinkerLaunch, take back the rights for controllers, and copy recordings that you want to keep to another folder. The settings of MangoHud keep the lines about recordings until you delete them there.
+- **Power:** set the level at which charging stops to 100 %, and let the devices wake the PC again that you kept from it.
+- **Secure Boot:** a registered key stays in the firmware. The command for it is below. Only take it out when no driver needs it any more.
+
+Then delete the AppImage and the app's own files, with the commands below. They also work when the app is already gone. The other files in the table above belong to your system, to Steam and to other programs, or are your own: leave them where they are.
 
 ```bash
 systemctl --user disable --now tux-crew-schedule.timer
 rm -f ~/.config/systemd/user/tux-crew-schedule.{service,timer} ~/.local/share/systemd/timers/stamp-tux-crew-schedule.timer
 rm -f ~/.config/autostart/tux-crew-alerts.desktop      # what still runs ends within a minute
 rm -f ~/.local/share/applications/tux-crew.desktop ~/.local/share/icons/hicolor/scalable/apps/tux-crew.svg
-rm -r ~/.config/tux-crew ~/.local/share/tux-crew
+rm -f ~/.local/share/applications/tux-crew-sandbox-*.desktop
+rm -rf ~/.cache/tux-crew
+rm -r ~/.config/tux-crew ~/.local/share/tux-crew      # also what is in quarantine, recordings of games, the home folders of sandboxes, and passwords of encrypted backups
 rm -r "$(xdg-user-dir DOCUMENTS)/maintenance-logs"      # the logs, which name what was deleted. Without such a folder they are in ~/Documents
 
 # only if admin steps ran without asking, or if there is a folder /var/lib/tux-crew
 sudo systemctl disable --now tux-crew-$(id -u).timer
 sudo rm -f /etc/systemd/system/tux-crew-$(id -u).{service,timer} /var/lib/systemd/timers/stamp-tux-crew-$(id -u).timer
 sudo rm -r /var/lib/tux-crew/$(id -u)
-sudo rm -f /var/lib/tux-crew/turned-off /etc/tmpfiles.d/tux-crew-battery.conf
-sudo rm -rf /var/lib/tux-crew/{removed-sources,new-source,nftables,iptables,fstab,rescue}       # old files of software sources, rules of the firewall and the file fstab from before your changes
+sudo rm -f /var/lib/tux-crew/{turned-off,aide-report,aide-result} /etc/tmpfiles.d/tux-crew-battery.conf
+sudo rm -rf /var/lib/tux-crew/{removed-sources,new-source,nftables,iptables,fstab,rescue,tables}       # old files of software sources, rules of the firewall, the file fstab and tables of partitions from before your changes
+sudo rm -f /etc/udev/rules.d/70-tux-crew-{controllers,wake}.rules       # rights for controllers, and what may wake the PC
 sudo rm -f /etc/sysctl.d/99-tux-crew.conf       # settings of the kernel. They count until the next start
-sudo rmdir /var/lib/tux-crew       # says no when another user has a schedule as well
+sudo rmdir /var/lib/tux-crew       # says no when another user has a schedule as well, or while ClamAV looks at opened files: then do the next block first
 sudo systemctl daemon-reload
+
+# only if ClamAV looked at opened files, or if the security tools have settings from this app
+sudo systemctl disable --now tux-crew-realtime.service
+sudo rm -f /etc/systemd/system/tux-crew-realtime.service /etc/logrotate.d/tux-crew-realtime
+sudo rm -rf /etc/tux-crew /var/log/tux-crew /var/lib/tux-crew/realtime       # the log has the names of files with a virus
+sudo rm -f /etc/fail2ban/jail.d/zz-tux-crew.local /etc/audit/rules.d/tux-crew.rules       # what fail2ban and the audit log watch. Counts from the next start on
+sudo systemctl daemon-reload
+
+# only if you registered a key for drivers that nothing needs any more. Here the one of akmods, for others see the table above.
+# It asks for a password that you make up, and the blue screen at the next start asks for it again
+sudo mokutil --delete /etc/pki/akmods/certs/public_key.der
 
 # only if the app made restore points (btrfs)
 sudo find /.tux-crew/.snapshots -mindepth 2 -maxdepth 2 -name snapshot -exec btrfs subvolume delete {} \;
@@ -828,15 +1142,23 @@ Not tested at all, or only with stand-ins:
 - Any real ARM computer. The file for ARM ran in an emulator, which has the kernel and the hardware of the PC below it. What the app shows of a Raspberry Pi's processor, heat and board was tried with made-up files. Raspberry Pi OS, Fedora Asahi Remix and Arch Linux ARM were not tried.
 - A real report of `nvidia-smi`. The page ran against one that was written from NVIDIA's documentation.
 - Real firmware updates, and the NVIDIA rebuild.
+- Secure Boot: signing the NVIDIA driver and registering a key. akmods, DKMS and mokutil were stand-ins, and the blue screen is described from the source of shim.
+- Sleep on a real PC. Emulated PCs with Ubuntu 24.04 and Fedora 45 slept and were woken by their clock, and a keyboard at USB was kept from waking them. The services of NVIDIA were not there.
 - Installing, removing and changing Snap apps. Looking for them ran against Snap's real store on Ubuntu 26.04. A Flatpak app was installed from the real Flathub on Ubuntu 26.04 and Fedora 45.
 - The way back with the whole system on a real PC. It ran with real restarts in a virtual machine with Fedora 45, without an encrypted disk, without NVIDIA and without a desktop.
 - The firewall on a real network. firewalld, ufw and nftables ran for real in a copy of Ubuntu 24.04, and Fedora's own version of ufw only as a stand-in. iptables ran for real in copies of Ubuntu 24.04 (both kinds), Arch Linux, Manjaro and Fedora 45, and with IPv6 only on an emulated ARM PC with Debian 13. The rules of Docker, fail2ban and others there were made by hand, the way these programs make them.
 - Real printers, the self-test of a real drive, real browser profiles with extensions, and Docker. They ran against stand-ins and made-up files.
 - The page Gaming with a real Steam, Lutris, Heroic or Bottles. Their files were made by hand, the way these programs write them. The compatibility tools came from made-up copies of the projects' pages, and the ratings from a made-up ProtonDB.
+- Changing the games of a real Lutris, Heroic or Bottles, and Winetricks with their versions of Wine. Their settings files were made by hand as well.
+- A recording of MangoHud from a real game. The recordings and the settings were made by hand, the way MangoHud writes them.
+- Real game controllers. The page ran with controllers that only exist as a program, in emulated PCs with Ubuntu 24.04 and Fedora 45.
 - A game in gamescope. The command lines that the app makes were read by the real gamescope of Fedora 45, Arch, openSUSE Tumbleweed and Ubuntu 26.04, but no game was started with it, and the add-on for the Flatpak of Steam was not tried.
 - Winetricks and Protontricks with a real game. The real programs ran on Manjaro, with a made-up game and a stand-in for Proton, and installed nothing larger than settings and a small component. Protontricks from Flathub was not tried.
 - SteamTinkerLaunch with a real game. The app changed settings with the real SteamTinkerLaunch 14.0 on Manjaro, and got it onto Steam's list of tools. Its windows, Vortex, Mod Organizer 2 and its add-on for the Flatpak of Steam were not tried.
 - Encryption, RAID, ddrescue, fstab, iSCSI, VLANs and bonds on a real PC. They ran with the real programs and a real kernel in emulated PCs with Ubuntu 24.04 and Fedora 45, on drives and network cards that only exist there. One of the drives had places that can't be read, and the iSCSI server was in the same PC. The ways of bonding that need a switch that is set up for them had none.
+- VeraCrypt on a real PC. The real VeraCrypt 1.26 made, opened, changed and closed volumes in files and on drives, hidden ones too, in a copy of Arch in an emulated PC.
+- Recovering files from a real drive. The real PhotoRec and TestDisk 7.2 found deleted files and lost partitions in emulated PCs with Ubuntu 24.04 and Fedora 45, on drives that only exist there, and the partitions were put back and opened.
+- The network use of programs in a real network. It was compared with known amounts of data in a copy of Arch.
 - A real mobile modem. The real ModemManager tool ran against a made-up modem, and NetworkManager only as far as it goes without one.
 - Devices & ports in a real network. The real nmap and ncat ran in copies of Fedora 45, Debian 12 and 13, Ubuntu 24.04 and 26.04, Rocky Linux 9, Arch and both kinds of openSUSE, in a network with two more devices that only exists there.
 - A real USB stick. Writing one ran on emulated PCs with Debian 13, Fedora 45 and Ubuntu 26.04, with a stick that only exists there.
@@ -848,6 +1170,11 @@ Not tested at all, or only with stand-ins:
 - The network check in a real broken network, the sound part with real devices, and the wear of a real drive.
 - An update from inside the app from the real GitHub page. It ran against a made-up one.
 - Topgrade with real developer tools. The real Topgrade 17.6.2 ran in copies of Fedora 45, Ubuntu 26.04 and Arch, and the tools that it updated there were made up.
+- The security tools on a real PC and with real attacks. fail2ban, CrowdSec, auditd, Suricata, Lynis and AIDE ran for real in copies of Debian 13 and Fedora 45, USBGuard, OpenSnitch, the audit of the kernel and ClamAV's look at opened files in emulated PCs with them. The attacks, the USB devices and the virus (the test file that all scanners know) were made for that, and ClamAV's list only had that one in it. CrowdSec was never connected to its makers.
+- The list of known security holes on Gentoo. On Fedora 45, Debian 13, Ubuntu 26.04, Arch, openSUSE Leap 16, Rocky Linux 9 and AlmaLinux 10, it was compared with what the real tools of the system say.
+- The firmware report of a real PC: fwupd's answers were recorded ones, because emulated PCs have no such firmware.
+- Encrypted backups with a real cloud storage or another computer. The real restic (0.12 to 0.20) ran in copies of Fedora 45, Ubuntu 22.04, Arch and openSUSE Leap 16, with a folder, an SSH server on the same PC, and rclone with a folder as its storage.
+- Sandboxes with a program that tries to break out, and windows, sound and the graphics card in one on a real desktop. A script that looked for all it could get, and a real AppImage that only said its version, ran with the real Bubblewrap in copies of several systems.
 - Real clipboard managers, real HEIC pictures of phones, real cloud storages and a second computer for backups. Backups ran with the real rsync and rclone between folders.
 - The graphs of graphics cards, fans and batteries on real hardware. They ran against made-up drivers, written from the documentation of the kernel and of NVIDIA's library.
 - Desktops on a real screen. The app ran in real sessions of GNOME (51 on Fedora 45, 50 on Ubuntu 26.04), Cinnamon 6.6 (from Linux Mint 22.3), Xfce 4.20 and MATE 1.26 (Ubuntu 26.04), each with a light and a dark theme, but on screens that only exist in memory. Budgie, Pantheon and LXQt were only tried with their settings files.

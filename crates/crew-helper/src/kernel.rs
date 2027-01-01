@@ -152,6 +152,9 @@ fn set(h: &mut Helper, place: &Path, value: &str, kept: bool) -> Step {
         }
         _ => {
             h.say(format!("{name} is set like this at each start of the PC, in {FOLDER}/{FILE}."));
+            if sysctl::comes_late(place) {
+                h.say("That only works if this part of the kernel is loaded by then. Look here once more after the next start.");
+            }
             Ok(())
         }
     }
@@ -252,6 +255,18 @@ mod tests {
         assert_eq!(b.said(), "vm.swappiness = 60\nvm.swappiness is 60 again.\n");
         assert!(!b.pc.exists(format!("{FOLDER}/{FILE}")));
         assert_eq!(h.act("kernel back vm.swappiness"), Err(ended::FAILED));
+    }
+
+    /// Such a part of the kernel is only loaded after the values are set at the start.
+    #[test]
+    fn what_may_come_too_late() {
+        let b = bench();
+        b.pc.put("/proc/sys/net/netfilter/nf_conntrack_max", "65536\n");
+        let mut h = b.helper();
+        b.says("stay");
+        let done = h.act(&line("net.netfilter.nf_conntrack_max", "131072", "kept"));
+        let said = b.said();
+        assert!(done.is_ok() && said.contains("Look here once more after the next start."), "{done:?} {said}");
     }
 
     #[test]

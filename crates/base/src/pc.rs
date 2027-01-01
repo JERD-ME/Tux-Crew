@@ -20,6 +20,9 @@ use nix::fcntl::OFlag;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::pty::{Winsize, grantpt, posix_openpt, ptsname_r, unlockpt};
 
+use crate::apart;
+use crate::secret::Secret;
+use crate::talk::{Heard, Reply, Talk};
 use crate::term::Screen;
 use crate::text::{self, Decoder};
 use crate::typed::{self, Answer, NoAnswer, Typist};
@@ -89,6 +92,42 @@ impl Emit for Silence {
     }
 }
 
+/// Passes everything on, and hands each line to somebody else as well, also of what is drawn.
+pub struct Along<'a, F: FnMut(&str)> {
+    emit: &'a mut dyn Emit,
+    hear: F,
+    /// The beginning of a line that is drawn.
+    rest: String,
+}
+impl<'a, F: FnMut(&str)> Along<'a, F> {
+    pub fn new(emit: &'a mut dyn Emit, hear: F) -> Along<'a, F> {
+        Along { emit, hear, rest: String::new() }
+    }
+}
+impl<F: FnMut(&str)> Emit for Along<'_, F> {
+    fn line(&mut self, text: &str) {
+        (self.hear)(text);
+        self.emit.line(text);
+    }
+    fn shown(&self) -> bool {
+        self.emit.shown()
+    }
+    fn draws(&self) -> bool {
+        self.emit.draws()
+    }
+    fn draw(&mut self, text: &str) {
+        self.rest += text;
+        while let Some(at) = self.rest.find(['\n', '\r']) {
+            let line: String = self.rest.drain(..=at).collect();
+            (self.hear)(&line);
+        }
+        if self.rest.len() > 1 << 16 {
+            self.rest.clear();
+        }
+        self.emit.draw(text);
+    }
+}
+
 /// Keeps what the program says, for the one who shows what is typed.
 struct Kept<'a> {
     emit: &'a mut dyn Emit,
@@ -130,6 +169,8 @@ pub struct Stopper(Arc<Mutex<Stopping>>);
 struct Stopping {
     group: Option<i32>,
     stopped: bool,
+    /// Not by the user: see `cut`.
+    cut: bool,
 }
 /// How long a stopped command has for its end.
 const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 20 });
@@ -151,8 +192,15 @@ impl Stopper {
     }
     /// Ends the command, and everything it has started itself. What doesn't listen to that gets no choice a while later.
     pub fn stop(&self) {
+        self.end(|s| s.stopped = true);
+    }
+    /// The same for a command that the app itself gives up. The step can go on with another one, unless the user has stopped it as well.
+    pub fn cut(&self) {
+        self.end(|s| s.cut = true);
+    }
+    fn end(&self, how: fn(&mut Stopping)) {
         let mut s = self.lock();
-        s.stopped = true;
+        how(&mut s);
         if let Some(group) = s.group {
             s.end(group);
             let later = self.clone();
@@ -170,8 +218,11 @@ impl Stopper {
         self.lock().stopped
     }
     fn holds(&self, child: &Child) {
-        self.lock().group = Some(child.id() as i32);
-        if self.stopped() {
+        let mut s = self.lock();
+        (s.group, s.cut) = (Some(child.id() as i32), false);
+        let stopped = s.stopped;
+        drop(s);
+        if stopped {
             self.stop(); // it was pressed in this moment
         }
     }
@@ -185,7 +236,11 @@ impl Stopper {
                 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
             {}
         }
-        if self.stopped() {
+        let ended = {
+            let s = self.lock();
+            s.stopped || s.cut
+        };
+        if ended {
             end_others(id);
         }
         self.lock().group = None;
@@ -273,6 +328,8 @@ pub struct Pc {
     pub typist: Option<Arc<dyn Typist>>,
     /// Commands speak the language of the user, and not English.
     own_language: bool,
+    /// Commands get no keys of the session, and with true, no sockets without a file.
+    cut_off: Option<bool>,
 }
 
 /// A clock for tests that only moves on when it is told to, or when somebody sleeps by it.
@@ -309,6 +366,7 @@ impl Pc {
             odd: Arc::default(),
             typist: None,
             own_language: false,
+            cut_off: None,
         }
     }
 
@@ -330,6 +388,7 @@ impl Pc {
             odd: Arc::default(),
             typist: None,
             own_language: false,
+            cut_off: None,
         }
     }
 
@@ -363,6 +422,19 @@ impl Pc {
     pub fn without_env(mut self, name: &str) -> Pc {
         self.env.remove(OsStr::new(name));
         self
+    }
+
+    /// The same PC, whose commands get no keys of the session. sockets: and no sockets without a file, see `apart.rs`.
+    pub fn cut_off(mut self, sockets: bool) -> Pc {
+        self.cut_off = Some(sockets);
+        self
+    }
+
+    /// Does the same for a command that somebody else has made.
+    pub fn limit(&self, command: &mut Command) {
+        if let Some(sockets) = self.cut_off {
+            apart::cut_off(command, sockets);
+        }
     }
 
     /// The same PC, where programs are looked for in these folders too, after the usual ones.
@@ -513,6 +585,7 @@ impl Pc {
         env.retain(|k, _| !NOT_FOR_PROGRAMS.iter().any(|n| k == n));
         env.insert("PATH".into(), self.search_path().into());
         env.insert("LC_ALL".into(), "C.UTF-8".into());
+        env.insert("LANG".into(), "C.UTF-8".into()); // some only look at this one, such as VeraCrypt
         env.insert("HOME".into(), self.home.clone().into());
         env
     }
@@ -520,7 +593,7 @@ impl Pc {
     /// The one for what the user will work with: in the language of the user. The other one is for commands whose answers are read.
     pub fn env_of_user(&self) -> BTreeMap<OsString, OsString> {
         let mut env = self.child_env();
-        for name in ["LC_ALL", "LANGUAGE"] {
+        for name in ["LC_ALL", "LANGUAGE", "LANG"] {
             env.remove(OsStr::new(name));
             env.extend(self.env(name).map(|value| (name.into(), value.into())));
         }
@@ -642,6 +715,7 @@ impl Pc {
         let mut command = Command::new(program);
         let env = if self.own_language { self.env_of_user() } else { self.child_env() };
         command.arg0(cmd[0].as_ref()).args(&cmd[1..]).env_clear().envs(env);
+        self.limit(&mut command);
         Some(command)
     }
 
@@ -661,23 +735,58 @@ impl Pc {
 
     /// The same for a command that is typed to while it runs: `types` does so in a thread of its own.
     pub fn stream_typed<S: AsRef<OsStr>>(&self, cmd: &[S], emit: &mut dyn Emit, types: Option<Types>, stopper: &Stopper) -> i32 {
+        self.stream_as(cmd, emit, types, false, stopper)
+    }
+
+    /// The same for a command that reads a password from its input and nothing else. If emit can draw, it still gets a terminal for what it says.
+    pub fn stream_told<S: AsRef<OsStr>>(&self, cmd: &[S], emit: &mut dyn Emit, password: &Secret, stopper: &Stopper) -> i32 {
+        let words = format!("{}\n", password.bare());
+        self.stream_as(cmd, emit, Some(Box::new(move |mut to| to.write_all(words.as_bytes()))), true, stopper)
+    }
+
+    /// The same for a command that asks one thing after the other: see `talk`. It reads what is typed from a pipe.
+    pub fn talk<S: AsRef<OsStr>>(&self, cmd: &[S], emit: &mut dyn Emit, asked: &mut dyn FnMut(&str, &str) -> Reply, stopper: &Stopper) -> i32 {
+        if stopper.stopped() {
+            return -libc::SIGTERM;
+        }
+        let words: Vec<OsString> = cmd.iter().map(|s| s.as_ref().to_owned()).collect();
+        let number = self.begin(&words, false);
+        let mut kept = Kept { emit, answer: Answer::default(), screen: Screen::default() };
+        let code = match (self.pretended(&words), self.command(&words)) {
+            (Some((code, out)), _) => {
+                out.lines().for_each(|line| kept.line(line));
+                code
+            }
+            (None, Some(mut command)) => in_talk(&mut command, &mut kept, asked, stopper),
+            (None, None) => {
+                kept.line(&not_there(&words[0]));
+                MISSING
+            }
+        };
+        let shown = kept.emit.shown();
+        self.end(number, || (!shown).then(|| kept.answer(&words)));
+        code
+    }
+
+    /// draws: also with something to type, it gets a terminal for what it says.
+    fn stream_as<S: AsRef<OsStr>>(&self, cmd: &[S], emit: &mut dyn Emit, types: Option<Types>, draws: bool, stopper: &Stopper) -> i32 {
         if stopper.stopped() {
             return -libc::SIGTERM;
         }
         let words: Vec<OsString> = cmd.iter().map(|s| s.as_ref().to_owned()).collect();
         let number = self.begin(&words, false);
         if number.is_none() || emit.shown() {
-            let code = self.stream_words(&words, emit, types, stopper);
+            let code = self.stream_words(&words, emit, types, draws, stopper);
             self.end(number, || None);
             return code;
         }
         let mut kept = Kept { emit, answer: Answer::default(), screen: Screen::default() };
-        let code = self.stream_words(&words, &mut kept, types, stopper);
+        let code = self.stream_words(&words, &mut kept, types, draws, stopper);
         self.end(number, || Some(kept.answer(&words)));
         code
     }
 
-    fn stream_words(&self, words: &[OsString], emit: &mut dyn Emit, types: Option<Types>, stopper: &Stopper) -> i32 {
+    fn stream_words(&self, words: &[OsString], emit: &mut dyn Emit, types: Option<Types>, draws: bool, stopper: &Stopper) -> i32 {
         let Some(first) = words.first() else { return MISSING };
         if let Some((code, out)) = self.pretended(words) {
             if code == MISSING {
@@ -690,8 +799,8 @@ impl Pc {
             emit.line(&not_there(first));
             return MISSING;
         };
-        if emit.draws() && types.is_none() {
-            return in_terminal(&mut command, emit, stopper);
+        if emit.draws() && (draws || types.is_none()) {
+            return in_terminal(&mut command, emit, types, stopper);
         }
         in_pipe(&mut command, &mut |line| emit.line(&text::clean_line(&String::from_utf8_lossy(line))), types, stopper)
     }
@@ -728,9 +837,17 @@ impl Pc {
 
     /// Where the records of the runs are.
     pub fn log_dir(&self) -> PathBuf {
-        let docs = self.run(["xdg-user-dir", "DOCUMENTS"]).1;
-        let base = if docs.starts_with('/') && Path::new(&docs) != self.home { docs.into() } else { self.home.join("Documents") };
-        base.join("maintenance-logs")
+        self.documents().unwrap_or_else(|| self.home.join("Documents")).join("maintenance-logs")
+    }
+
+    /// The folder for documents, which has another name in each language. It is read here and not with xdg-user-dir, because the window
+    /// wants to know it while it draws. None: the settings of the desktop don't name one, or only the home folder.
+    fn documents(&self) -> Option<PathBuf> {
+        let said = fs::read_to_string(self.config_home().join("user-dirs.dirs")).ok()?;
+        let named = |line: &str| Some(line.trim().strip_prefix("XDG_DOCUMENTS_DIR=\"")?.strip_suffix('"')?.replace('\\', ""));
+        let named = said.lines().rev().find_map(named)?;
+        let folder = named.strip_prefix("$HOME").map_or_else(|| named.clone().into(), |rest| self.home.join(rest.trim_start_matches('/')));
+        (folder.is_absolute() && folder != self.home).then_some(folder)
     }
 }
 
@@ -904,12 +1021,48 @@ fn in_pipe(command: &mut Command, each: &mut dyn FnMut(&[u8]), types: Option<Typ
     stopper.wait(&mut child)
 }
 
+/// Passes on what a command says, and its questions to `asked`.
+fn in_talk(command: &mut Command, emit: &mut dyn Emit, asked: &mut dyn FnMut(&str, &str) -> Reply, stopper: &Stopper) -> i32 {
+    let draws = emit.draws();
+    let mut said = |what: Heard| match what {
+        Heard::Line(line) if draws => emit.draw(&format!("{line}\r\n")),
+        Heard::Now(line) if draws => emit.draw(&format!("{line}\r")),
+        Heard::Line(line) => emit.line(&text::clean_line(line)),
+        Heard::Now(_) => {}
+    };
+    let started = std::io::pipe().and_then(|(reader, writer)| {
+        command.stdin(Stdio::piped()).stdout(writer.try_clone()?).stderr(writer);
+        let started = own_session(command).spawn();
+        command.stdout(Stdio::null()).stderr(Stdio::null()); // closes our own ends, or the pipe would never end
+        Ok((File::from(OwnedFd::from(reader)), started?))
+    });
+    let (mut reader, mut child) = match started {
+        Ok(started) => started,
+        Err(e) => {
+            said(Heard::Line(&text::reason(&e)));
+            return MISSING;
+        }
+    };
+    stopper.holds(&child);
+    let (mut talk, mut buffer) = (Talk::with(child.stdin.take()), vec![0; 65536]);
+    let mut ear = Ear::new(&child, None);
+    while ear.wait(&[reader.as_fd()]).is_some() {
+        match reader.read(&mut buffer) {
+            Ok(read @ 1..) => talk.hear(&buffer[..read], asked, &mut said),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            _ => break,
+        }
+    }
+    talk.end(&mut said);
+    stopper.wait(&mut child)
+}
+
 /// A terminal: our end of it, and the other one twice. Other programs that start at the same moment get none of them, or it would stay open.
 fn terminal() -> std::io::Result<(File, File, File)> {
     let ours = posix_openpt(OFlag::O_RDWR | OFlag::O_NOCTTY | OFlag::O_CLOEXEC)?;
     grantpt(&ours)?;
     unlockpt(&ours)?;
-    let size = Winsize { ws_row: 50, ws_col: crate::term::WIDTH as u16, ws_xpixel: 0, ws_ypixel: 0 };
+    let size = Winsize { ws_row: crate::term::HEIGHT, ws_col: crate::term::WIDTH as u16, ws_xpixel: 0, ws_ypixel: 0 };
     // SAFETY: only sets the size of a terminal that was opened here
     if unsafe { libc::ioctl(ours.as_raw_fd(), libc::TIOCSWINSZ, &size) } != 0 {
         return Err(std::io::Error::last_os_error());
@@ -920,7 +1073,7 @@ fn terminal() -> std::io::Result<(File, File, File)> {
     Ok((ours.into(), theirs.try_clone()?, theirs))
 }
 
-fn in_terminal(command: &mut Command, emit: &mut dyn Emit, stopper: &Stopper) -> i32 {
+fn in_terminal(command: &mut Command, emit: &mut dyn Emit, types: Option<Types>, stopper: &Stopper) -> i32 {
     let (mut ours, out, errors) = match terminal() {
         Ok(ends) => ends,
         Err(e) => {
@@ -931,7 +1084,8 @@ fn in_terminal(command: &mut Command, emit: &mut dyn Emit, stopper: &Stopper) ->
     for (name, value) in [("TERM", "xterm"), ("GIT_TERMINAL_PROMPT", "0"), ("SSH_ASKPASS_REQUIRE", "never"), ("GIT_PAGER", "cat"), ("PAGER", "cat")] {
         command.env(name, value);
     }
-    let started = own_session(command.stdin(Stdio::null()).stdout(out).stderr(errors)).spawn();
+    command.stdin(if types.is_some() { Stdio::piped() } else { Stdio::null() });
+    let started = own_session(command.stdout(out).stderr(errors)).spawn();
     command.stdout(Stdio::null()).stderr(Stdio::null());
     let mut child = match started {
         Ok(child) => child,
@@ -941,6 +1095,9 @@ fn in_terminal(command: &mut Command, emit: &mut dyn Emit, stopper: &Stopper) ->
         }
     };
     stopper.holds(&child);
+    if let (Some(pipe), Some(types)) = (child.stdin.take(), types) {
+        std::thread::spawn(move || types(pipe));
+    }
     let (mut decoder, mut buffer) = (Decoder::default(), vec![0; 65536]);
     let mut ear = Ear::new(&child, None);
     while ear.wait(&[ours.as_fd()]).is_some() {
@@ -958,6 +1115,24 @@ mod tests {
     use std::sync::mpsc;
 
     use super::*;
+
+    #[test]
+    fn the_folder_for_documents() {
+        let folder = tempfile::tempdir().unwrap();
+        let pc = Pc::pretend(folder.path());
+        let named = |text: &str| {
+            fs::create_dir_all(pc.config_home()).unwrap();
+            fs::write(pc.config_home().join("user-dirs.dirs"), text).unwrap();
+            pc.log_dir()
+        };
+        assert_eq!(pc.log_dir(), pc.home.join("Documents/maintenance-logs"));
+        let german = "# a note\nXDG_MUSIC_DIR=\"$HOME/Musik\"\nXDG_DOCUMENTS_DIR=\"$HOME/Dokumente \\\"neu\\\"\"\n";
+        assert_eq!(named(german), pc.home.join("Dokumente \"neu\"/maintenance-logs"));
+        assert_eq!(named("XDG_DOCUMENTS_DIR=\"/data/papers\"\n"), Path::new("/data/papers/maintenance-logs"));
+        for nothing in ["XDG_DOCUMENTS_DIR=\"$HOME/\"\n", "XDG_DOCUMENTS_DIR=\"papers\"\n", "XDG_DOCUMENTS_DIR=\n", ""] {
+            assert_eq!(named(nothing), pc.home.join("Documents/maintenance-logs"), "{nothing}");
+        }
+    }
 
     #[derive(Default)]
     struct Drawn(Vec<(Option<Instant>, String)>);
@@ -1151,7 +1326,7 @@ mod tests {
     fn asking_gives_all_of_the_answer() {
         let said = |code, out: &str, errors: &str| Said { code, out: out.into(), errors: errors.into() };
         assert_eq!(ask(20.0, "echo ' a '; echo b >&2; exit 4"), said(4, " a \n", "b\n"));
-        assert_eq!(ask(20.0, "echo $LC_ALL ${LANGUAGE-none} $EXTRA"), said(0, "C.UTF-8 none x\n", ""));
+        assert_eq!(ask(20.0, "echo $LC_ALL $LANG ${LANGUAGE-none} $EXTRA"), said(0, "C.UTF-8 C.UTF-8 none x\n", ""));
         assert_eq!(ask(20.0, "exec >&- 2>&-; sleep 0.2; exit 3"), said(3, "", ""));
         let much = ask(20.0, "yes | head -c 300000 >&2; yes | head -c 300000");
         assert_eq!((much.out.len(), much.errors.len()), (300_000, 300_000));
@@ -1247,6 +1422,38 @@ mod tests {
         assert!(all.contains("terminal\r\n") && all.contains("got:\r\n") && all.contains("end\r\n"), "{all}");
     }
 
+    /// A password goes in over a pipe, and the progress is drawn all the same.
+    #[test]
+    fn a_command_that_asks() {
+        let script = "printf 'Your word: '; read -r a; printf '\\nDone 1%%\\rDone 2%%\\nlong: %s\\n' ${#a}; printf 'More? '; read -r b || exit 4";
+        let mut ask = |_: &str, line: &str| match line {
+            "Your word: " => Reply::Hidden(Secret::new("two words")),
+            "More? " => Reply::Hang,
+            _ => Reply::Wait,
+        };
+        let mut lines = vec![];
+        let code = Pc::real().talk(&["sh", "-c", script], &mut Each(|line: &str| lines.push(line.to_string())), &mut ask, &Stopper::default());
+        assert_eq!((code, lines.join("|").as_str()), (4, "Your word: |Done 2%|long: 9|More? "));
+        // what a program leaves running doesn't hold it up
+        let begun = Instant::now();
+        let code = Pc::real().talk(&["sh", "-c", "sleep 9 & echo done"], &mut Silence, &mut ask, &Stopper::default());
+        assert!(code == 0 && begun.elapsed() < Duration::from_secs(6));
+        assert_eq!(Pc::real().talk(&["not-there-at-all"], &mut Silence, &mut ask, &Stopper::default()), MISSING);
+    }
+
+    #[test]
+    fn a_program_that_is_told_a_password() {
+        let script = "[ -t 1 ] && echo terminal; [ -t 0 ] || echo pipe; read -r x; echo \"got:$x\"; read -r y; echo \"then:$y\"; exit 3";
+        let told = |emit: &mut dyn Emit| Pc::real().stream_told(&["bash", "-c", script], emit, &Secret::new("two words"), &Stopper::default());
+        let (mut drawn, mut lines, mut heard) = (Drawn::default(), Vec::<String>::new(), vec![]);
+        assert_eq!(told(&mut Along::new(&mut drawn, |line: &str| heard.push(line.trim().to_string()))), 3);
+        let all: String = drawn.0.iter().map(|(_, t)| t.as_str()).collect();
+        assert_eq!(all, "terminal\r\npipe\r\ngot:two words\r\nthen:\r\n");
+        heard.retain(|line| !line.is_empty());
+        assert_eq!(heard, ["terminal", "pipe", "got:two words", "then:"]);
+        assert_eq!((told(&mut lines), &lines[..]), (3, &["pipe", "got:two words", "then:"].map(String::from)[..]));
+    }
+
     #[test]
     fn output_arrives_at_once() {
         let mut out = Drawn::default();
@@ -1271,5 +1478,23 @@ mod tests {
             assert_eq!(code, -libc::SIGTERM);
             assert!(begun.elapsed().as_secs() < 5 && stopper.stopped());
         }
+    }
+
+    /// The app gives a command up, and tries another way. That isn't the user's Stop.
+    #[test]
+    fn a_command_that_the_app_gives_up() {
+        struct Cut<'a>(&'a Stopper);
+        impl Emit for Cut<'_> {
+            fn line(&mut self, _: &str) {
+                self.0.cut();
+            }
+        }
+        let (stopper, begun) = (Stopper::default(), Instant::now());
+        let run = |script: &str| Pc::real().stream_with(&["sh", "-c", script], &mut Cut(&stopper), Some(""), &stopper);
+        assert_eq!((run("echo x; sleep 20"), stopper.stopped()), (-libc::SIGTERM, false));
+        assert_eq!((run("true"), stopper.stopped()), (0, false));
+        stopper.stop(); // between two of them
+        assert_eq!((run("sleep 20"), stopper.stopped()), (-libc::SIGTERM, true));
+        assert!(begun.elapsed().as_secs() < 5);
     }
 }

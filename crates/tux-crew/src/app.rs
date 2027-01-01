@@ -119,7 +119,7 @@ impl App {
         let bridge = Bridge::new(pc, admin, desk, ctx.clone());
         let pages = Pages::new(&bridge);
         let menu = Menu::new(&bridge.settings, menu::pages(|page| !pages.parts(page).is_empty()));
-        let app = App {
+        let mut app = App {
             bridge,
             pages,
             menu,
@@ -141,6 +141,7 @@ impl App {
             pressed_on: None,
         };
         app.dress(ctx);
+        app.bridge.answer_opensnitch();
         app
     }
 
@@ -282,6 +283,9 @@ impl App {
 
     /// Everything that isn't drawing. Also runs while nobody sees the window.
     pub fn think(&mut self, ctx: &Context) {
+        if std::mem::take(&mut self.pages.fitted) {
+            self.fit_menu();
+        }
         let presses =
             |e: &Event| matches!(e, Event::PointerButton { pressed: true, .. } | Event::Key { pressed: true, .. } | Event::AccessKitActionRequest(_));
         if ctx.input(|i| i.events.iter().any(presses)) {
@@ -334,12 +338,26 @@ impl App {
         }
     }
 
+    /// What was installed has a page in the menu, and what went has none. The one in view stays.
+    fn fit_menu(&mut self) {
+        let page = self.menu.page();
+        let pages = menu::pages(|one| one == page || !self.pages.parts(one).is_empty());
+        if pages != self.menu.pages() {
+            self.menu = Menu::new(&self.bridge.settings, pages);
+            self.menu.go_to(&self.bridge.settings, page);
+            self.finder = Search::default();
+        }
+    }
+
     /// Goes to a page, as if somebody had chosen it in the menu, or to one of the views of a page.
     pub fn go_to(&mut self, name: &'static str) {
         let before = self.menu.page();
         let page = self.pages.turn_to(name);
         self.peeks = false;
         self.search.clear(); // the list of what was found would be in front of the page
+        if !self.menu.has(page) {
+            self.menu = Menu::new(&self.bridge.settings, menu::pages(|page| !self.pages.parts(page).is_empty()));
+        }
         self.menu.go_to(&self.bridge.settings, page);
         self.turned(before);
     }

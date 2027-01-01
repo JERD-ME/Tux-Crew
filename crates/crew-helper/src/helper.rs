@@ -9,9 +9,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crew_base::files::{self, Hold};
 use crew_base::pc::Pc;
 use crew_base::system::{self, Pm};
-use crew_base::{ended, files, names};
+use crew_base::{ended, names};
 use nix::fcntl::{AtFlags, OFlag};
 use nix::sys::stat::Mode;
 use nix::unistd::UnlinkatFlags;
@@ -23,6 +24,7 @@ use crate::guard::Never;
 use crate::input::{Heard, Input};
 use crate::out::{Out, Relay, record};
 use crate::removals::Package;
+use crate::traffic::Counter;
 
 /// How a step ends: well, or with one of the numbers in `ended` or below. What a program itself ends with never gets here, because its 3 can mean
 /// something else than ours.
@@ -39,15 +41,6 @@ const LOCK: &str = "/run/linux-janitor.lock";
 
 /// Without one of these, a list could miss what has to stay. So then nothing starts at all.
 const NEEDS: [&str; 1] = ["getent"];
-
-/// Until it is dropped, this is the only one of us that changes something.
-pub struct Lock(File);
-
-impl Drop for Lock {
-    fn drop(&mut self) {
-        let _ = self.0.unlock(); // closing alone is not enough while a program that is just being started still has the file, too
-    }
-}
 
 pub struct Helper {
     pub pc: Pc,
@@ -69,6 +62,8 @@ pub struct Helper {
     /// The never-touch list. None: not known, so nothing is deleted.
     pub never: Option<Never>,
     pub shown: Shown,
+    /// Counts what each program sends and receives, once somebody has asked for it.
+    pub counter: Option<Counter>,
     /// The file of this very program, for root's own copy.
     pub program: PathBuf,
     ending: &'static AtomicBool,
@@ -143,6 +138,7 @@ impl Helper {
             user: None,
             never: None,
             shown: Shown::default(),
+            counter: None,
             program: "/proc/self/exe".into(),
             ending,
         })
@@ -195,8 +191,8 @@ impl Helper {
     }
 
     /// None: another one of us is at work.
-    pub fn lock(&self) -> Option<Lock> {
-        files::hold(&self.pc.path(LOCK)).map(Lock)
+    pub fn lock(&self) -> Option<Hold> {
+        files::hold(&self.pc.path(LOCK))
     }
 
     /// Runs one line of the app. Whoever has the lock already calls `actions::find` instead.

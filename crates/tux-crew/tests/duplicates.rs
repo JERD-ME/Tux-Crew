@@ -103,3 +103,14 @@ fn a_folder_can_open() {
     let folder = rig.pc.home.join("Videos").display().to_string();
     assert_eq!(rig.app().bridge.opened, [folder]);
 }
+
+#[test]
+fn why_nothing_is_looked_for() {
+    let mut rig = rig(1120.0);
+    let list = rig.pc.config_home().join("tux-crew/backups.json");
+    std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+    std::fs::write(list, "x").unwrap();
+    rig.press("Look in your home folder");
+    seen(&mut rig, "It isn't known which files are copies of your backups, so nothing is looked for: the list of backups is damaged");
+    assert!(!rig.sees("The list couldn't be read"));
+}

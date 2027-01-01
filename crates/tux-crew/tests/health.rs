@@ -69,6 +69,7 @@ fn a_graph_for_each() {
     rig.picture("health");
     rig.press("Delete these values…");
     rig.asks("Delete the values of health over time?");
+    assert!(rig.warned("Only the times to start up come back"), "{}", rig.output());
     rig.answer("n");
     rig.frames(3);
     assert!(file(&rig.pc).exists() && rig.sees("Space in use on /"));

@@ -966,11 +966,14 @@ fn wish(h: &Helper, now: &Now, wish: &Wish) -> Result<(Vec<Turn>, Told), i32> {
                 let Some(chain) = table.chain(name) else { continue };
                 // one that blocks too many tries is no rule that lets something in: behind others that do, it would never count
                 let lets = lets && rule.text.ends_with("ACCEPT");
-                if iptables::has(table, chain, &rule.text, lets, who) {
+                // what may come in as often as it likes is asked before one that counts it
+                let limit = chain.rules.iter().position(|r| wish.how == "allow" && iptables::is_limit_for(&r.text, &rule.text));
+                let there = limit.is_none_or(|at| chain.rules[..at].iter().any(|r| r.text == rule.text));
+                if there && iptables::has(table, chain, &rule.text, lets, who) {
                     continue;
                 }
                 let at = if lets { iptables::before_the_end(table, chain, who) } else { iptables::after_the_basics(table, chain) + behind };
-                let at = at.min(chain.rules.len());
+                let at = at.min(limit.unwrap_or(at)).min(chain.rules.len());
                 behind += usize::from(!lets);
                 new.push(format!("+ {}", rule.text));
                 spliced(turn, "filter", name, at, 0, vec![rule]);
@@ -2153,6 +2156,20 @@ X
         assert_eq!((shown.lines().count(), shown.contains("+ -p tcp -m tcp --dport 80 -j ACCEPT")), (5, true), "{shown}");
         assert!(loaded.starts_with("== 4\n*filter\n-I INPUT 4 -p tcp -m tcp --dport 80 -m conntrack --ctstate NEW -m hashlimit"), "{loaded}");
         assert_eq!(loaded.split("== 6").next().unwrap().matches("\n-I ").count(), 1, "{loaded}");
+        // as often as it likes: in front of the one that counts
+        let limited = FOUR.replacen(
+            "-A INPUT ",
+            "-A INPUT -p tcp -m tcp --dport 2222 -m conntrack --ctstate NEW -m hashlimit --hashlimit-above 6/min --hashlimit-burst 6 \
+             --hashlimit-mode srcip --hashlimit-name crew-x -j DROP\n-A INPUT -p tcp -m tcp --dport 2222 -j ACCEPT\n-A INPUT ",
+            1,
+        );
+        let c = bench([&limited, SIX], [&limited, SIX]);
+        for (who, rule) in [("any", ""), ("192.0.2.5", "-s 192.0.2.5 ")] {
+            let (shown, _, _, loaded) = tries(&c, &format!("rule allow in tcp:2222 {who} any now"), "back");
+            let place = if who == "any" { "@ filter INPUT (IPv4, IPv6)" } else { "@ filter INPUT (IPv4)" };
+            assert!(shown.starts_with(&format!("{place}\n+ {rule}-p tcp -m tcp --dport 2222 -j ACCEPT\n")), "{shown}");
+            assert!(loaded.starts_with(&format!("== 4\n*filter\n-I INPUT 1 {rule}-p tcp -m tcp --dport 2222 -j ACCEPT\n")), "{loaded}");
+        }
         // not more ports than iptables takes in one rule
         let many = (1..=20).map(|n| format!("tcp:{n}")).collect::<Vec<_>>().join(",");
         assert_eq!(list(&format!("rule allow in {many} any any kept")).matches("--dports").count(), 2);

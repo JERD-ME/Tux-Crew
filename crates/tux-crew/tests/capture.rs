@@ -193,7 +193,7 @@ fn it_only_looks_while_it_is_in_view() {
     });
     let now = || looks.load(std::sync::atomic::Ordering::SeqCst);
     rig.until("it looked", |_| now() > 0);
-    rig.press("Security check");
+    rig.press("Security dashboard");
     let before = now();
     for _ in 0..350 {
         std::thread::sleep(std::time::Duration::from_millis(10));

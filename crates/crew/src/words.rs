@@ -202,6 +202,8 @@ pub fn page_name(name: &str) -> String {
         "WHAT IS WRONG" => tr!("What's wrong?"),
         "APPS & SOURCES" => tr!("Apps & Sources"),
         "DATE & TIME" => tr!("Date & Time"),
+        "PERFORMANCE" => tr!("Performance"),
+        "SECURE BOOT" => tr!("Secure Boot"),
         "WINETRICKS" => "Winetricks & Protontricks".into(),
         "STEAMTINKERLAUNCH" => crate::steam::tinker::NAME.into(),
         "MEMORY & LIMITS" => tr!("Memory & limits"),
@@ -212,6 +214,12 @@ pub fn page_name(name: &str) -> String {
         "MOBILE MODEM" => tr!("Mobile modem"),
         "DEVICES & PORTS" => tr!("Devices & ports"),
         "RAID" => "RAID".into(),
+        "VERACRYPT" => "VeraCrypt".into(),
+        "SECURITY CHECK" => tr!("Security dashboard"),
+        "KNOWN HOLES" => tr!("Known security holes"),
+        "USB DEVICES" => tr!("USB devices"),
+        "ENCRYPTED BACKUPS" => tr!("Encrypted backups"),
+        "SANDBOXES" => tr!("Sandboxes"),
         _ => tr(&capital(name), &[]),
     }
 }

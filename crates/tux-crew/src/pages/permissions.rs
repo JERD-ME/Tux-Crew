@@ -18,22 +18,34 @@ use crate::rows::fold_button;
 use crate::tools::STALE;
 use crate::{run, search};
 
-/// snaps: there are some of these, too.
-fn hint(snaps: bool) -> String {
+/// snaps: there are some of these, too. weak: and this system can't hold them back in everything.
+fn hint(snaps: bool, weak: bool) -> String {
     if snaps {
-        return tr!(
+        let text = tr!(
             "What your Flatpak and Snap apps may reach. Take a tick away to forbid it, and tick it again to undo that. It counts from the app's next start. Snap apps need your password for that."
         );
+        let less =
+            tr!("This system doesn't have all that Snap needs for its sandboxes, so a Snap app can still reach some of what you take from it.");
+        return if weak { text + " " + &less } else { text };
     }
     tr!(
         "What your Flatpak apps may reach. Take a tick away to forbid it, and tick it again to undo that. It counts from the app's next start, and needs no password."
     )
 }
 
-fn all(pc: &Pc) -> Result<Vec<App>, String> {
-    let mut all = permissions::apps(pc)?;
-    all.extend(snapperms::apps(pc));
-    Ok(all)
+struct Seen {
+    apps: Vec<App>,
+    /// Snap is there, but it didn't answer.
+    no_snap: bool,
+    weak: bool,
+}
+
+fn all(pc: &Pc) -> Result<Seen, String> {
+    let (mut apps, snaps) = (permissions::apps(pc)?, snapperms::apps(pc));
+    let no_snap = snaps.is_none();
+    let weak = snaps.as_ref().is_some_and(|all| !all.is_empty()) && snapperms::is_weak(pc);
+    apps.extend(snaps.into_iter().flatten());
+    Ok(Seen { apps, no_snap, weak })
 }
 
 /// One app: a line that opens its permissions.
@@ -93,6 +105,8 @@ pub struct Permissions {
     again: Option<Pressed>,
     /// Another page has asked for this app. It stands first, and is open.
     wanted: Option<String>,
+    /// This system can't hold Snap apps back in everything.
+    weak: bool,
 }
 
 fn page(app: &mut crate::app::App) -> &mut Permissions {
@@ -129,17 +143,22 @@ impl Permissions {
         );
     }
 
-    fn show_all(&mut self, apps: Result<Vec<App>, String>) {
+    fn show_all(&mut self, seen: Result<Seen, String>) {
         self.reading = false;
         self.note.clear();
         let before = std::mem::take(&mut self.cards);
         let mut open: HashSet<(&str, bool)> = before.iter().filter(|c| c.open).map(|c| (c.app.id.as_str(), c.app.user_install)).collect();
         let wanted = std::mem::take(&mut self.wanted);
         open.extend(wanted.as_deref().map(|id| [(id, true), (id, false)]).into_iter().flatten());
-        match apps {
+        match seen {
             Err(error) => self.text = tr!("The list couldn't be read: {error}", error),
-            Ok(apps) => {
-                self.text = if apps.is_empty() { tr!("No Flatpak or Snap apps are installed.") } else { String::new() };
+            Ok(Seen { apps, no_snap, weak }) => {
+                self.weak = weak;
+                self.text = match () {
+                    () if no_snap => tr!("Snap didn't answer, so its apps are missing here."),
+                    () if apps.is_empty() => tr!("No Flatpak or Snap apps are installed."),
+                    () => String::new(),
+                };
                 self.cards = apps.into_iter().map(|app| Card { open: open.contains(&(app.id.as_str(), app.user_install)), app }).collect();
                 self.cards.sort_by_cached_key(|c| (Some(&c.app.id) != wanted.as_ref(), c.wide().next().is_none(), c.app.name.to_lowercase()));
             }
@@ -277,7 +296,7 @@ fn switch(ui: &mut Ui, p: &Permission, on: &mut bool, free: bool) -> egui::Respo
 impl Page for Permissions {
     fn show(&mut self, ui: &mut Ui, bridge: &mut Bridge) {
         let (free, text, note) = (!self.busy(), self.text.clone(), self.note.clone());
-        let snaps = self.cards.iter().any(|c| snapperms::is_snap(&c.app));
+        let (snaps, weak) = (self.cards.iter().any(|c| snapperms::is_snap(&c.app)), self.weak);
         let (mut read, mut pressed) = (false, None);
         let mut low = |ui: &mut Ui| drop(kit::text(ui, &note));
         sections(
@@ -288,7 +307,7 @@ impl Page for Permissions {
                     read = button(&rescan()).show_if(ui, free).clicked();
                     ui.vertical(|ui| {
                         ui.add_space(worn(ui).px(3.0));
-                        kit::dim(ui, if text.is_empty() { hint(snaps) } else { text });
+                        kit::dim(ui, if text.is_empty() { hint(snaps, weak) } else { text });
                     });
                 });
             },

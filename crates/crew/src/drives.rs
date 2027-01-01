@@ -4,11 +4,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crew_base::disk::{COMES_AND_GOES, No};
+use crew_base::disk::{self, COMES_AND_GOES, No};
+use crew_base::files::Mount;
 use crew_base::secret::Secret;
 use serde_json::Value;
 
 use crate::cleanup::shown;
+use crate::disks;
 use crate::odd;
 use crate::pc::{Emit, Pc, Stopper};
 use crate::step::{Job, ended, job};
@@ -89,6 +91,11 @@ impl Block {
         !["", "crypto_LUKS", "BitLocker", "swap", "LVM2_member", "zfs_member"].contains(&self.holds.as_str()) && !self.holds.ends_with("_raid_member")
     }
 
+    /// An open volume of VeraCrypt, which only that closes again.
+    pub fn is_vault(&self) -> bool {
+        self.places.iter().chain([&String::new()]).any(|place| disks::is_vault(&self.path, place))
+    }
+
     /// What the admin helper can do with it. Whether it may, is said when it is asked for.
     pub fn can_be_set_up(&self) -> Vec<Can> {
         let mut can = vec![];
@@ -118,6 +125,9 @@ impl Block {
 
     pub fn can(&self) -> Vec<Can> {
         let mut can = vec![];
+        if self.is_vault() {
+            return can;
+        }
         if self.has_files() && !self.busy && self.places.is_empty() && self.inside.is_empty() {
             can.push(Can::Mount);
         }
@@ -256,6 +266,26 @@ pub(crate) fn is_same(now: &Block, old: &Block) -> bool {
     of(now) == of(old)
 }
 
+/// Why the admin helper can't write into this folder.
+pub fn why_private(pc: &Pc, folder: &Path) -> Option<String> {
+    disk::mount_of(pc, folder).filter(Mount::is_private).map(|_| {
+        tr!(
+            "Only your own programs can look into this folder, as into that of a network drive that was opened in the file manager. Take one on another drive."
+        )
+    })
+}
+
+/// Why nothing goes into this folder, when what is on a drive must not be written over. drives: those that it must not be on.
+pub fn why_not_there(pc: &Pc, folder: &Path, drives: &[String]) -> Option<String> {
+    match disk::drives_of(pc, folder) {
+        None => Some(tr!("The app can't tell which drive this folder is on. Take one on another drive, such as a USB stick.")),
+        Some(own) if own.iter().any(|one| drives.contains(one)) => Some(tr!(
+            "This folder is on the same drive. What is written there could go over the very files that you want back. Take one on another drive, such as a USB stick."
+        )),
+        Some(_) => None,
+    }
+}
+
 pub(crate) fn other() -> String {
     tr!("Another drive is in its place now, so nothing was done. Rescan first.")
 }
@@ -367,6 +397,9 @@ pub fn words(b: &Block) -> String {
     if b.read_only {
         parts.push(tr!("read-only"));
     }
+    if b.is_vault() {
+        parts.push(tr!("open with VeraCrypt, which closes it"));
+    }
     parts.retain(|part| !part.is_empty());
     parts.join(", ")
 }
@@ -440,6 +473,8 @@ mod tests {
         ] {
             assert_eq!(by_path(path).can(), can, "{path}");
         }
+        let vault = Block { path: "/dev/mapper/veracrypt1".into(), ..by_path("/dev/mapper/luks-1") };
+        assert!(vault.can().is_empty() && words(&vault).ends_with(", open with VeraCrypt, which closes it"));
         let locked = Block { inside: vec![], ..by_path("/dev/sda2") };
         assert_eq!((locked.can(), words(&locked)), (vec![Can::Unlock], "Encrypted, locked, 29.8 GB".into()));
         let windows = Block { holds: "BitLocker".into(), ..locked.clone() };

@@ -83,6 +83,32 @@ fn saves_are_copied_and_come_back() {
     assert!(rig.pc.path(format!("{HOME}/steamapps/appmanifest_440.acf")).exists());
 }
 
+/// Steam was a Flatpak before, and its data are still there, but nothing of the game.
+#[test]
+fn copies_of_a_steam_that_was_there_before() {
+    let mut rig = page("GAME SAVES", 1120.0, 800.0);
+    let (own, away) = (rig.pc.path(HOME), rig.pc.path("/away"));
+    let flatpak = rig.pc.home.join(".var/app/com.valvesoftware.Steam/.local/share/Steam/steamapps");
+    std::fs::create_dir_all(flatpak.join("compatdata/1091500/pfx/drive_c/users/steamuser/Saved Games/Neon")).unwrap();
+    std::fs::write(flatpak.join("compatdata/1091500/pfx/drive_c/users/steamuser/Saved Games/Neon/one.sav"), "level 5").unwrap();
+    std::fs::write(flatpak.join("appmanifest_1091500.acf"), "\"AppState\"\n{\n\t\"name\"\t\t\"Neon Town\"\n}\n").unwrap();
+    std::fs::rename(&own, &away).unwrap();
+    saves::set_place(&rig.pc, &rig.pc.home.join("Copies")).unwrap();
+    let mut said = vec![];
+    saves::back_up(&rig.pc, &saves::place(&rig.pc).unwrap(), "1091500", &mut said, &crew::pc::Stopper::default());
+    assert!(said.iter().any(|line| line.starts_with("Neon Town: 1 file")), "{said:?}");
+    std::fs::rename(&away, &own).unwrap();
+    std::fs::remove_dir_all(flatpak.join("compatdata")).unwrap();
+    std::fs::remove_file(flatpak.join("appmanifest_1091500.acf")).unwrap();
+    rig.press("Rescan");
+    rig.until_sees("The copies are in");
+    let rows: Vec<String> = rig.lines().into_iter().filter(|line| line.starts_with("Neon Town")).collect();
+    assert!(rows.len() == 2 && rows.iter().any(|row| row.ends_with("none")), "{rows:?}");
+    rig.choose(rows.iter().find(|row| !row.ends_with("none")).unwrap());
+    assert!(rig.sees("They can go into the one that is here."));
+    assert!(rig.can_use("Bring saves back…"));
+}
+
 #[test]
 fn leftover_data_says_first_where_saves_are() {
     let mut rig = page("LEFTOVER GAME DATA", 1120.0, 900.0);

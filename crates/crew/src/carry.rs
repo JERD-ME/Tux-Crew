@@ -151,8 +151,7 @@ impl Carried {
         };
         let kept = || {
             let mut all = keep::load(pc).map_err(|e| e.to_string())?;
-            let new: Vec<Kept> = self.kept.into_iter().filter(|k| !all.iter().any(|old| old.kind == k.kind && old.id == k.id)).collect();
-            all.extend(new);
+            self.kept.into_iter().for_each(|new| keep::put(&mut all, new));
             keep::save(pc, &all).map_err(|e| text::reason(&e))
         };
         note(tr!("Never touch"), kept());
@@ -239,6 +238,25 @@ mod tests {
         assert_eq!(profiles::load(&two.pc).unwrap(), [profile("Weekly", "trash"), profile("Monthly", "caches")]);
         assert_eq!(alerts::load(&two.pc).limits, Limits { cpu: 91, gpu: 82, ssd: 73 });
         assert!(!alerts::load(&two.pc).on());
+    }
+
+    /// A package here and a Flatpak there: the list has everything of both afterwards.
+    #[test]
+    fn what_protects_an_app_is_joined() {
+        let home = Home::new();
+        let app = |path: &str, package: &str| Kept {
+            kind: keep::Kind::App,
+            id: "org.example.Paint".into(),
+            packages: vec![package.into()],
+            ..keep::folder(Path::new(path))
+        };
+        keep::save(&home.pc, &[app("/a/one", "paint")]).unwrap();
+        let there = Carried { kept: vec![app("/a/two", "paint-data")], ..Carried::default() };
+        assert_eq!(there.apply(&home.pc), Vec::<String>::new());
+        let all = keep::load(&home.pc).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].paths, [PathBuf::from("/a/one"), "/a/two".into()]);
+        assert_eq!(all[0].packages, ["paint", "paint-data"]);
     }
 
     #[test]

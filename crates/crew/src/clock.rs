@@ -76,8 +76,12 @@ pub fn sources(pc: &Pc) -> Vec<Source> {
     let mut all = vec![];
     if pc.have("chronyc") {
         let read = |out: &str| odd::some_of(out, out.lines().filter_map(chrony).collect());
-        // -N: the names from its settings. Without it, it looks up a name for each address, every time
-        all.extend(odd::ask(pc, HERE, 20.0, &["chronyc", "-N", "-c", "sources"], read).unwrap_or_default());
+        // -N: the names from its settings, which chrony 4 and newer know. Otherwise only the addresses: it would look up a name for each, every time
+        let names = pc.ask(20.0, &[], ["chronyc", "-N", "-c", "sources"]);
+        all = names.out.lines().filter(|_| names.code == 0).filter_map(chrony).collect();
+        if all.is_empty() {
+            all = odd::ask(pc, HERE, 20.0, &["chronyc", "-n", "-c", "sources"], read).unwrap_or_default();
+        }
     }
     if all.is_empty() && has_systemd(pc) && pc.have("timedatectl") {
         let out = pc.run_for(10.0, ["timedatectl", "show-timesync"]).1;
@@ -172,6 +176,12 @@ mod tests {
             ]
         );
         assert_eq!(drift(&pc), Some("7.1 ms".into()));
+        // before chrony 4, nothing gives the names
+        let old = home
+            .pc
+            .clone()
+            .programs(&[("chronyc", 1, "chronyc: invalid option -- 'N'"), ("chronyc -n -c sources", 0, "^,*,192.0.2.7,2,6,377,25,0.1,0.1,0.1\n")]);
+        assert_eq!(sources(&old).iter().map(|one| &one.name[..]).collect::<Vec<_>>(), ["192.0.2.7"]);
         let off = home.pc.clone().programs(&[("chronyc", 0, "00000000,,0,0.0,0.0,0.0,0.0,0,0,0,1.0,1.0,0.0,Not synchronised")]);
         assert_eq!(drift(&off), None);
     }

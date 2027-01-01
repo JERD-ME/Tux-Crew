@@ -264,8 +264,8 @@ fn add_battery(page: &mut Page, p: &Path) {
     let says = |file: &str| Some(text(&p.join(file))).filter(|t| !t.is_empty());
     let called = joined([says("manufacturer"), says("model_name")].into_iter().flatten(), " ");
     let name = if called.is_empty() { name_of(p) } else { called };
-    let s = if name_of(p).starts_with("hid-") {
-        // A keyboard, mouse or controller, and the name can be that of its owner, too
+    let s = if name_of(p).starts_with("hid-") || says("scope").as_deref() == Some("Device") {
+        // A keyboard, mouse or controller. The name can be that of its owner, or have a serial number in it
         let s = page.section("Battery of a wireless device");
         s.add_private("Name", name);
         s

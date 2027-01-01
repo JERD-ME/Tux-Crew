@@ -6,7 +6,7 @@ use std::net::IpAddr;
 /// What belongs to other programs with names that a person could take, too: iptables keeps its chains in there.
 const OF_IPTABLES: [&str; 5] = ["filter", "nat", "mangle", "raw", "security"];
 /// Tables of programs that make them anew by themselves. They also get into a start file when somebody saves all rules at work.
-const OF_PROGRAMS: [&str; 13] = [
+const OF_PROGRAMS: [&str; 14] = [
     "crowdsec",
     "crowdsec6",
     "docker-bridges",
@@ -18,6 +18,7 @@ const OF_PROGRAMS: [&str; 13] = [
     "lxd",
     "mullvad",
     "netavark",
+    "opensnitch",
     "sshguard",
     "waydroid",
 ];
@@ -277,38 +278,58 @@ pub fn has(table: &Table, chain: &Chain, text: &str, lets: bool, who: Option<&st
     chain.rules.iter().position(|r| r.text == text).is_some_and(|at| chain.rules[..at].iter().all(passes))
 }
 
+/// Does this rule only count how often somebody tries what the other one lets in?
+pub fn is_limit_for(rule: &str, text: &str) -> bool {
+    let port = ["tcp dport ", "udp dport "].iter().find_map(|first| text.find(first)).map_or("", |at| &text[at..]);
+    let about = port.strip_suffix("accept").unwrap_or(port);
+    rule.contains("limit rate over") && rule.contains(about) && ["drop", "reject"].iter().any(|end| words(rule).contains(end))
+}
+
 /// The rule in front of which something has to stand to be blocked, whatever else is let in. None: at the end.
 pub fn after_the_basics(chain: &Chain) -> Option<u64> {
     chain.rules.iter().find(|r| !is_basic(&r.text)).map(|r| r.handle)
 }
 
-/// Is there such a rule here or in a chain that this one leads to?
+/// What is left of a rule without what only counts it and writes it down.
+fn decides<'a, 'b>(words: &'a [&'b str]) -> &'a [&'b str] {
+    let mut left = words;
+    loop {
+        left = match left {
+            ["log", "prefix" | "level", _, rest @ ..] | ["log", rest @ ..] => rest,
+            ["counter", "packets", _, "bytes", _, rest @ ..] | ["counter", rest @ ..] => rest,
+            _ => return left,
+        };
+    }
+}
+
+/// Is there such a rule here or in a chain that this one leads to? Not in one to which only some of it comes.
 fn is_let_in(table: &Table, chain: &Chain, fits: impl Fn(&str) -> bool) -> bool {
     let lets = |c: &Chain| c.rules.iter().any(|r| words(&r.text).contains(&"accept") && fits(&r.text));
-    let leads = |to: &Chain| chain.rules.iter().any(|r| words(&r.text).windows(2).any(|w| ["jump", "goto"].contains(&w[0]) && w[1] == to.name));
+    let leads = |to: &Chain| chain.rules.iter().any(|r| matches!(decides(&words(&r.text)), ["jump" | "goto", name, ..] if *name == to.name));
     lets(chain) || table.chains.iter().any(|to| leads(to) && lets(to))
 }
 
 /// Is all kept out that no rule lets in? By the policy, or by a rule that is about everything.
 pub fn shuts(table: &Table, chain: &Chain) -> bool {
     fn ends(table: &Table, chain: &Chain, deep: usize) -> bool {
-        chain.rules.iter().any(|r| {
-            let words = words(&r.text);
-            let mut left = &words[..];
-            if let ["log", "prefix", _, rest @ ..] | ["log", rest @ ..] = left {
-                left = rest;
-            }
-            if let ["counter", "packets", _, "bytes", _, rest @ ..] | ["counter", rest @ ..] = left {
-                left = rest;
-            }
-            match left {
-                ["drop" | "reject", ..] => true,
-                ["jump" | "goto", to, ..] => deep < 8 && table.chains.iter().any(|c| c.name == *to && ends(table, c, deep + 1)),
-                _ => false,
-            }
+        chain.rules.iter().any(|r| match decides(&words(&r.text)) {
+            ["drop" | "reject", ..] => true,
+            ["jump" | "goto", to, ..] => deep < 8 && table.chains.iter().any(|c| c.name == *to && ends(table, c, deep + 1)),
+            _ => false,
         })
     }
     chain.base.as_ref().is_some_and(|b| b.drops) || ends(table, chain, 0)
+}
+
+/// How many of its rules let something in, themselves or in a chain that they lead to. What is let in everywhere doesn't count, such as answers.
+pub fn lets_in(table: &Table, chain: &Chain) -> usize {
+    fn lets(table: &Table, rule: &Rule, deep: usize) -> bool {
+        let words = words(&rule.text);
+        let to = words.windows(2).filter(|w| ["jump", "goto"].contains(&w[0])).map(|w| w[1]);
+        let leads = |to: &str| table.chains.iter().any(|c| c.name == to && c.rules.iter().any(|r| lets(table, r, deep + 1)));
+        !is_basic(&rule.text) && (words.contains(&"accept") || deep < 8 && to.into_iter().any(leads))
+    }
+    chain.rules.iter().filter(|r| lets(table, r, 0)).count()
 }
 
 /// Are the answers to the PC's own questions let in, here or in a chain that this one leads to? A rule for one port doesn't do that.
@@ -351,7 +372,9 @@ pub fn basics(table: &Table, chain: &Chain, out: bool) -> Vec<&'static str> {
     if !lets_answers_in(table, chain) {
         found.push("ct state established,related accept");
     }
-    if !is_let_in(table, chain, |text| cards.iter().any(|card| text.contains(card))) {
+    // all of it, and not one port
+    let itself = |text: &str| cards.iter().any(|card| text.strip_prefix(card).is_some_and(|rest| decides(&words(rest)).starts_with(&["accept"])));
+    if !is_let_in(table, chain, itself) {
         found.push(if out { "oif \"lo\" accept" } else { "iif \"lo\" accept" });
     }
     if table.family != "ip" && !lets_neighbours_in(table, chain, out) {
@@ -374,6 +397,26 @@ mod tests {
         let rules: String = rules.iter().enumerate().map(|(n, rule)| format!("\t\t{rule} # handle {}\n", n + 10)).collect();
         let head = "table inet filter { # handle 1\n\tchain input { # handle 1\n\t\ttype filter hook input priority filter; policy accept;\n";
         read(&format!("{head}{rules}\t}}\n}}\n")).remove(0)
+    }
+
+    #[test]
+    fn a_chain_for_some_of_it_is_none_for_all() {
+        let text = |to: &str| {
+            format!(
+                "table ip mine {{ # handle 1\n\tchain input {{ # handle 1\n\t\ttype filter hook input priority filter; policy accept;\n\t\t{to} # handle 4\n\t}}\n\n\
+                 \tchain more {{ # handle 2\n\t\tct state established,related accept # handle 5\n\t\tiif \"lo\" accept # handle 6\n\t}}\n}}\n"
+            )
+        };
+        let needs = |to: &str| {
+            let table = read(&text(to)).remove(0);
+            basics(&table, &table.chains[0], false)
+        };
+        for to in ["jump more", "counter packets 4 bytes 7 jump more", "log prefix \"in \" goto more", "log level info counter jump more"] {
+            assert!(needs(to).is_empty(), "{to}");
+        }
+        for to in ["tcp dport 22 jump more", "iifname \"eth0\" goto more", "ip saddr 192.0.2.0/24 counter packets 1 bytes 1 jump more"] {
+            assert_eq!(needs(to), ["ct state established,related accept", "iif \"lo\" accept"], "{to}");
+        }
     }
 
     #[test]
@@ -402,6 +445,9 @@ mod tests {
         ] {
             assert_eq!(needs(&[answers, lo, rule]).is_empty(), enough, "{rule}");
         }
+        // what the PC says to itself over one port only, and a chain to which only some of it comes
+        assert_eq!(needs(&[answers, find, "iif \"lo\" tcp dport 631 accept"]), [lo]);
+        assert!(needs(&[answers, find, "iifname \"lo\" counter packets 1 bytes 2 accept comment \"x\""]).is_empty());
         let three = ["icmpv6 type nd-neighbor-solicit accept", "icmpv6 type nd-neighbor-advert accept", "icmpv6 type nd-router-advert accept"];
         assert!(needs(&[&[answers, lo], &three[..]].concat()).is_empty());
     }

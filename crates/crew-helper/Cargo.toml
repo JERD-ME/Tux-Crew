@@ -9,7 +9,7 @@ repository.workspace = true
 [dependencies]
 crew-base.workspace = true
 libc.workspace = true
-nix = { workspace = true, features = ["dir", "sched"] }
+nix = { workspace = true, features = ["dir", "net", "sched"] }
 serde_json.workspace = true
 sha2.workspace = true
 

@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 use crew::atstart::{self, CRYPTTAB, Row, Wish};
 use crew::drives::{self, Block, Can};
 use crew::fstab::{FILE, Line, shown};
+use crew::pc::Pc;
 use crew::{text, tr};
 
 use super::Pages;
@@ -35,17 +36,24 @@ pub struct Table {
 /// Asks how this drive should be mounted. It was chosen in the list of drives.
 pub fn take(app: &mut App, b: Block) {
     app.go_to("AT EACH START");
-    let page = &mut app.pages.atstart;
-    let form = details(&app.bridge, &b);
-    page.tool.adding = Some(b);
-    page.fill(&app.bridge, Act::Add, form);
+    let pc = app.bridge.pc.clone();
+    // a drive that sleeps, or is failing, can need long for its answer
+    app.bridge.aside(
+        move |_| (details(&pc, &b), b),
+        |app, found| {
+            let Ok((form, b)) = found else { return };
+            let page = &mut app.pages.atstart;
+            page.tool.adding = Some(b);
+            page.fill(&app.bridge, Act::Add, form);
+        },
+    );
 }
 
-fn details(bridge: &Bridge, b: &Block) -> Form {
+fn details(pc: &Pc, b: &Block) -> Form {
     let mut fields =
-        vec![Field::text("place", tr!("Folder")).value(&atstart::place(&bridge.pc, b)).long(), Field::tick("read-only", tr!("Only for reading"))];
+        vec![Field::text("place", tr!("Folder")).value(&atstart::place(pc, b)).long(), Field::tick("read-only", tr!("Only for reading"))];
     if atstart::has_owners(&b.holds) {
-        let mine = if atstart::has_a_system(&bridge.pc, b) { "" } else { "yes" };
+        let mine = if atstart::has_a_system(pc, b) { "" } else { "yes" };
         fields.push(Field::tick("mine", tr!("Let me write to it")).value(mine));
     }
     fields.push(Field::text("more", tr!("More options")).hint(tr!("such as noatime")));
@@ -67,6 +75,14 @@ fn line(row: &Row) -> Thing<Table> {
     };
     let more = match (&row.line, row.gone) {
         (None, false) if row.locked => tr!("Lines of crypttab are only shown. The page Drives unlocks drives, and can change their passwords."),
+        (Some(line), _) if row.by_hand => {
+            shown(&line.text)
+                + "\n"
+                + &tr!(
+                    "A folder above it doesn't belong to root alone, so the app can't mount it there. To change this line, edit {file} by hand.",
+                    file = FILE
+                )
+        }
         (Some(line), true) => {
             tr!("This one isn't there, and the PC may wait for it at the next start. Turn the line off, or change it.") + "\n" + &shown(&line.text)
         }
@@ -82,6 +98,7 @@ fn line(row: &Row) -> Thing<Table> {
     let thing =
         Thing::new(format!("{} {} {}", row.on, row.what, row.place), [what.clone(), row.place.clone(), how]).group(group).shade(shade).more(more);
     match &row.line {
+        Some(line) if row.by_hand => thing.can(line.clone(), if row.on { vec![Act::Off, Act::Remove] } else { vec![Act::Remove] }),
         Some(line) if row.on => thing.can(line.clone(), [Act::Change, Act::Off, Act::Remove]),
         Some(line) => thing.can(line.clone(), [Act::On, Act::Remove]),
         None => thing,
@@ -167,7 +184,7 @@ impl Tool for Table {
                 let note = tr!("The options stand between commas, as in the file. With nofail, the PC also starts when the drive isn't there.");
                 Next::Fill(Form::new(tr!("Change how {place} is mounted", place = line.place), tr!("Go on…"), fields).note(note))
             }
-            (Act::Off, Some(line)) => atstart::off(line).into(),
+            (Act::Off, Some(line)) => atstart::off(&bridge.pc, line).into(),
             (Act::On, Some(line)) => atstart::on(&bridge.pc, line).into(),
             (Act::Remove, Some(line)) => atstart::remove(line).into(),
             _ => Next::Nothing,

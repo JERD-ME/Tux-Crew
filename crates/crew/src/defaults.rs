@@ -412,9 +412,11 @@ pub fn choose(pc: &Pc, key: &str, id: Option<&str>) -> io::Result<()> {
         None => None,
     };
     let lists = lists(pc);
-    let mine: Vec<&str> = types.iter().filter(|t| app.is_none_or(|app| opens(&lists, app, t))).copied().collect();
-    let files = own(pc);
     let plasma = plasma(pc).filter(|_| key == "web");
+    // the setting of Plasma can name one that no menu entry and no list names for this
+    let of_plasma = |app: &Opener| plasma.as_ref().is_some_and(|(_, set)| *set == app.id || format!("{set}.desktop") == app.id);
+    let mine: Vec<&str> = types.iter().filter(|t| app.is_none_or(|app| of_plasma(app) || opens(&lists, app, t))).copied().collect();
+    let files = own(pc);
     // a list that can't be read must not be replaced by one that has only this in it
     for file in files.iter().chain(plasma.iter().map(|(file, _)| file)) {
         if file.symlink_metadata().is_ok() && text_of(file).is_none() {
@@ -485,8 +487,11 @@ pub fn choose_step(one: &Default, app: Option<&Opener>) -> Fix {
         Some(app) => tr!("Open with {app}: {what}", app = app.name, what),
         None => tr!("Leave it to the system: {what}", what),
     };
-    // nothing is lost by it, and the same button changes it back
-    Fix { free: true, ..step(title, String::new(), move |pc| choose(pc, key, id.as_deref())) }
+    // Plasma can have a command there, which this page can't put back
+    let command = one.by == By::User && one.id.is_empty() && !one.now.is_empty();
+    let note = if command { tr!("This replaces the command that is set now: {command}", command = one.now.join(", ")) } else { String::new() };
+    // otherwise nothing is lost by it, and the same button changes it back
+    Fix { free: !command, ..step(title, note, move |pc| choose(pc, key, id.as_deref())) }
 }
 
 pub fn repair_step(gone: &[Gone]) -> Fix {
@@ -566,6 +571,14 @@ mod tests {
         pc.put("/home/alex/.config/kdeglobals", "[General]\nBrowserApplication=see.desktop\n");
         let state = read(&pc);
         assert!(of(&state, "web").id == "see.desktop" && of(&state, "web").can.iter().any(|app| app.id == "see.desktop"));
+        // and it stays so when it is chosen once more
+        choose(&pc, "web", Some("see.desktop")).unwrap();
+        assert_eq!((&of(&read(&pc), "web").id[..], plasma(&pc)), ("see.desktop", None));
+        let app = of(&state, "web").can[0].clone();
+        assert!(choose_step(of(&state, "web"), Some(&app)).free);
+        pc.put("/home/alex/.config/kdeglobals", "[General]\nBrowserApplication=!fox -P work\n");
+        let fix = choose_step(of(&read(&pc), "web"), Some(&app));
+        assert!(!fix.free && fix.note.contains("fox -P work"), "{}", fix.note);
     }
 
     #[test]

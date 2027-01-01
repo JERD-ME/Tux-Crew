@@ -2,7 +2,7 @@
 //! One scheduled run: does what is due with nobody there to answer anything, waits for the admin part, and tells what became of it all.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::fs::{self, File};
+use std::fs;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -13,10 +13,13 @@ use regex::Regex;
 
 use crate::admin::Admin;
 use crate::checks::{self, Check, smart_result};
+use crate::dashboard::{self, Pace};
 use crate::diary::{Diary, Log};
+use crate::files::Hold;
 use crate::fixes::file_report;
 use crate::keep::Unreadable;
 use crate::live::{self, Record, Step, Summary, needs_you, package_changes, uptime};
+use crate::looks::Look;
 use crate::names::NAME;
 use crate::pc::{Emit, Pc, Stopper};
 use crate::schednote::{Outcome, Password, Stage, end_words, notify, remember, start_words};
@@ -27,8 +30,8 @@ use crate::schedule::{
 use crate::settings::Settings;
 use crate::step::{Ended, Fix, Mark, ended};
 use crate::system::{System, on_battery, online};
-use crate::text::{clean_line, reason};
-use crate::{changes, copies, crashes, goback, health, instance, looks, restore, saves, security, steam, tr, trn};
+use crate::text::{capital, clean_line, reason};
+use crate::{changes, copies, crashes, goback, health, instance, looks, restore, saves, sealed, steam, tr, trn};
 
 /// Held by a scheduled run, from its beginning to its end.
 const RUN_LOCK: &str = "tux-crew-run.lock";
@@ -45,8 +48,13 @@ const REST: f64 = 600.0;
 const LONGEST: f64 = 6.0 * 3600.0;
 /// Does this step of the user need the network?
 fn needs_network(pc: &Pc, id: &str) -> bool {
-    let far = |b: &copies::Backup| !matches!(b.to, copies::Place::Folder(_));
-    id == "flatpak-update" || id == copies::STEP && copies::load(pc).is_ok_and(|all| all.iter().any(far))
+    let far = |place: &copies::Place| !matches!(place, copies::Place::Folder(_));
+    match id {
+        "flatpak-update" => true,
+        copies::STEP => copies::load(pc).is_ok_and(|all| all.iter().any(|b| far(&b.to))),
+        sealed::STEP => sealed::load(pc).is_ok_and(|all| all.iter().any(|b| far(&b.to))),
+        _ => false,
+    }
 }
 
 // ---------- what the admin part did -----------------------------------------------------
@@ -175,9 +183,9 @@ fn whole<T>(work: impl FnOnce() -> T) -> Result<T, String> {
 }
 
 /// The checks behind "check-up" and "security".
-pub fn checks_of(item: &str) -> Vec<(String, Check)> {
+pub fn checks_of(item: &str) -> Vec<Look> {
     if item == "security" {
-        return security::checks();
+        return dashboard::checks(Pace::Slow);
     }
     let mut all = checks::checks();
     let changed: Check = |pc, system| {
@@ -185,11 +193,11 @@ pub fn checks_of(item: &str) -> Vec<(String, Check)> {
         Some(changes::check(pc, system))
     };
     all.insert(1.min(all.len()), (tr!("What changed since the last check-up"), changed));
-    all
+    all.into_iter().map(Look::check).collect()
 }
 
 /// The lock of whoever changes something, as soon as no window has it.
-fn wait_turn(pc: &Pc, pause: &mut dyn FnMut(f64)) -> Option<File> {
+fn wait_turn(pc: &Pc, pause: &mut dyn FnMut(f64)) -> Option<Hold> {
     let mut waited = 0.0;
     loop {
         let turn = instance::hold(pc, WORK_LOCK);
@@ -204,7 +212,7 @@ fn wait_turn(pc: &Pc, pause: &mut dyn FnMut(f64)) -> Option<File> {
 /// Runs one step of the user's own.
 fn do_step(pc: &Pc, item: &Item, fix: &Fix, log: &mut Log) -> Step {
     let begun = pc.steady();
-    if ["flatpak-update", copies::STEP, saves::STEP].contains(&item.id.as_str()) && on_battery(pc) {
+    if ["flatpak-update", copies::STEP, sealed::STEP, saves::STEP].contains(&item.id.as_str()) && on_battery(pc) {
         return Step::new(&item.title, Mark::Skip, skipped("battery"), 0.0);
     }
     let mut out = Output { log, last: String::new() };
@@ -317,7 +325,7 @@ impl Notes {
 /// What the tests put something else in the place of.
 struct Tools<'a> {
     items: &'a dyn Fn(&Pc, &System, &BTreeSet<String>) -> Result<Vec<Item>, Unreadable>,
-    checks: fn(&str) -> Vec<(String, Check)>,
+    checks: fn(&str) -> Vec<Look>,
     /// Sleeps so many seconds.
     pause: &'a mut dyn FnMut(f64),
     /// Ends this process after so many seconds. 0: it may go on.
@@ -482,13 +490,15 @@ impl Round<'_> {
         let mut summary = Summary { seconds: self.pc.steady() - self.begun, ..self.summary.clone() };
         summary.steps.extend(left.into_iter().map(|id| Step::new(self.title(id), kind, words, 0.0)));
         let new = remember(self.pc, &summary, &self.log.place(), self.manual, false);
-        let new = self.notes.noted(new);
-        self.notes.drop_interim();
-        self.notes.interim = new;
+        // the one before it is better than none, when the disk is full
+        if let Some(new) = self.notes.noted(new) {
+            self.notes.drop_interim();
+            self.notes.interim = Some(new);
+        }
     }
 
     /// Runs one of the checks. Says its mark and words for the summary.
-    fn look(&mut self, item: &str, checks: fn(&str) -> Vec<(String, Check)>) -> (Mark, String, Vec<String>) {
+    fn look(&mut self, item: &str, checks: fn(&str) -> Vec<Look>) -> (Mark, String, Vec<String>) {
         let (mut found, mut broken) = (vec![], 0);
         let mut broke = |title: &str, e: String| {
             broken += 1;
@@ -503,9 +513,9 @@ impl Round<'_> {
                 Err(e) => found.push(broke(&self.title(item), e)),
             }
         } else {
-            for (name, check) in checks(item) {
+            for Look { name, run } in checks(item) {
                 // one broken check must not hide the others
-                match whole(|| check(self.pc, &self.system)) {
+                match whole(|| run(self.pc, &self.system)) {
                     Ok(report) => found.extend(report),
                     Err(e) => found.push(broke(name.split(" (").next().unwrap_or_default(), e)),
                 }
@@ -522,10 +532,10 @@ impl Round<'_> {
         if broken > 0 {
             said.push(trn!("{n} check didn't work here", "{n} checks didn't work here", broken));
         }
-        if said.is_empty() { (Mark::Ok, tr!("Nothing needs your attention"), attention) } else { (Mark::Warn, said.join(", "), attention) }
+        if said.is_empty() { (Mark::Ok, capital(&dashboard::verdict(&found)), attention) } else { (Mark::Warn, said.join(", "), attention) }
     }
 
-    fn look_around(&mut self, todo: &mut BTreeSet<String>, checks: fn(&str) -> Vec<(String, Check)>) {
+    fn look_around(&mut self, todo: &mut BTreeSet<String>, checks: fn(&str) -> Vec<Look>) {
         for name in ["check-up", "security", "crashes"] {
             if !todo.remove(name) {
                 continue;
@@ -580,7 +590,7 @@ impl Round<'_> {
 
     /// The steps that run with the user's own rights.
     /// turn: the lock. Without it, an open window is still changing something.
-    fn own_steps(&mut self, tools: &mut Tools, todo: &BTreeSet<String>, asks: &BTreeSet<String>, turn: Option<File>) {
+    fn own_steps(&mut self, tools: &mut Tools, todo: &BTreeSet<String>, asks: &BTreeSet<String>, turn: Option<Hold>) {
         let mine: Vec<(Item, Fix)> =
             self.known.iter().filter(|i| todo.contains(&i.id) && !i.root).filter_map(|i| Some((i.clone(), i.fix.clone()?))).collect();
         if !mine.is_empty() {

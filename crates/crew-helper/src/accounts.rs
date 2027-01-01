@@ -2,7 +2,7 @@
 //! Changing accounts and groups, with the system's own commands. Accounts of the system can't be touched, and nobody can lock themselves out of this
 //! PC.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
@@ -21,14 +21,25 @@ const PEOPLE: std::ops::RangeInclusive<u32> = 1000..=60000;
 /// The groups whose members can administer the PC.
 const ADMINS: [&str; 3] = ["sudo", "wheel", "admin"];
 
-/// Whom this line of sudo or doas gives all rights to: an account, or a group with a % in front.
-fn who_has_all(line: &str) -> Option<String> {
-    // a remark at the end. "#1000" is a number of an account
+/// Without the remark at the end. "#1000" is a number of an account.
+fn without_remark(line: &str) -> &str {
     let remark = line.char_indices().find(|(n, c)| {
-        let (before, after) = (line[..*n].chars().next_back(), line[n + 1..].chars().next());
-        *c == '#' && before.is_none_or(char::is_whitespace) && !after.is_some_and(|c| c.is_ascii_digit())
+        let is_sign = |c: char| {
+            let (before, after) = (line[..*n].chars().next_back(), line[n + c.len_utf8()..].chars().next());
+            before.is_none_or(char::is_whitespace) && !after.is_some_and(|c| c.is_ascii_digit())
+        };
+        *c == '#' && is_sign(*c)
     });
-    let line = line[..remark.map_or(line.len(), |(n, _)| n)].trim();
+    line[..remark.map_or(line.len(), |(n, _)| n)].trim()
+}
+
+fn names_in(list: &str) -> Vec<String> {
+    list.split(',').map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect()
+}
+
+/// Whom this line of sudo or doas gives all rights to: accounts, groups with a % in front, and names that stand for others.
+fn who_has_all(line: &str) -> Vec<String> {
+    let line = without_remark(line);
     if let Some(rest) = line.strip_prefix("permit ") {
         let words: Vec<&str> = rest.split_whitespace().collect();
         let limited = words.contains(&"cmd") || words.windows(2).any(|w| w[0] == "as" && w[1] != "root");
@@ -39,16 +50,27 @@ fn who_has_all(line: &str) -> Option<String> {
             inside = (inside || word.starts_with('{')) && !word.ends_with('}');
             !skip && !word.starts_with('{')
         });
-        return who.filter(|_| !limited).map(|who| who.strip_prefix(':').map_or_else(|| who.to_string(), |group| format!("%{group}")));
+        let who = who.filter(|_| !limited).map(|who| who.strip_prefix(':').map_or_else(|| who.to_string(), |group| format!("%{group}")));
+        return Vec::from_iter(who);
     }
-    let (name, rest) = line.split_once(char::is_whitespace)?;
-    let what = rest.trim().strip_prefix("ALL")?.trim_start().strip_prefix('=')?.trim();
-    let what = match what.strip_prefix('(').and_then(|more| more.split_once(')')) {
-        Some((whom, more)) => ["ALL", "root"].contains(&whom.split(':').next().unwrap_or_default().trim()).then_some(more)?,
-        None => what,
+    let whole = || {
+        let (who, what) = line.split_once('=')?;
+        let who = who.trim_end().strip_suffix("ALL").filter(|who| who.ends_with(char::is_whitespace))?;
+        let what = what.trim();
+        let what = match what.strip_prefix('(').and_then(|more| more.split_once(')')) {
+            Some((whom, more)) => ["ALL", "root"].contains(&whom.split(':').next().unwrap_or_default().trim()).then_some(more)?,
+            None => what,
+        };
+        // such as NOPASSWD: ALL
+        (what.rsplit(':').next()?.trim() == "ALL").then(|| names_in(who))
     };
-    // such as NOPASSWD: ALL
-    (what.rsplit(':').next()?.trim() == "ALL").then(|| name.to_string())
+    whole().unwrap_or_default()
+}
+
+/// The names that stand for others in rules of sudo.
+fn aliases(line: &str) -> Vec<(String, Vec<String>)> {
+    let Some(all) = without_remark(line).strip_prefix("User_Alias").filter(|all| all.starts_with(char::is_whitespace)) else { return vec![] };
+    all.split(':').filter_map(|one| one.split_once('=')).map(|(name, all)| (name.trim().into(), names_in(all))).collect()
 }
 
 /// A list of the system. Letters in an old encoding don't hide the rest of it. Empty when it can't be read.
@@ -58,9 +80,14 @@ pub fn text_of(file: &Path) -> String {
 
 /// Everybody whom the system in this folder gives all rights to by a rule of sudo or doas, and the groups that have them without one here.
 pub fn have_all(top: &Path) -> BTreeSet<String> {
-    let texts: Vec<String> = look::rules_in(top).into_iter().map(|file| text_of(&top.join(file))).collect();
-    let named = texts.iter().flat_map(|text| text.lines()).filter_map(who_has_all);
-    named.filter(|who| is_plain(who.strip_prefix('%').unwrap_or(who))).chain(ADMINS.map(|group| format!("%{group}"))).collect()
+    // a line can go on behind a backslash
+    let texts: Vec<String> = look::rules_in(top).into_iter().map(|file| text_of(&top.join(file)).replace("\\\n", " ")).collect();
+    let short: BTreeMap<String, Vec<String>> = texts.iter().flat_map(|text| text.lines()).flat_map(aliases).collect();
+    let mut named: Vec<String> = texts.iter().flat_map(|text| text.lines()).flat_map(who_has_all).collect();
+    for _ in 0..5 {
+        named = named.into_iter().flat_map(|name| short.get(&name).cloned().unwrap_or_else(|| vec![name])).take(1000).collect();
+    }
+    named.into_iter().filter(|who| is_plain(who.strip_prefix('%').unwrap_or(who))).chain(ADMINS.map(|group| format!("%{group}"))).collect()
 }
 
 fn is_plain(name: &str) -> bool {
@@ -122,7 +149,11 @@ impl Helper {
 
     /// Those with the usual names, and those that a rule of sudo or doas gives all rights to.
     pub fn admin_groups(&self) -> Vec<String> {
-        have_all(&self.pc.path("/")).iter().filter_map(|who| who.strip_prefix('%')).map(String::from).collect()
+        self.leaders().iter().filter_map(|who| who.strip_prefix('%')).map(String::from).collect()
+    }
+
+    fn leaders(&self) -> BTreeSet<String> {
+        have_all(&self.pc.path("/"))
     }
 
     /// Refuses to go on when this account is the only one that can administer the PC.
@@ -132,12 +163,14 @@ impl Helper {
 
     /// Can somebody administer the PC when this account or this group is gone, or could nobody do it before, either?
     fn leads_without(&self, account: Option<&str>, group: Option<&str>) -> bool {
-        let groups: Vec<Group> = self.admin_groups().iter().filter_map(|group| self.group(group)).collect();
+        let (whole, own): (Vec<String>, Vec<String>) = self.leaders().into_iter().partition(|who| who.starts_with('%'));
+        let groups: Vec<Group> = whole.iter().filter_map(|group| self.group(group.trim_start_matches('%'))).collect();
         let accounts = self.accounts().unwrap_or_default();
         let leads = |without: Option<&str>| {
             let groups: Vec<&Group> = groups.iter().filter(|g| Some(&*g.name) != without).collect();
             let mut all: Vec<String> = groups.iter().flat_map(|g| g.members.clone()).collect();
             all.extend(accounts.iter().filter(|a| groups.iter().any(|g| g.gid == a.gid)).map(|a| a.name.clone()));
+            all.extend(own.iter().filter(|name| *name != "root").cloned());
             all
         };
         let (now, then) = (leads(None), leads(group));
@@ -496,8 +529,29 @@ mod tests {
             ("User_Alias ALL = ann", None),
             ("# %staff ALL=(ALL) ALL", None),
         ] {
-            assert_eq!(who_has_all(line).as_deref(), who, "{line}");
+            assert_eq!(who_has_all(line), Vec::from_iter(who), "{line}");
         }
+        assert_eq!(who_has_all("%staff , %dev,jürgen ALL=(ALL) ALL"), ["%staff", "%dev", "jürgen"]);
+        assert!(who_has_all("Defaults passprompt=\"[sudo] Passwort für %p: \"").is_empty());
+    }
+
+    #[test]
+    fn names_that_stand_for_others() {
+        let b = bench("alex");
+        b.pc.put("/etc/sudoers", "User_Alias A = B, %dev : B = \\\n  ann\n");
+        b.pc.put("/etc/sudoers.d/x", "Defaults passprompt=\"für %p\"\n%staff, A ALL=(ALL) ALL\n");
+        let all = have_all(&b.pc.path("/"));
+        assert!(["ann", "%dev", "%staff"].iter().all(|who| all.contains(*who)) && !all.contains("A") && !all.contains("B"), "{all:?}");
+    }
+
+    /// Somebody with a rule of its own isn't in any group for it.
+    #[test]
+    fn an_administrator_by_name() {
+        let b = bench("ann");
+        b.pc.put("/etc/sudoers", "root ALL=(ALL) ALL\n%wheel ALL=(ALL) ALL\n");
+        assert_eq!(does(&b, "account lock ann"), (Err(ended::FAILED), format!("{NOBODY}\n")));
+        b.pc.put("/etc/sudoers", "root ALL=(ALL) ALL\nalex ALL=(ALL) ALL\n");
+        assert_eq!(does(&b, "account lock ann").0, Ok(()));
     }
 
     #[test]

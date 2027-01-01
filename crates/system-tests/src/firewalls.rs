@@ -220,6 +220,42 @@ fn firewalld(b: &mut Bench) {
     zones(b, &now.zone);
     does(b, "firewalld: off", firewall::OFF);
     b.expect("firewalld: open", !look(b).on && comes_in(b, HERE, PORT), look(b).kind);
+    if b.pc.have("fail2ban-client") {
+        with_fail2ban(b);
+    }
+}
+
+/// fail2ban blocks with rules of firewalld that only count for now. firewalld forgets them when it loads its rules, and stopping it stops both.
+fn with_fail2ban(b: &mut Bench) {
+    b.pc.put("/etc/fail2ban/jail.d/crew-test.local", "[sshd]\nenabled = true\nbackend = systemd\nport = 8099\nbantime = 1h\n");
+    b.sh(&["systemctl", "enable", "fail2ban"]);
+    does(b, "fail2ban: firewalld on", "firewall-on");
+    let runs = |b: &Bench| b.pc.run_for(5.0, ["fail2ban-client", "ping"]).0 == 0;
+    b.expect("fail2ban: it comes with firewalld", wait_for(20, || runs(b)), b.sh(&["systemctl", "status", "fail2ban"]));
+    wish(b, "fail2ban: a port is opened", BASE);
+    b.expect("fail2ban: it counts", comes_in(b, HERE, PORT), ());
+    does(b, "fail2ban: an address is blocked", &format!("bans fail2ban block sshd {THERE}"));
+    let blocked = |b: &Bench| wait_for(10, || !comes_in(b, HERE, PORT));
+    b.expect("fail2ban: it is kept out", blocked(b), b.sh(&["firewall-cmd", "--list-all"]));
+    b.expect("fail2ban: that is nothing to keep", !look(b).is_loose(), look(b).rules);
+    wish(b, "fail2ban: a port for now", Wish { about: About::Ports("8097", Protocol::Tcp), kept: false, ..BASE });
+    b.expect("fail2ban: that one could be kept", look(b).is_loose(), look(b).rules);
+    does(b, "fail2ban: it is kept", firewall::KEEP);
+    let kept = b.sh(&["firewall-cmd", "--permanent", "--list-all"]);
+    b.expect("fail2ban: but not the block", kept.contains("8097/tcp") && !kept.contains(THERE), kept);
+    wish(b, "fail2ban: another one for now", Wish { about: About::Ports("8096", Protocol::Tcp), kept: false, ..BASE });
+    does(b, "fail2ban: firewalld loads its rules", firewall::FORGET);
+    b.expect("fail2ban: the block is there again", blocked(b), b.sh(&["firewall-cmd", "--list-all"]));
+    does(b, "fail2ban: firewalld off", firewall::OFF);
+    b.expect("fail2ban: both are off", !look(b).on && !runs(b), b.sh(&["systemctl", "status", "fail2ban"]));
+    does(b, "fail2ban: firewalld on again", "firewall-on");
+    b.expect("fail2ban: and it blocks again", wait_for(20, || runs(b)) && blocked(b), b.sh(&["firewall-cmd", "--list-all"]));
+    does(b, "fail2ban: the address may come in again", &format!("bans fail2ban free {THERE}"));
+    b.expect("fail2ban: it does", wait_for(10, || comes_in(b, HERE, PORT)), b.sh(&["firewall-cmd", "--list-all"]));
+    for what in ["8099/tcp", "8097/tcp"] {
+        gone(b, what);
+    }
+    does(b, "fail2ban: all off", firewall::OFF);
 }
 
 fn zones(b: &mut Bench, first: &str) {

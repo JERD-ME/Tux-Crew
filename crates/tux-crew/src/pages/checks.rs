@@ -38,14 +38,16 @@ pub enum Pressed {
     Go(Go),
 }
 
-/// Runs a check. A broken one must not hide the others.
-pub fn look(work: &Work, look: Look, log: &mut Log) -> Vec<Report> {
+/// Runs a check. A broken one must not hide the others. log: None if nobody asked for the check.
+pub fn look(work: &Work, look: Look, log: Option<&mut Log>) -> Vec<Report> {
     let Look { name, run } = look;
     let found = whole(|| run(&work.pc, &work.system)).unwrap_or_else(|e| {
         let name = name.split(" (").next().unwrap_or(&name);
         vec![Report::unknown(name, tr!("This check didn't work here: {e}", e))]
     });
-    found.iter().for_each(|report| log.write(&report.record()));
+    if let Some(log) = log {
+        found.iter().for_each(|report| log.write(&report.record()));
+    }
     found
 }
 
@@ -68,7 +70,7 @@ impl Checks {
             let mut found = vec![];
             for one in all {
                 work.doing(tr!("Checking: {item}", item = one.name));
-                let new = look(work, one, &mut log);
+                let new = look(work, one, Some(&mut log));
                 found.extend(new.clone());
                 work.act(move |app| place(app).found.extend(new));
                 work.step();
@@ -97,8 +99,9 @@ impl Checks {
     /// Draws what was found.
     pub fn list(&mut self, ui: &mut Ui, free: bool) -> Option<Pressed> {
         let mut pressed = None;
-        for report in &self.found {
-            let touched = rows::result_with(ui, report, &mut self.open, free, None);
+        for (n, report) in self.found.iter().enumerate() {
+            // two can have the same title, such as those about two controllers
+            let touched = ui.push_id(n, |ui| rows::result_with(ui, report, &mut self.open, free, None)).inner;
             if touched.pressed {
                 pressed = report.fix.clone().map(|fix| Pressed::Fix(Box::new(fix)));
             }

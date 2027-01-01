@@ -1304,9 +1304,9 @@ fn zypper(pc: &Pc, p: &mut Preview, shown: &str) {
         return;
     }
     let root = tree(&ask_zypper(pc, &["--xmlout", "list-patches", "--category", "security"]).out);
-    let needed = |x: &&Node| x.get("status").is_none_or(|status| status == "needed");
     let rows = root.as_ref().map(|root| root.all("update")).unwrap_or_default();
-    let patches: Vec<&str> = rows.into_iter().filter(needed).filter_map(|x| x.get("name")).filter(|name| PATCH.is_match(name)).collect();
+    let patches: Vec<&str> =
+        rows.into_iter().filter(|x| needed_security(x)).filter_map(|x| x.get("name")).filter(|name| PATCH.is_match(name)).collect();
     if patches.is_empty() {
         return;
     }
@@ -1315,6 +1315,12 @@ fn zypper(pc: &Pc, p: &mut Preview, shown: &str) {
     for x in p.packages.iter_mut().filter(|x| x.kind != Kind::Removed) {
         x.security = fixes.contains(x.name.as_str());
     }
+}
+
+/// Is a patch in zypper's XML a security patch that this system needs? "list-patches --category security" leaves the
+/// others out of its table, but not out of the XML.
+pub(crate) fn needed_security(patch: &Node) -> bool {
+    patch.get("status").is_none_or(|status| status == "needed") && patch.get("category").is_none_or(|category| category == "security")
 }
 
 /// The answer to a dry run, which only root gets. false when it doesn't hold a list.
@@ -1364,7 +1370,7 @@ fn read_zypper(p: &mut Preview, shown: &str) -> bool {
 // ---------- one image, Flatpak, firmware --------------------------------------
 
 /// How a system that updates as one image does it. None for all others. The same systems as in `system::package_manager`.
-fn one_image(pc: &Pc) -> Option<String> {
+pub(crate) fn one_image(pc: &Pc) -> Option<String> {
     if pc.exists("/run/ostree-booted") {
         Some(tr!("Its software store does that, or the command \"rpm-ostree upgrade\"."))
     } else if os_release(pc).get("ID").is_some_and(|id| id == "steamos") {
@@ -1387,9 +1393,14 @@ fn word(value: Option<&Value>) -> String {
     }
 }
 
+/// Its packages come from something that this app doesn't know.
+pub(crate) fn unknown() -> String {
+    tr!("The app can't look for this system's updates, because it doesn't know its package manager.")
+}
+
 fn image(pc: &Pc, p: &mut Preview) {
     let Some(how) = one_image(pc) else {
-        p.reason = Some(tr!("The app can't look for this system's updates, because it doesn't know its package manager."));
+        p.reason = Some(unknown());
         return;
     };
     p.reason = Some(tr!("This system updates as one image, so there is no list of packages. {how}", how));
@@ -2323,8 +2334,10 @@ Conflicts   : [2]
         fake.pc.put("/etc/os-release", "ID=opensuse-leap\n");
         fake.says("zypper list-updates", &zypper_list(LOADING, ZYPPER_ROWS));
         let patch = "<update kind=\"patch\" name=\"DEMO-2026-1\" edition=\"2.0\" arch=\"noarch\" status=\"needed\" category=\"security\" severity=\"important\" pkgmanager=\"false\" restart=\"false\" interactive=\"false\"><summary>firefox-2-1</summary></update>";
-        fake.says("zypper list-patches", &zypper_list("", patch));
+        let plain = patch.replace("DEMO-2026-1", "DEMO-2026-2").replace("\"security\"", "\"recommended\"");
+        fake.says("zypper list-patches", &zypper_list("", &format!("{patch}{plain}")));
         fake.says("zypper info -t patch DEMO-2026-1", ZYPPER_PATCH);
+        fake.says("zypper info -t patch DEMO-2026-1 DEMO-2026-2", &ZYPPER_PATCH.replace("firefox.noarch", "kernel-default.noarch"));
         fake
     }
 

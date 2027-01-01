@@ -14,7 +14,7 @@ const TABLES: [(&str, &[&str]); 5] = [
     ("security", &["INPUT", "FORWARD", "OUTPUT"]),
 ];
 /// How chains of programs begin that make their rules anew by themselves.
-const OF_PROGRAMS: [&str; 32] = [
+const OF_PROGRAMS: [&str; 33] = [
     "CILIUM_",
     "CNI-",
     "CROWDSEC",
@@ -40,6 +40,7 @@ const OF_PROGRAMS: [&str; 32] = [
     "fail2ban-",
     "nixos-",
     "nm-sh-",
+    "opensnitch-",
     "piavpn.",
     "sshguard",
     "sshuttle-",
@@ -53,7 +54,7 @@ pub const FOR_DOCKER: &str = "DOCKER-USER";
 /// How the notes begin that programs write to their rules.
 const NOTES: [&str; 9] = ["generated for ", "wg-quick(8)", "nordvpn", "cali:", "cilium", "kubernetes ", "CNI ", "netavark", "nm-shared-"];
 /// How the names of their sets of addresses begin.
-const SETS: [&str; 6] = ["f2b-", "crowdsec-", "KUBE-", "cali40", "cali60", "docker-ext-bridges-"];
+const SETS: [&str; 7] = ["f2b-", "crowdsec-", "crowdsec6-", "KUBE-", "cali40", "cali60", "docker-ext-bridges-"];
 /// The networks that LXC, Waydroid and libvirt give to what is inside, unless somebody has set another one.
 const INSIDE: [&str; 3] = ["10.0.3.0/24", "192.168.240.0/24", "192.168.122.0/24"];
 /// The rules of a program's chain that are shown. fail2ban can have thousands in one, and nobody changes them here.
@@ -170,8 +171,16 @@ fn is_taken<S: AsRef<str>>(words: &[S], table: &str, chain: &str, cards: &[Strin
     // Docker's ports for this PC alone
     let local = value(words, &["--dport"]).is_some() && goal.is_some_and(|goal| goal.starts_with("127.") && alone(goal));
     let shut = table == "raw" && to == "DROP" && local && not("-i") && value(words, &["-i"]) == Some("lo");
+    // OpenSnitch hears of the answers to questions for names, and of each new connection. fail2ban can also count without a chain of its own
+    let heard = value(words, &["--sport"]) == Some("53") || table == "mangle" && value(words, &["--ctstate"]).is_some_and(|s| s.contains("NEW"));
+    let asks = to == "NFQUEUE" && heard && !has_network(words);
+    let counted = value(words, &["--name"]).is_some_and(|name| name.starts_with("f2b-"));
     let to_docker = to == FOR_DOCKER || chain == FOR_DOCKER && words.len() == 2 && to == "RETURN";
-    of_program(chain) || of_program(to) || to_docker || noted || set || inside || behind || shut
+    of_program(chain) || of_program(to) || to_docker || noted || set || asks || counted || inside || behind || shut
+}
+
+fn has_network<S: AsRef<str>>(words: &[S]) -> bool {
+    words.iter().any(|w| ["-s", "-d", "-i", "-o"].contains(&w.as_ref()))
 }
 
 /// The words of a rule, the way iptables takes them apart: what stands in quotes is one word, and only in there a "\" stands before a sign.
@@ -324,6 +333,15 @@ pub fn before_the_end(table: &Table, chain: &Chain, who: Option<(&str, &str)>) -
     chain.rules.iter().position(|r| may_end(table, &r.text, who, 0)).unwrap_or(chain.rules.len())
 }
 
+/// Does this rule only count how often somebody tries what the other one lets in?
+pub fn is_limit_for(rule: &str, text: &str) -> bool {
+    let port = text.find("-p ").map_or("", |at| &text[at..]);
+    let about = port.strip_suffix("-j ACCEPT").unwrap_or(port);
+    let words = words(rule);
+    let counts = words.iter().any(|w| ["--hashlimit-above", "--connlimit-above", "--rcheck", "--update"].contains(&w.as_str()));
+    counts && rule.contains(about) && target(&words).is_some_and(|to| BLOCKS.contains(&to))
+}
+
 fn without_remark(mut words: Vec<String>) -> Vec<String> {
     while let Some(at) = words.windows(3).position(|w| w[0] == "-m" && w[1] == "comment" && w[2] == "--comment") {
         words.drain(at..(at + 4).min(words.len()));
@@ -382,14 +400,22 @@ pub fn has(table: &Table, chain: &Chain, text: &str, lets: bool, who: Option<(&s
 
 /// Is there such a rule here or in a chain that this one leads to?
 fn is_let_in(table: &Table, chain: &Chain, fits: impl Fn(&[String]) -> bool) -> bool {
-    let lets = |c: &Chain| {
+    let goes = |c: &Chain, to: &str, fits: &dyn Fn(&[String]) -> bool| {
         c.rules.iter().any(|r| {
-            let words = words(&r.text);
-            target(&words) == Some("ACCEPT") && fits(&words)
+            let words = without_remark(words(&r.text));
+            target(&words) == Some(to) && !asks_more(&words) && fits(&words)
         })
     };
-    let leads = |to: &Chain| chain.rules.iter().any(|r| target(&words(&r.text)) == Some(&to.name));
-    lets(chain) || table.chains.iter().any(|to| leads(to) && lets(to))
+    // a rule that only sends some of it there lets nothing else in, whatever that chain does
+    let all = |words: &[String]| fits(words) || is_for_all(words) && states(words).is_none();
+    goes(chain, "ACCEPT", &fits) || table.chains.iter().any(|to| goes(chain, &to.name, &all) && goes(to, "ACCEPT", &fits))
+}
+
+/// Does it ask for something that the app doesn't read, such as the program that a packet comes from, or a list of addresses?
+fn asks_more(words: &[String]) -> bool {
+    let known = ["conntrack", "state", "tcp", "udp", "icmp", "icmp6", "multiport"];
+    let asks = words.windows(2).any(|w| w[0] == "-m" && !known.contains(&w[1].as_str()));
+    asks || words.iter().any(|w| w.starts_with("--ct") && !w.starts_with("--ctstate"))
 }
 
 /// With a port or an address it is only for some.
@@ -654,6 +680,12 @@ COMMIT
             ("-i waydroid0 -p tcp -m tcp --dport 53 -j ACCEPT", "filter", "INPUT"),
             ("-s 10.0.3.0/24 ! -d 10.0.3.0/24 -j MASQUERADE", "nat", "POSTROUTING"),
             ("-o lxcbr0 -p udp -m udp --dport 68 -j CHECKSUM --checksum-fill", "mangle", "POSTROUTING"),
+            ("-p udp -m udp --sport 53 -j NFQUEUE --queue-num 0 --queue-bypass", "filter", "INPUT"),
+            ("-m conntrack --ctstate NEW,RELATED -j NFQUEUE --queue-num 0", "mangle", "OUTPUT"),
+            ("-m conntrack --ctstate RELATED,NEW -j NFQUEUE --queue-num 0 --queue-bypass", "mangle", "OUTPUT"),
+            ("-j opensnitch-filter-INPUT", "filter", "INPUT"),
+            ("-m set --match-set crowdsec6-blacklists src -j DROP", "filter", "INPUT"),
+            ("-m recent --update --seconds 3600 --name f2b-sshd --mask 255.255.255.255 --rsource -j REJECT", "filter", "INPUT"),
         ] {
             assert!(taken(text, table, chain), "{text}");
         }
@@ -668,6 +700,9 @@ COMMIT
             ("-i eth0 -p tcp -m tcp --dport 53 -j ACCEPT", "filter", "INPUT"),
             ("-m set --match-set mine src -j DROP", "filter", "INPUT"),
             ("-d 127.0.0.1/32 -i lo -j DROP", "raw", "PREROUTING"),
+            ("-j NFQUEUE --queue-num 0", "filter", "FORWARD"), // such as Suricata, which the user has put in there
+            ("-i eth0 -p udp -m udp --sport 53 -j NFQUEUE --queue-num 4", "filter", "INPUT"),
+            ("-p tcp -m tcp --dport 22 -m recent --update --seconds 60 --name ssh --rsource -j DROP", "filter", "INPUT"),
         ] {
             assert!(!taken(text, table, chain), "{text}");
         }
@@ -779,6 +814,26 @@ COMMIT
         assert!(missing(&[ANSWERS, "-i lo -j ACCEPT", "-p ipv6-icmp -j ACCEPT", "-p udp -m multiport --dports 53,546 -j ACCEPT"], true).is_empty());
         assert!(!missing(&[ANSWERS, "-i lo -j ACCEPT", "-s fe80::/10 -p ipv6-icmp -j ACCEPT"], true).is_empty());
         assert!(missing(&["-j ACCEPT"], true).is_empty());
+        // a rule that asks for more than the app knows is only about some
+        for rule in [
+            "-m pkttype --pkt-type multicast -j ACCEPT",
+            "-m set --match-set friends src -j ACCEPT",
+            "-m mac --mac-source 02:00:00:00:00:01 -j ACCEPT",
+            "-m owner --uid-owner 110 -j ACCEPT",
+            "-m conntrack --ctstate RELATED,ESTABLISHED --ctdir REPLY -j ACCEPT",
+        ] {
+            assert_eq!(missing(&[rule], true).len(), 4, "{rule}");
+        }
+        assert!(missing(&["-m comment --comment \"all of it\" -j ACCEPT"], true).is_empty());
+        // so is one that sends some of it to a chain where all is let in
+        let through = |first: &str, last: &str| {
+            let text = format!("*filter\n:INPUT ACCEPT [0:0]\n:OK - [0:0]\n-A OK -j LOG\n-A OK {last}\n-A INPUT {first} -j OK\nCOMMIT\n");
+            let table = read(&text).remove(0);
+            (lets_answers_in(&table, &table.chains[0]), basics(&table, &table.chains[0], false).len())
+        };
+        assert_eq!(through("-p tcp -m tcp --dport 22", "-j ACCEPT"), (false, 2));
+        assert_eq!(through("-m conntrack --ctstate RELATED,ESTABLISHED", "-j ACCEPT"), (true, 1));
+        assert_eq!((through("", "-j ACCEPT"), through("", ANSWERS)), ((true, 0), (true, 1)));
         let filter = Table::new("filter");
         assert_eq!(basics(&filter, filter.chain("OUTPUT").unwrap(), false), [ANSWERS, "-o lo -j ACCEPT"]);
     }

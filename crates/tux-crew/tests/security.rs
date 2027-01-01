@@ -32,7 +32,7 @@ fn without_flatpak_there_is_no_view_for_it() {
     rig.app().go_to("SECURITY");
     rig.frames(2);
     let buttons = rig.buttons();
-    assert!(buttons.contains(&"Camera and mic".into()) && !buttons.contains(&"App permissions".into()) && rig.can_use("Run security check"));
+    assert!(buttons.contains(&"Camera and mic".into()) && !buttons.contains(&"App permissions".into()) && rig.can_use("Check everything"));
 }
 
 #[test]
@@ -52,9 +52,8 @@ fn a_fix_says_first_what_it_changes_and_the_check_looks_again() {
     let key = rig.pc.home.join(".ssh/id_ed25519");
     let mode = move || key.metadata().unwrap().permissions().mode() & 0o777;
     rig.app().go_to("SECURITY");
+    rig.until("it has looked", |app| !app.pages.security.is_looking());
     rig.frames(2);
-    rig.press("Run security check");
-    rig.idle();
     let found = |rig: &mut Rig| rig.app().pages.security.found().iter().find(|r| r.title == "Private files").cloned().unwrap();
     let fix = found(&mut rig).fix.unwrap();
     let name = rig.buttons().into_iter().find(|b| b.contains(fix.title.as_str())).unwrap();
@@ -69,7 +68,9 @@ fn a_fix_says_first_what_it_changes_and_the_check_looks_again() {
     rig.frames(8);
     rig.answer("y");
     rig.until("it looked again", |app| {
-        app.bridge.job.is_none() && app.pages.security.found().iter().any(|r| r.title == "Private files" && r.fix.is_none())
+        app.bridge.job.is_none()
+            && !app.pages.security.is_looking()
+            && app.pages.security.found().iter().any(|r| r.title == "Private files" && r.fix.is_none())
     });
     assert_eq!(mode(), 0o600);
 }
@@ -232,7 +233,7 @@ fn a_failure_is_said_and_the_tick_stays() {
 fn the_search_leads_to_a_view_which_then_reads() {
     let Flatpak { mut rig, .. } = open(APPS);
     seen(&mut rig, "Photo Editor");
-    rig.press("Security check");
+    rig.press("Security dashboard");
     rig.write("Search", "photo edit");
     rig.key(egui::Key::Enter);
     rig.frames(3);
@@ -255,4 +256,15 @@ fn nothing_installed_and_nothing_said() {
     let Flatpak { mut rig, .. } = open("");
     seen(&mut rig, "The list couldn't be read: ");
     assert!(cards(&rig).is_empty() && rig.can_use("Rescan"));
+}
+
+#[test]
+fn snap_does_not_answer() {
+    let prepare = |pc: Pc| pc.programs(&[("snap", 1, "")]);
+    let mut rig = rig_with(prepare, 1120.0, 1000.0);
+    rig.app().go_to("SECURITY");
+    rig.frames(2);
+    rig.press("App permissions");
+    seen(&mut rig, "Snap didn't answer, so its apps are missing here.");
+    assert!(!rig.sees("No Flatpak or Snap apps are installed."));
 }

@@ -52,6 +52,19 @@ impl Bench {
         self.helper.ask(&self.pc, action).unwrap_or_else(|why| (-1, vec![why.words().to_string()]))
     }
 
+    /// The same. told: hears what the helper says besides its output.
+    pub fn ask_told(&self, action: &str, told: &mut dyn FnMut(&str, &str)) -> (i32, Vec<String>) {
+        let mut said = vec![];
+        let ended = self.helper.start(&self.pc).and_then(|()| self.helper.act(&self.pc, action, &mut said, told));
+        (
+            ended.unwrap_or_else(|why| {
+                said.push(why.words().to_string());
+                -1
+            }),
+            said,
+        )
+    }
+
     /// The output of a program, without the line end.
     pub fn sh(&self, cmd: &[&str]) -> String {
         self.pc.run(cmd).1.trim().to_string()

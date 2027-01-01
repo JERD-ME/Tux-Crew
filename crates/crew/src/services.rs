@@ -12,7 +12,7 @@ use crate::odd;
 use crate::pc::Pc;
 use crate::text::clean_line;
 use crate::tr;
-use crate::units::{is_vital, never_enable, never_start};
+use crate::units::{is_usb_guard, is_vital, never_enable, never_start};
 use crate::{names, units};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -107,7 +107,7 @@ impl Do {
 }
 
 const FIELDS: &str = "Id,Description,LoadState,ActiveState,SubState,UnitFileState,Type,Result,ExecMainCode,ExecMainStatus,NRestarts,TriggeredBy,\
-                      WantedBy,ConditionResult,FragmentPath,Names,SuccessAction,FailureAction,Job";
+                      WantedBy,ConditionResult,FragmentPath,Names,SuccessAction,FailureAction,ConsistsOf,Job";
 /// What a usual start of the PC reaches.
 const NORMAL: [&str; 3] = ["multi-user.target", "graphical.target", "default.target"];
 /// Seconds to wait for the end of a start.
@@ -150,6 +150,8 @@ pub struct Service {
     pub status: i32,
     pub restarts: u32,
     pub triggers: Vec<String>,
+    /// systemd stops these together with it, and doesn't start them again with it.
+    pub parts: Vec<String>,
     pub file: String,
     pub names: Vec<String>,
     /// systemd turns off the PC, or restarts it, when this one has ended.
@@ -237,6 +239,7 @@ fn at_rest(unit: &str, state: &str, mine: bool) -> Service {
         status: 0,
         restarts: 0,
         triggers: vec![],
+        parts: vec![],
         file: String::new(),
         names: vec![],
         ends_pc: false,
@@ -289,6 +292,7 @@ fn one(block: &str, mine: bool) -> Option<Service> {
         status: get("ExecMainStatus").parse().unwrap_or(0),
         restarts: get("NRestarts").parse().unwrap_or(0),
         triggers,
+        parts: list("ConsistsOf").into_iter().filter(|name| name.ends_with(".service") && !ours(name)).collect(),
         file: get("FragmentPath").into(),
         names: list("Names"),
         ends_pc: ["SuccessAction", "FailureAction"].iter().any(|k| !matches!(get(k), "none" | "")),
@@ -454,6 +458,11 @@ pub fn refuse(pc: &Pc, service: &Service, what: Do) -> Option<String> {
     if what == Do::Start && any(never_start) || what == Do::Enable && any(never_enable) {
         return Some(tr!("{name} can end your session, or open the PC for others. It isn't meant to be started by hand.", name));
     }
+    if any(is_usb_guard) {
+        return Some(tr!(
+            "Without rules, USBGuard blocks all that is plugged in, the keyboard and the mouse as well. The page USB devices turns it on and off: it first allows what is connected now, and lets go of all when it ends."
+        ));
+    }
     let inside = || pc.read("/proc/self/cgroup").is_some_and(|text| text.contains(&format!("/{}", service.unit)));
     if matches!(what, Do::Stop | Do::Force | Do::Restart) && inside() {
         return Some(tr!("Tux Crew itself runs in this one."));
@@ -488,6 +497,18 @@ pub fn without(name: &str) -> Option<String> {
     })
 }
 
+/// The services that are at work now and stop together with this one.
+pub fn parts_at_work(pc: &Pc, unit: &str) -> Vec<String> {
+    let all = pc.run_for(5.0, ["systemctl", "show", "-p", "ConsistsOf", "--value", unit]).1;
+    let works = |name: &&str| name.ends_with(".service") && pc.run_for(5.0, ["systemctl", "is-active", "--quiet", name]).0 == 0;
+    all.split_whitespace().filter(works).map(String::from).collect()
+}
+
+pub fn stops(parts: &[String]) -> Option<String> {
+    let names = parts.iter().take(5).map(|name| name.trim_end_matches(".service")).collect::<Vec<_>>().join(", ");
+    (!parts.is_empty()).then(|| tr!("This stops {names} as well, if it runs. Start it again afterwards.", names))
+}
+
 /// A part of the desktop that the user's own systemd runs. Restarting it would end the session.
 pub fn is_desktop(name: &str) -> bool {
     DESKTOP.is_match(name)
@@ -516,10 +537,13 @@ pub fn warning(service: &Service, what: Do) -> Option<String> {
             if is_desktop(name) { Some(tr!("Parts of your desktop can be missing, or you can't sign in to it any more.")) } else { without(name) };
         found.extend(lost.map(|text| tr!("From the next start on: {text}", text)));
     } else {
-        found.extend(without(name));
+        found.extend(crate::tasks::half_way(name).or_else(|| without(name)));
         if !service.triggers.is_empty() && matches!(what, Do::Stop | Do::Force) {
             let names = service.triggers.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", ");
             found.push(tr!("It is started again when something needs it: {names}.", names));
+        }
+        if matches!(what, Do::Stop | Do::Force) {
+            found.extend(stops(&service.parts));
         }
     }
     (!found.is_empty()).then(|| found.join(" "))
@@ -895,6 +919,19 @@ mod tests {
     }
 
     #[test]
+    fn what_stops_together() {
+        let firewalld = service("firewalld.service", "active", &[("ConsistsOf", "fail2ban.service x.socket")]);
+        assert!(warning(&firewalld, Do::Stop).unwrap().contains("This stops fail2ban as well"));
+        assert!(!warning(&firewalld, Do::Restart).unwrap().contains("fail2ban"));
+        let pc = answering(|cmd| match cmd {
+            ["systemctl", "show", ..] => (0, "x.socket fail2ban.service idle.service\n".into()),
+            ["systemctl", "is-active", "--quiet", "fail2ban.service"] => (0, String::new()),
+            _ => (3, String::new()),
+        });
+        assert_eq!(parts_at_work(&pc.0, "firewalld.service"), ["fail2ban.service"]);
+    }
+
+    #[test]
     fn what_holds_the_system_together_is_left_alone() {
         let (pc, _folder) = pc();
         let together = |s: &Service, what| refuse(&pc, s, what).unwrap_or_default().contains("together");
@@ -906,6 +943,11 @@ mod tests {
         }
         assert!(together(&service("fancy.service", "active", &[("Names", "fancy.service display-manager.service")]), Do::Stop));
         assert_eq!(refuse(&pc, &service("cups.service", "active", &[]), Do::Stop), None);
+        for what in [Do::Start, Do::Enable, Do::Stop, Do::Force, Do::Restart, Do::Disable] {
+            for unit in ["usbguard.service", "usbguard-dbus.service"] {
+                assert!(refuse(&pc, &service(unit, "inactive", &[]), what).unwrap().contains("USB devices"), "{unit}");
+            }
+        }
         let mine = Service { mine: true, ..service("plasma-kwin_wayland.service", "active", &[]) };
         assert!(together(&mine, Do::Restart) && !together(&mine, Do::Stop));
     }
@@ -982,6 +1024,12 @@ mod tests {
             assert!(later.starts_with("From the next start on: ") && !later.contains("Save your work"), "{later}");
         }
         assert_eq!(warning(&service("cups.service", "active", &[]), Do::Stop), None);
+        for (unit, words) in [("packagekit", "packages"), ("dnf5daemon-server", "packages"), ("apt-daily-upgrade", "packages"), ("fwupd", "firmware")]
+        {
+            let service = service(&format!("{unit}.service"), "active", &[]);
+            assert!([Do::Stop, Do::Force, Do::Restart].iter().all(|what| warning(&service, *what).unwrap().contains(words)), "{unit}");
+            assert_eq!(warning(&service, Do::Disable), None); // it goes on until it has finished
+        }
         assert!(warning(&service("sshd.service", "inactive", &[]), Do::Start).unwrap().contains("network"));
         for what in [Do::Start, Do::Enable] {
             assert!(warning(&service("nftables.service", "inactive", &[]), what).unwrap().contains("Two firewalls"));

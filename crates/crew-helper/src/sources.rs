@@ -55,6 +55,14 @@ pub fn source(h: &mut Helper, words: &[&str]) -> Step {
     Ok(())
 }
 
+/// Why apt can't read its sources. None: it can. Two of them with the same address and suite, but with another key, are enough for that, and then
+/// nothing can be installed or updated any more. This reads all of them, without the network.
+pub fn apt_trouble(h: &Helper) -> Option<String> {
+    let said = h.ask(&["apt-get", "indextargets"]);
+    let why = || String::from_utf8_lossy(&said.errors).lines().find(|line| line.starts_with("E:")).unwrap_or_default().to_string();
+    (!said.worked()).then(why)
+}
+
 /// apt passes over a file whose name ends in another way.
 fn apt_source(h: &Helper, on: bool, name: &str) -> Step {
     let bare = name.strip_suffix(".disabled");
@@ -66,10 +74,15 @@ fn apt_source(h: &Helper, on: bool, name: &str) -> Step {
     if folder.join(&to).symlink_metadata().is_ok() {
         return h.end(ended::FAILED, format!("There is already a file of the name {to}."));
     }
-    match std::fs::rename(folder.join(name), folder.join(&to)) {
-        Ok(()) => Ok(()),
-        Err(e) => h.end(ended::FAILED, crew_base::text::reason(&e)),
+    let fine = on && apt_trouble(h).is_none();
+    if let Err(e) = std::fs::rename(folder.join(name), folder.join(&to)) {
+        return h.end(ended::FAILED, crew_base::text::reason(&e));
     }
+    if let Some(why) = fine.then(|| apt_trouble(h)).flatten() {
+        done(h, std::fs::rename(folder.join(&to), folder.join(name)))?;
+        return h.end(ended::FAILED, format!("It stays turned off, because with it apt can't read its sources any more. {why}"));
+    }
+    Ok(())
 }
 
 // ---------- removing one ----------
@@ -306,6 +319,17 @@ mod tests {
             (Err(ended::FAILED), "There is already a file of the name my.list.\n".into())
         );
         std::fs::remove_file(b.pc.path(format!("{APT}/my.list"))).unwrap();
+        // another file has the same source with another key
+        let place = b.pc.path(APT);
+        b.program(
+            "apt-get",
+            &format!("[ ! -e {}/my.list ] || {{ echo 'E: Conflicting values set for option Signed-By' >&2; exit 100; }}", place.display()),
+        );
+        assert_eq!(h.act("source apt on my.list.disabled"), Err(ended::FAILED));
+        assert!(b.said().ends_with("apt can't read its sources any more. E: Conflicting values set for option Signed-By\n"));
+        assert!(b.pc.exists(format!("{APT}/my.list.disabled")) && !b.pc.exists(format!("{APT}/my.list")));
+        // that isn't its fault if it was so before
+        b.program("apt-get", "exit 100");
         assert_eq!(h.act("source apt on my.list.disabled"), Ok(()));
         assert_eq!(b.pc.word(format!("{APT}/my.list")), "deb x");
     }

@@ -12,7 +12,7 @@ use crew_base::{base64, ended, files};
 use sha2::{Digest, Sha256};
 
 use crate::helper::{Helper, Step, WRONG};
-use crate::look::{harmless, last_lines};
+use crate::look::{harmless, harmless_lines, last_lines};
 use crate::own::Own;
 use crate::pattern::is_name;
 
@@ -29,16 +29,20 @@ pub fn look(h: &mut Helper, _: &[&str]) -> Step {
     h.say("@@ log");
     if h.have("journalctl") {
         let said = h.ask(&known::journal());
-        h.out.bytes(&harmless(&said.out));
+        h.out.bytes(&harmless_lines(&said.out));
         // it ends with 1 when there is nothing
         if said.code != 0 && !(said.code == 1 && said.out.is_empty() && said.errors.trim_ascii().is_empty()) {
             h.say(known::SILENT);
+        }
+        if known::is_cut(said.lines().len()) {
+            h.say("@@ cut");
+            h.say("@@ log");
         }
     }
     for file in ["/var/log/audit/audit.log", "/var/log/kern.log", "/var/log/messages"] {
         let Some(text) = last_lines(&h.pc, file, 50_000) else { continue };
         let text = String::from_utf8_lossy(&text).lines().filter(|line| known::tells(line)).map(|line| format!("{line}\n")).collect::<String>();
-        h.out.bytes(&harmless(text.as_bytes()));
+        h.out.bytes(&harmless_lines(text.as_bytes()));
     }
     h.say("@@ profiles");
     let files = rule_files(h);

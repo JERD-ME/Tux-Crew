@@ -10,6 +10,7 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use crate::apps::{entries_in, words_of};
+use crate::boxed::{self, Boxed};
 use crate::cleanup::user_place;
 use crate::keep::{self, stays};
 use crate::leftovers;
@@ -22,7 +23,7 @@ use crate::tr;
 const DEEP: usize = 6;
 const MOST: usize = 300_000;
 /// Folders full of links that only their programs understand.
-pub(crate) const THEIRS: [&str; 6] = ["node_modules", "venv", ".git", "dosdevices", "site-packages", "target"];
+pub(crate) const THEIRS: [&str; 7] = ["node_modules", "venv", ".git", "dosdevices", "drive_c", "site-packages", "target"];
 /// Where drives appear that can be taken away.
 /// The last one is where the file manager connects to a share in the network.
 const DRIVES: [&str; 4] = ["/run/media/", "/media/", "/mnt/", "/run/user/"];
@@ -50,7 +51,7 @@ pub struct Loose {
     /// It may be right again when a drive is plugged in.
     pub away: bool,
     /// Which menu entry uses this installer. That one is no leftover.
-    pub used: String,
+    pub used: Option<Use>,
 }
 
 // ---------- installers ------------------------------------------------------------
@@ -74,16 +75,27 @@ fn downloads(pc: &Pc) -> PathBuf {
     user_place(pc, "DOWNLOAD", "Downloads")
 }
 
-/// Every file that a menu entry or the start of the session names, with the name of that entry.
-fn used(pc: &Pc) -> Vec<(PathBuf, String)> {
-    let mut all = vec![];
+/// Who needs an installer that is still there.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Use {
+    /// A menu entry, or one for the start of the session.
+    Entry(String),
+    /// The sandbox of this name starts it.
+    Sandbox(String),
+    /// Nobody knows, because of this.
+    Unknown(String),
+}
+
+/// Every file that a menu entry, the start of the session or a sandbox names.
+fn used(pc: &Pc, boxes: &[Boxed]) -> Vec<(PathBuf, Use)> {
+    let mut all: Vec<_> = boxes.iter().map(|one| (one.file.clone(), Use::Sandbox(one.name.clone()))).collect();
     for file in own_entries(pc) {
         let Some(values) = startup::read(&file).map(|text| startup::values(&text)) else { continue };
         let name = values.get("Name").cloned().unwrap_or_default();
         let words = values.get("Exec").and_then(|line| words_of(line)).unwrap_or_default();
         for word in words.into_iter().chain(values.get("TryExec").map(|name| name.trim().trim_matches('"').to_string())) {
             if word.starts_with('/') {
-                all.push((PathBuf::from(word), name.clone()));
+                all.push((PathBuf::from(word), Use::Entry(name.clone())));
             }
         }
     }
@@ -94,8 +106,12 @@ fn used(pc: &Pc) -> Vec<(PathBuf, String)> {
 pub fn installers(pc: &Pc) -> Vec<Loose> {
     // each can write the path of the same file in another way, such as with a link
     let real = |path: &Path| crate::files::real_path(path);
-    let used: Vec<(PathBuf, String)> =
-        used(pc).into_iter().flat_map(|(file, name)| [&file, &pc.path(&file)].map(|file| (real(file), name.clone()))).collect();
+    let (boxes, unknown) = match boxed::load(pc) {
+        Ok(boxes) => (boxes, None),
+        Err(why) => (vec![], Some(Use::Unknown(why))),
+    };
+    let used: Vec<(PathBuf, Use)> =
+        used(pc, &boxes).into_iter().flat_map(|(file, who)| [&file, &pc.path(&file)].map(|file| (real(file), who.clone()))).collect();
     let ours = pc.env_path("APPIMAGE").map(|file| real(&file));
     let top = downloads(pc);
     let mut all = vec![];
@@ -107,7 +123,7 @@ pub fn installers(pc: &Pc) -> Vec<Loose> {
         if ours.as_ref() == Some(&at) {
             continue; // the app that is running right now
         }
-        let used = used.iter().find(|(file, _)| *file == at).map(|(_, name)| name.clone()).unwrap_or_default();
+        let used = used.iter().find(|(file, _)| *file == at).map(|(_, who)| who.clone()).or_else(|| unknown.clone());
         all.push(Loose { path, what: What::Installer, size: about.len(), at: about.mtime(), name: String::new(), says, away: false, used });
     }
     all.sort_by_key(|one| std::cmp::Reverse(one.size));
@@ -168,7 +184,7 @@ fn links_of(pc: &Pc, most: usize, stop: &dyn Fn() -> bool) -> (Vec<Loose>, bool)
                 let Some(target) = leads_nowhere(&path).filter(|_| !hidden(&path)) else { continue };
                 let away = on_a_drive(pc, &target, &folder);
                 let says = target.to_string_lossy().into_owned();
-                all.push(Loose { path, what: What::Link, size: 0, at: about.mtime(), name: String::new(), says, away, used: String::new() });
+                all.push(Loose { path, what: What::Link, size: 0, at: about.mtime(), name: String::new(), says, away, used: None });
             } else if about.is_dir() && deep < DEEP && about.dev() == home.dev() && !hidden(&path) {
                 let theirs = path.file_name().is_some_and(|name| THEIRS.iter().any(|one| name == *one));
                 if !theirs {
@@ -250,7 +266,7 @@ pub fn entries(pc: &Pc) -> Vec<Loose> {
             .filter(|name| !name.is_empty())
             .map_or_else(|| path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), String::from);
         let away = on_a_drive(pc, Path::new(&gone), Path::new("/"));
-        Some(Loose { what: What::Entry, size: 0, at: about.mtime(), name, says: gone, away, used: String::new(), path })
+        Some(Loose { what: What::Entry, size: 0, at: about.mtime(), name, says: gone, away, used: None, path })
     };
     let all: BTreeSet<PathBuf> = own_entries(pc).into_iter().collect();
     all.into_iter().filter_map(one).collect()
@@ -376,12 +392,24 @@ mod tests {
         let entry = pc.data_home().join("applications/big.desktop");
         fs::create_dir_all(entry.parent().unwrap()).unwrap();
         fs::write(&entry, format!("[Desktop Entry]\nName=Big\nExec=\"{}\" %U\n", down.join("Big.AppImage").display())).unwrap();
-        assert_eq!(installers(&pc)[0].used, "Big");
+        assert_eq!(installers(&pc)[0].used, Some(Use::Entry("Big".into())));
+        // a sandbox needs its program, and its own menu entry doesn't name that
+        let boxes = |text: String| {
+            fs::create_dir_all(pc.config_home().join("tux-crew")).unwrap();
+            fs::write(pc.config_home().join("tux-crew/sandboxes.json"), text).unwrap();
+        };
+        let one = r#"{"id":"1","name":"Tool","file":"FILE","words":[],"windows":"none","online":false,"sound":false,"graphics":false,"around":false,"keeps":false,"reads":[],"writes":[]}"#;
+        boxes(format!("[{}]", one.replace("FILE", &down.join("tool.x86_64.rpm").to_string_lossy())));
+        let who = || installers(&pc).into_iter().map(|one| one.used).collect::<Vec<_>>();
+        assert_eq!(who(), [Some(Use::Entry("Big".into())), None, Some(Use::Sandbox("Tool".into()))]);
+        boxes("[{".into());
+        assert!(matches!(&who()[..], [Some(Use::Entry(_)), Some(Use::Unknown(_)), Some(Use::Unknown(_))]));
+        boxes("[]".into());
         // the folder is a link, and the entry has the real path
         fs::rename(&down, pc.home.join("real")).unwrap();
         symlink("real", &down).unwrap();
         fs::write(&entry, format!("[Desktop Entry]\nName=Real\nExec=\"{}\" %U\n", pc.home.join("real/Big.AppImage").display())).unwrap();
-        assert_eq!(installers(&pc)[0].used, "Real");
+        assert_eq!(installers(&pc)[0].used, Some(Use::Entry("Real".into())));
         let ours = pc.with_env("APPIMAGE", down.join("Big.AppImage"));
         assert_eq!(names(&installers(&ours)), ["system.iso", "tool.x86_64.rpm"]);
     }
@@ -403,7 +431,7 @@ mod tests {
     fn links_that_lead_nowhere() {
         let home = Home::new();
         let pc = &home.pc;
-        for folder in ["Documents/a/node_modules", ".config/x", ".local/bin", "Pictures"] {
+        for folder in ["Documents/a/node_modules", ".config/x", ".local/bin", "Pictures", "Games/lake/drive_c/windows"] {
             fs::create_dir_all(pc.home.join(folder)).unwrap();
         }
         fs::write(pc.home.join("Documents/there"), "x").unwrap();
@@ -413,6 +441,7 @@ mod tests {
             ("/nowhere/tool", ".local/bin/tool"),
             ("gone", ".config/x/lock"),
             ("gone", "Documents/a/node_modules/x"),
+            ("/gone/proton/dxgi.dll", "Games/lake/drive_c/windows/dxgi.dll"),
             ("/run/media/alex/stick/photos", "Pictures/stick"),
             ("/run/user/1000/gvfs/smb-share:server=nas,share=all", "Documents/nas"),
             ("gone", "Documents/.lock"),

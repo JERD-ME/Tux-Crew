@@ -322,8 +322,8 @@ fn away(pc: &Pc) -> Option<String> {
 }
 
 fn of_folder<'a>(games: &'a [Game], path: &Path) -> Option<&'a Game> {
-    let drive = real_path(&path.join("pfx/drive_c"));
-    games.iter().find(|game| game.roots.iter().any(|root| root.name == "windows" && real_path(&root.folder) == drive))
+    let path = real_path(path);
+    games.iter().find(|game| game.roots.iter().any(|root| ["windows", "wine"].contains(&&*root.name) && real_path(&root.folder).starts_with(&path)))
 }
 
 fn as_fix(pc: &Pc, part: Part, number: u32, path: &Path, name: &str, size: u64, games: &[Game]) -> (Fix, bool) {

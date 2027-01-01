@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::base64;
@@ -16,7 +17,7 @@ pub const COMES_AND_GOES: [&str; 3] = ["/run/media/", "/media/", "/mnt/"];
 
 /// Kinds of parts from which a PC starts, by the ids that partition tables have for them.
 const STARTS: [&str; 5] = [
-    "c12a7328-f81f-11d2-ba4b-00c04fc93ec9", // the EFI system partition
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", // the EFI system partition
     "bc13c2ff-59e6-4262-a352-b275fd6f7172", // the one for more kernels
     "21686148-6449-6e6f-744e-656564454649", // where GRUB lies on PCs without UEFI
     "9e1a2d38-c612-4316-aa26-8b49521e5a8b",
@@ -184,6 +185,28 @@ impl Known {
     }
 }
 
+/// The files and drives of the volumes that VeraCrypt has open. Where it decrypts one by itself and not the kernel, nothing else tells that the
+/// drive is in use. Its own file system says it: a stream of names and values. None: another user has one open, and only they may look.
+pub fn in_veracrypt(pc: &Pc, table: &[Mount]) -> Option<Vec<PathBuf>> {
+    let is_its = |m: &&Mount| m.place.file_name().is_some_and(|name| name.to_string_lossy().starts_with(".veracrypt_aux_mnt"));
+    let mut all = vec![];
+    for m in table.iter().filter(is_its) {
+        let mut text = vec![];
+        let read = fs::File::open(pc.path(&m.place).join("control")).and_then(|file| file.take(1 << 20).read_to_end(&mut text));
+        match read {
+            Ok(_) => {}
+            Err(e) if matches!(e.raw_os_error(), Some(libc::ENOTCONN | libc::ENOENT)) => continue, // what is left of one that has ended
+            Err(_) => return None,
+        }
+        const NAME: &[u8] = b"\x05Path\0"; // with its own length
+        let at = text.windows(NAME.len()).position(|part| part == NAME)? + NAME.len() + 16; // a number of 8 bytes: that, and how long the value is
+        let letters = text.get(at..)?.chunks_exact(4).map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]])).take_while(|c| *c != 0);
+        let path = PathBuf::from(letters.map(char::from_u32).collect::<Option<String>>()?);
+        all.push(fs::canonicalize(pc.path(&path)).map_or(path, |real| pc.shown(&real)));
+    }
+    Some(all)
+}
+
 /// What the kernel and the files of this PC say about a drive or a part of one.
 pub(crate) struct Look {
     pub size: u64,
@@ -258,6 +281,12 @@ pub(crate) fn look(pc: &Pc, folder: &Path, name: &str) -> Option<Look> {
         let all = names_in(&fs.join("devices"));
         all.iter().any(|one| own.contains(one)) && (all.len() > 1 || places.is_empty())
     };
+    let nobody_knows = |number: &String| ["FS_TYPE", "PART_TABLE_TYPE"].iter().all(|key| Known::of(pc, number).get(key).is_empty());
+    let is_open = match in_veracrypt(pc, &table) {
+        Some(all) => own.iter().any(|name| all.contains(&Path::new("/dev").join(name))),
+        None => bearers.iter().any(|(_, number)| nobody_knows(number)),
+    };
+    held.extend(is_open.then(|| "VeraCrypt".to_string()));
     held.extend(pc.list("/sys/fs/btrfs").iter().filter(|fs| on_several(fs)).map(|_| "btrfs".to_string()));
 
     let no = match () {
@@ -283,6 +312,16 @@ pub fn id_of(pc: &Pc, name: &str) -> String {
     number_of(pc, name).map(|number| Known::of(pc, &number).get("FS_UUID").to_string()).unwrap_or_default()
 }
 
+/// Is another one here with all the same ids, as after a copy of a whole drive? Several disks of one file system share its id, but each has a
+/// second one of its own.
+pub fn has_a_twin(pc: &Pc, name: &str) -> bool {
+    let ids = |name: &str| {
+        number_of(pc, name).map(|number| Known::of(pc, &number)).map(|known| ["FS_UUID", "FS_UUID_SUB"].map(|key| known.get(key).to_string()))
+    };
+    let own = ids(name).filter(|ids| ids.iter().all(|id| !id.is_empty()));
+    own.is_some() && all(pc).iter().any(|disk| disk.name != name && ids(&disk.name) == own)
+}
+
 /// What tells this drive from another one that was in the same place before. The kernel counts all drives since 5.15. An older one gives the next
 /// drive the same name and the same number, and then only what udev has read from it can differ.
 pub(crate) fn turn(pc: &Pc, folder: &Path) -> String {
@@ -294,17 +333,47 @@ pub(crate) fn turn(pc: &Pc, folder: &Path) -> String {
     ["SERIAL", "PART_TABLE_UUID", "FS_UUID"].map(|key| known.get(key).to_string()).join(" ")
 }
 
-/// The whole drives on which the files below this path lie, through all that can be in between: an encrypted drive, LVM, a RAID.
-pub fn drives_of(pc: &Pc, path: &Path) -> Vec<String> {
-    let table = mount_table(pc);
-    let Some(mount) = table.iter().filter(|m| path.starts_with(&m.place)).max_by_key(|m| m.place.components().count()) else { return vec![] };
+/// File systems whose files are on no drive of this PC: they are in memory, or on another machine.
+const ELSEWHERE: [&str; 21] = [
+    "tmpfs",
+    "ramfs",
+    "nfs",
+    "nfs4",
+    "cifs",
+    "smb3",
+    "smbfs",
+    "9p",
+    "virtiofs",
+    "ceph",
+    "afs",
+    "davfs",
+    "lustre",
+    "fuse.sshfs",
+    "fuse.rclone",
+    "fuse.glusterfs",
+    "fuse.ceph-fuse",
+    "fuse.s3fs",
+    "fuse.gvfsd-fuse",
+    "fuse.kio-fuse",
+    "fuse.davfs2",
+];
+
+/// The mount that this path lies in.
+pub fn mount_of(pc: &Pc, path: &Path) -> Option<Mount> {
+    // of two at the same place, the later one covers the other
+    mount_table(pc).into_iter().filter(|m| path.starts_with(&m.place)).max_by_key(|m| m.place.components().count())
+}
+
+/// The whole drives on which the files below this path lie, through all that can be in between: an encrypted drive, LVM, a RAID, an image in a file.
+/// Empty: they are on no drive of this PC. None: nobody can tell.
+pub fn drives_of(pc: &Pc, path: &Path) -> Option<Vec<String>> {
+    drives_below(pc, path, 0)
+}
+
+fn drives_below(pc: &Pc, path: &Path, depth: usize) -> Option<Vec<String>> {
+    let mount = &mount_of(pc, path).filter(|_| depth < 8)?;
     let top = pc.path("/sys/block");
-    // each one with the drive that it is a part of
-    let drives = names_in(&top);
-    let parts =
-        |drive: &String| names_in(&top.join(drive)).into_iter().filter(|part| top.join(drive).join(part).join("partition").exists()).collect();
-    let all: Vec<(String, String)> =
-        drives.iter().flat_map(|drive| std::iter::once(drive.clone()).chain::<Vec<String>>(parts(drive)).map(|name| (name, drive.clone()))).collect();
+    let all = everything(&top);
     let folder = |(name, drive): &(String, String)| if name == drive { top.join(name) } else { top.join(drive).join(name) };
     let is_it = |one: &&(String, String)| {
         let names = [one.0.clone(), format!("mapper/{}", word(&folder(one), "dm/name"))];
@@ -317,18 +386,95 @@ pub fn drives_of(pc: &Pc, path: &Path) -> Vec<String> {
             open.extend(disks);
         }
     }
+    if open.is_empty() {
+        if ELSEWHERE.contains(&mount.kind.as_str()) {
+            return Some(vec![]);
+        }
+        if mount.kind == "zfs" {
+            // it doesn't say which ones it uses, so all that it could use
+            let is_member = |one: &&(String, String)| Known::of(pc, &word(&folder(one), "dev")).get("FS_TYPE") == "zfs_member";
+            open = all.iter().filter(is_member).map(|(name, _)| name.clone()).collect();
+        } else {
+            // a folder that shows another one in a different way, such as one that is encrypted file by file
+            let other = Some(&mount.source).filter(|source| source.is_absolute() && !source.starts_with("/dev") && pc.path(source).is_dir());
+            return drives_below(pc, other?, depth + 1);
+        }
+    }
+    let (mut drives, files) = below(&top, &all, open);
+    for file in files {
+        drives.extend(drives_below(pc, &file?, depth + 1)?);
+    }
+    drives.sort();
+    drives.dedup();
+    (!drives.is_empty()).then_some(drives)
+}
+
+/// The whole drives under these, and the files in which an image of a drive is. all: every drive and part, each with the drive that it is a part of.
+fn below(top: &Path, all: &[(String, String)], mut open: Vec<String>) -> (Vec<String>, Vec<Option<PathBuf>>) {
+    let mut files = vec![];
     let (mut seen, mut found) = (BTreeSet::new(), BTreeSet::new());
     while let Some(name) = open.pop() {
         if !seen.insert(name.clone()) {
             continue;
         }
         let below = names_in(&top.join(&name).join("slaves"));
-        if below.is_empty() {
-            found.extend(all.iter().find(|(one, _)| *one == name).map(|(_, drive)| drive.clone()));
+        let drive = all.iter().find(|(one, _)| *one == name).map(|(_, drive)| drive.clone()).filter(|_| below.is_empty());
+        if let Some(drive) = drive {
+            if drive.starts_with("loop") {
+                let file = fs::read_to_string(top.join(&drive).join("loop/backing_file")).unwrap_or_default();
+                files.push(Some(PathBuf::from(file.trim_end_matches('\n'))).filter(|file| file.is_absolute()));
+            }
+            found.insert(drive);
         }
         open.extend(below);
     }
-    found.into_iter().collect()
+    (found.into_iter().collect(), files)
+}
+
+/// Every drive and part that the kernel knows, each with the drive that it is a part of.
+fn everything(top: &Path) -> Vec<(String, String)> {
+    let parts =
+        |drive: &String| names_in(&top.join(drive)).into_iter().filter(|part| top.join(drive).join(part).join("partition").exists()).collect();
+    let with_parts =
+        |drive: &String| std::iter::once(drive.clone()).chain::<Vec<String>>(parts(drive)).map(|name| (name, drive.clone())).collect::<Vec<_>>();
+    names_in(top).iter().flat_map(with_parts).collect()
+}
+
+/// Something that can be read block by block, also what lies on something else: an open encrypted drive, or a volume of LVM.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Readable {
+    /// The kernel's name, such as "sdb1" or "dm-0".
+    pub name: String,
+    pub size: u64,
+    /// The kernel's number for it, such as "8:16".
+    pub number: String,
+    /// The same one again has the same mark.
+    pub mark: String,
+    /// The whole drives that it is on.
+    pub drives: Vec<String>,
+}
+
+/// None: there is nothing of that name.
+pub fn readable(pc: &Pc, name: &str) -> Option<Readable> {
+    let top = pc.path("/sys/block");
+    let (mut drives, files) = below(&top, &everything(&top), vec![name.to_string()]);
+    drives.extend(files.into_iter().flatten().filter_map(|file| drives_of(pc, &file)).flatten());
+    if let Some(disk) = one(pc, name) {
+        return Some(Readable { name: disk.name, size: disk.size, number: disk.number, mark: disk.mark, drives });
+    }
+    name.strip_prefix("dm-").filter(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))?;
+    let folder = top.join(name);
+    let size = word(&folder, "size").parse::<u64>().ok()?.checked_mul(512).filter(|size| *size > 0)?;
+    let number = word(&folder, "dev");
+    let mark = [size.to_string(), number.clone(), word(&folder, "dm/name"), word(&folder, "dm/uuid")].join("\n");
+    Some(Readable { name: name.into(), size, number, mark: base64::encode(mark.as_bytes()), drives })
+}
+
+/// The kernel's name of what lsblk calls /dev/mapper/something.
+pub fn mapped(pc: &Pc, path: &str) -> Option<String> {
+    let name = path.strip_prefix("/dev/mapper/")?;
+    let top = pc.path("/sys/block");
+    names_in(&top).into_iter().find(|one| one.starts_with("dm-") && word(&top.join(one), "dm/name") == name)
 }
 
 fn at_start(pc: &Pc, own: &[String], known: &[Known]) -> Option<No> {
@@ -579,6 +725,44 @@ mod tests {
         assert_eq!(no(&pc, "sdb"), Some(No::Swap));
     }
 
+    /// What VeraCrypt says about an open volume in its own file system.
+    fn control(path: &str) -> Vec<u8> {
+        let mut all = vec![];
+        for (name, value) in [("VolumeInfo", ""), ("AuxMountPoint", "/tmp/Path"), ("Path", path), ("Size", "7")] {
+            let number = |n: usize| [8u64.to_be_bytes(), (n as u64).to_be_bytes()].concat();
+            all.extend(number(name.len() + 1));
+            all.extend(name.bytes().chain([0]));
+            all.extend(number(4 * (value.chars().count() + 1)));
+            value.chars().map(u32::from).chain([0]).for_each(|c| all.extend(c.to_ne_bytes()));
+        }
+        all
+    }
+
+    #[test]
+    fn a_volume_that_the_kernel_does_not_know_of() {
+        let (_top, pc) = pc();
+        let place = "/tmp/.veracrypt_aux_mnt1";
+        made_up::mounts(&pc, &[("0:60", "veracrypt", place), ("7:0", "/dev/loop0", "/media/veracrypt1")]);
+        let file = pc.put(&format!("{place}/control"), control("/dev/sdb2"));
+        let held = Some(No::Held("VeraCrypt".into()));
+        assert_eq!(["sdb", "sdb1", "sdb2", "sdc"].map(|name| no(&pc, name)), [held.clone(), None, held.clone(), None]);
+        // by another name
+        pc.put("/dev/sdb1", "");
+        fs::create_dir_all(pc.path("/dev/disk/by-id")).unwrap();
+        std::os::unix::fs::symlink("../../sdb1", pc.path("/dev/disk/by-id/x")).unwrap();
+        pc.put(&format!("{place}/control"), control("/dev/disk/by-id/x"));
+        assert_eq!((no(&pc, "sdb1"), no(&pc, "sdb2")), (held.clone(), None));
+        // one in a file, and what is left of one that has ended
+        pc.put(&format!("{place}/control"), control("/home/alex/dev/sdb2"));
+        assert_eq!(no(&pc, "sdb"), None);
+        fs::remove_file(&file).unwrap();
+        assert_eq!(no(&pc, "sdb"), None);
+        // nobody can say which one it is: then it could be each without a file system that is known
+        pc.put(&format!("{place}/control"), "something else");
+        pc.put("/run/udev/data/b8:17", "E:ID_FS_TYPE=ext4\nE:ID_FS_USAGE=filesystem\n");
+        assert_eq!(["sdb1", "sdb2", "sdb"].map(|name| no(&pc, name)), [None, held.clone(), held]);
+    }
+
     #[test]
     fn a_raid_and_its_disks() {
         let (_top, pc) = pc();
@@ -654,7 +838,7 @@ mod tests {
     #[test]
     fn a_part_from_which_a_pc_starts() {
         let (_top, pc) = pc();
-        udev(&pc, "8:17", &["PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00c04fc93ec9"]);
+        udev(&pc, "8:17", &["PART_ENTRY_TYPE=c12a7328-f81f-11d2-ba4b-00a0c93ec93b"]);
         let (drive, part, other) = (one(&pc, "sdb").unwrap(), one(&pc, "sdb1").unwrap(), one(&pc, "sdb2").unwrap());
         assert_eq!((drive.no, drive.starts), (None, true)); // an old drive of another PC, which only gets a warning
         assert_eq!((part.no, part.starts, other.no, other.starts), (Some(No::Starts), true, None, false));
@@ -699,7 +883,8 @@ mod tests {
     fn the_drives_below_a_folder() {
         let (_top, pc) = pc();
         let of = |path: &str| drives_of(&pc, Path::new(path));
-        assert_eq!(of("/home/alex"), ["sda"]);
+        let some = |names: &[&str]| Some(names.iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert_eq!(of("/home/alex"), some(&["sda"]));
         // LVM on an encrypted part, and on a second drive
         lies_on(&pc, "dm-0", "sdb1", "253:0", "luks-1");
         lies_on(&pc, "dm-1", "dm-0", "253:1", "vg-home");
@@ -708,15 +893,83 @@ mod tests {
         }
         for (number, source) in [("253:1", "/dev/x"), ("0:40", "/dev/mapper/vg-home"), ("0:40", "/dev/dm-1")] {
             made_up::mounts(&pc, &[(number, source, "/home")]);
-            assert_eq!((of("/home/alex/x"), of("/srv")), (vec!["sdb".to_string(), "sdc".into()], vec!["sda".to_string()]), "{source}");
+            assert_eq!((of("/home/alex/x"), of("/srv")), (some(&["sdb", "sdc"]), some(&["sda"])), "{source}");
         }
         // a file system on several disks, of which the table of mounts names one
         for disk in ["sda2", "sdc1"] {
             fs::create_dir_all(pc.path(format!("/sys/fs/btrfs/11-22/devices/{disk}"))).unwrap();
         }
         made_up::mounts(&pc, &[("0:50", "/dev/sdc1", "/data")]);
-        assert_eq!(of("/data"), ["sda", "sdc"]);
-        made_up::mounts(&pc, &[("0:51", "nas:/files", "/data")]);
-        assert_eq!(of("/data"), Vec::<String>::new());
+        assert_eq!(of("/data"), some(&["sda", "sdc"]));
+        // no drive of this PC
+        let mounted = |kind: &str, source: &str| {
+            let table = format!(
+                "22 1 8:1 / / rw - ext4 /dev/sda1 rw\n40 22 8:17 / /mnt rw - ext4 /dev/sdb1 rw\n41 22 0:51 / /data rw - {kind} {source} rw\n"
+            );
+            pc.put("/proc/self/mountinfo", table);
+        };
+        for (kind, source) in [("nfs4", "nas:/files"), ("tmpfs", "tmpfs"), ("fuse.sshfs", "alex@nas:/files")] {
+            mounted(kind, source);
+            assert_eq!(of("/data/x"), some(&[]), "{kind}");
+        }
+        // nobody can tell
+        for (kind, source) in [("fuse.mergerfs", "a:b"), ("overlay", "overlay"), ("zfs", "pool/home"), ("ecryptfs", "/data/x"), ("ext4", "/dev/sdx1")]
+        {
+            mounted(kind, source);
+            assert_eq!(of("/data/x"), None, "{kind}");
+        }
+        pc.put("/proc/self/mountinfo", "");
+        assert_eq!(of("/data"), None);
+        // another folder below it
+        fs::create_dir_all(pc.path("/mnt/.private")).unwrap();
+        mounted("ecryptfs", "/mnt/.private");
+        assert_eq!(of("/data/x"), some(&["sdb"]));
+        udev(&pc, "8:34", &["FS_TYPE=zfs_member"]);
+        udev(&pc, "8:33", &["FS_TYPE=zfs_member"]);
+        mounted("zfs", "pool/home");
+        assert_eq!(of("/data/x"), some(&["sdc"]));
+    }
+
+    #[test]
+    fn a_folder_in_an_image() {
+        let (_top, pc) = pc();
+        pc.put("/sys/block/loop0/dev", "7:0\n");
+        let table = |more: &str| {
+            pc.put("/proc/self/mountinfo", format!("22 1 8:1 / / rw - ext4 /dev/sda1 rw\n{more}41 22 7:0 / /img rw - ext4 /dev/loop0 rw\n"))
+        };
+        table("40 22 8:17 / /mnt rw - ext4 /dev/sdb1 rw\n");
+        assert_eq!(drives_of(&pc, Path::new("/img/x")), None, "nobody knows where the file is");
+        pc.put("/sys/block/loop0/loop/backing_file", "/mnt/my image.img\n");
+        assert_eq!(drives_of(&pc, Path::new("/img/x")).unwrap(), ["loop0", "sdb"]);
+        // an open encrypted image
+        lies_on(&pc, "dm-0", "loop0", "253:0", "luks-1");
+        fs::create_dir_all(pc.path("/sys/block/dm-0/slaves/loop0")).unwrap();
+        pc.put("/sys/block/dm-0/size", "2048\n");
+        assert_eq!(readable(&pc, "dm-0").unwrap().drives, ["loop0", "sdb"]);
+        // one that lies in itself
+        table("40 22 7:0 / /mnt rw - ext4 /dev/loop0 rw\n");
+        assert_eq!(drives_of(&pc, Path::new("/img/x")), None);
+    }
+
+    /// What can be read, but not written to by a step here: an open encrypted drive, for one.
+    #[test]
+    fn what_lies_on_something_else_can_be_read() {
+        let (_top, pc) = pc();
+        lies_on(&pc, "dm-0", "sdb1", "253:0", "luks-1");
+        lies_on(&pc, "dm-1", "dm-0", "253:1", "vg-home");
+        fs::create_dir_all(pc.path("/sys/block/dm-0/slaves/sdb1")).unwrap();
+        fs::create_dir_all(pc.path("/sys/block/dm-1/slaves/dm-0")).unwrap();
+        pc.put("/sys/block/dm-1/size", "2048\n");
+        assert_eq!(mapped(&pc, "/dev/mapper/vg-home").unwrap(), "dm-1");
+        assert_eq!((mapped(&pc, "/dev/mapper/x"), mapped(&pc, "/dev/sdb")), (None, None));
+        let volume = readable(&pc, "dm-1").unwrap();
+        assert_eq!((volume.size, volume.number.as_str(), volume.drives.join(" ").as_str()), (1 << 20, "253:1", "sdb"));
+        let part = readable(&pc, "sdb2").unwrap();
+        assert_eq!((part.mark, part.drives.join(" ").as_str()), (one(&pc, "sdb2").unwrap().mark, "sdb"));
+        for name in ["dm-0", "dm-7", "dm-", "dm-1/..", "loop0", ""] {
+            assert_eq!(readable(&pc, name), None, "{name}");
+        }
+        pc.put("/sys/block/dm-1/dm/name", "other\n");
+        assert_ne!(readable(&pc, "dm-1").unwrap().mark, volume.mark);
     }
 }

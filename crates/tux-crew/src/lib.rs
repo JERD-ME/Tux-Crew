@@ -2,6 +2,7 @@
 //! The window of Tux Crew. What the app does is in the crate `crew`, without a window.
 
 pub mod about;
+pub mod answers;
 pub mod app;
 pub mod appicons;
 pub mod bridge;

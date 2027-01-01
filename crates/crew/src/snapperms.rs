@@ -92,7 +92,7 @@ fn one(pc: &Pc, item: &Item) -> App {
         installation: INSTALLATION.into(),
         mine: false,
     };
-    if item.classic {
+    if item.classic || item.devmode {
         let (title, about) =
             (tr!("Everything you can reach"), tr!("This app runs without a sandbox, like a normal package. Snap can't take anything away from it."));
         let all = Permission { key: "classic".into(), title, about, level: Level::High, allowed: true, default: true, locked: Some(String::new()) };
@@ -107,8 +107,19 @@ fn one(pc: &Pc, item: &Item) -> App {
     App { permissions: permissions(&out, &item.key), ..app }
 }
 
-pub fn apps(pc: &Pc) -> Vec<App> {
-    uninstall::snaps(pc, None).iter().map(|item| one(pc, item)).collect()
+/// None: Snap is there, but it didn't answer.
+pub fn apps(pc: &Pc) -> Option<Vec<App>> {
+    if !pc.have("snap") {
+        return Some(vec![]);
+    }
+    let said = uninstall::snap_list(pc)?;
+    Some(uninstall::snaps(pc, Some(said)).iter().map(|item| one(pc, item)).collect())
+}
+
+/// Snap needs parts of AppArmor that not every system has. Without them, an app still reaches some of what was taken from it.
+pub fn is_weak(pc: &Pc) -> bool {
+    let (code, said) = pc.run_for(20.0, ["snap", "debug", "confinement"]);
+    code == 0 && !said.is_empty() && said != "strict"
 }
 
 /// Gives something or takes it away. It isn't asked about, since the same switch brings it back.
@@ -140,7 +151,9 @@ mod tests {
                  personal-files        todo:dot-ssh        :personal-files               manual\ndbus  -  todo:bus  -\n",
             ),
         ]);
-        let all = apps(&pc);
+        assert_eq!(apps(&Pc::pretend(folder.path()).programs(&[("snap", 1, "")])), None, "it doesn't answer");
+        assert_eq!(apps(&Pc::pretend(folder.path())), Some(vec![]), "it isn't there");
+        let all = apps(&pc).unwrap();
         assert_eq!(all.iter().map(|a| &a.id[..]).collect::<Vec<_>>(), ["todo", "code"]);
         let short: Vec<(&str, &str, bool)> = all[0].permissions.iter().map(|p| (&p.key[..], &p.title[..], p.allowed)).collect();
         let files = "Hidden files in your home folder (dot-ssh)";

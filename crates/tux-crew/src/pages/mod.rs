@@ -4,16 +4,21 @@
 pub mod accounts;
 pub mod alerts;
 pub mod atstart;
+pub mod auditlog;
 pub mod backups;
+pub mod bans;
 pub mod bigfiles;
 pub mod bluetooth;
+pub mod boxed;
 pub mod capture;
+pub mod changed;
 pub mod checks;
 pub mod checkup;
 pub mod clipboard;
 pub mod clock;
 pub mod confine;
 pub mod containers;
+pub mod controllers;
 pub mod crashes;
 pub mod defaults;
 pub mod devfiles;
@@ -21,23 +26,28 @@ pub mod drives;
 pub mod duplicates;
 pub mod extensions;
 pub mod firewall;
+pub mod firmware;
 pub mod gaming;
 pub mod guide;
 pub mod helpreport;
 pub mod history;
+pub mod holes;
 pub mod info;
 pub mod keep;
 pub mod kernel;
+pub mod launchers;
 pub mod leaks;
 pub mod logs;
 pub mod loose;
 pub mod modems;
+pub mod netalerts;
 pub mod netcheck;
 pub mod netscan;
 pub mod network;
 pub mod newapps;
 pub mod newpc;
 pub mod oldgames;
+pub mod online;
 pub mod permissions;
 pub mod photos;
 pub mod points;
@@ -46,17 +56,23 @@ pub mod printers;
 pub mod privacy;
 pub mod profiles;
 pub mod raids;
+pub mod recordings;
+pub mod recover;
 pub mod repairs;
 mod rollback;
 pub mod saves;
 pub mod schedule;
+pub mod sealed;
+pub mod secureboot;
 pub mod security;
 pub mod serverdrives;
 pub mod services;
 pub mod settings;
+pub mod sleep;
 pub mod sources;
 pub mod startup;
 pub mod sticks;
+pub mod sysaudit;
 pub mod tasks;
 pub mod timers;
 pub mod tinker;
@@ -64,6 +80,8 @@ pub mod tricks;
 pub mod tuning;
 pub mod undoing;
 pub mod uninstall;
+pub mod usbguard;
+pub mod vaults;
 pub mod virus;
 
 use std::collections::HashMap;
@@ -98,22 +116,40 @@ pub trait Page {
 /// The pages with several views, and what is in them. Every other page is one part of the same name.
 const JOINED: &[(&str, &[&str])] = &[
     ("CRASHES AND LOGS", &["CRASHES", "LOGS"]),
-    ("FIX SOMETHING", &["WHAT IS WRONG", "REPAIRS", "HELP REPORT", "RESTORE POINTS", "UNDO AN UPDATE"]),
+    ("FIX SOMETHING", &["WHAT IS WRONG", "REPAIRS", "HELP REPORT", "RESTORE POINTS", "UNDO AN UPDATE", "SECURE BOOT"]),
     ("PRIVACY", &["CLEAN UP", "CLIPBOARD", "PHOTOS"]),
     ("FILES", &["BIG FILES", "DUPLICATES", "LOOSE ENDS", "CONTAINERS", "DEVELOPER FILES"]),
-    ("APPS & SOURCES", &["INSTALLED APPS", "GET NEW APPS", "SOFTWARE SOURCES", "MOVE TO A NEW PC"]),
-    ("SECURITY", &["SECURITY CHECK", "VIRUS SCAN", "BLOCKED PROGRAMS", "CAMERA AND MIC", "APP PERMISSIONS", "BROWSER EXTENSIONS"]),
+    ("APPS & SOURCES", &["INSTALLED APPS", "GET NEW APPS", "SANDBOXES", "SOFTWARE SOURCES", "MOVE TO A NEW PC"]),
+    (
+        "SECURITY",
+        &[
+            "SECURITY CHECK",
+            "VIRUS SCAN",
+            "BLOCKED PROGRAMS",
+            "KNOWN HOLES",
+            "FIRMWARE SECURITY",
+            "USB DEVICES",
+            "CHANGED FILES",
+            "AUDIT LOG",
+            "SYSTEM AUDIT",
+            "CAMERA AND MIC",
+            "APP PERMISSIONS",
+            "BROWSER EXTENSIONS",
+        ],
+    ),
+    ("FIREWALL", &["FIREWALL", "BLOCKED ADDRESSES", "ONLINE ACCESS", "NETWORK ALERTS"]),
     ("ACCOUNTS", &["ACCOUNTS", "LEAKED PASSWORDS"]),
     ("STARTUP", &["STARTUP", "TIMERS", "DEFAULT APPS"]),
+    ("POWER", &["POWER", "SLEEP"]),
     ("CONNECTIONS", &["NETWORK", "NETWORK CHECK", "DEVICES & PORTS", "MOBILE MODEM", "BLUETOOTH", "PRINTERS"]),
     ("SCHEDULE", &["SCHEDULE", "PROFILES"]),
-    ("DRIVES", &["DRIVES", "AT EACH START", "RAID", "SERVER DRIVES", "WRITE A USB STICK"]),
-    ("GAMING", &["GAMES", "WINETRICKS", "STEAMTINKERLAUNCH", "GAME SAVES", "LEFTOVER GAME DATA", "MEMORY & LIMITS"]),
+    ("BACKUPS", &["BACKUPS", "ENCRYPTED BACKUPS"]),
+    ("DRIVES", &["DRIVES", "AT EACH START", "RAID", "SERVER DRIVES", "VERACRYPT", "RECOVER FILES", "WRITE A USB STICK"]),
+    ("GAMING", &["GAMES", "CONTROLLERS", "PERFORMANCE", "WINETRICKS", "STEAMTINKERLAUNCH", "GAME SAVES", "LEFTOVER GAME DATA", "MEMORY & LIMITS"]),
     ("SYSTEM INFO", &["SYSTEM INFO", "KERNEL SETTINGS"]),
 ];
 
 /// All parts of all pages, also those that are of no use on this PC.
-#[cfg(test)]
 pub fn every_part() -> Vec<&'static str> {
     let parts = |page| JOINED.iter().find(|(name, _)| *name == page).map_or_else(|| vec![page], |(_, parts)| parts.to_vec());
     crate::menu::pages(|_| true).into_iter().flat_map(|(_, page)| parts(page)).collect()
@@ -145,6 +181,15 @@ pub struct Pages {
     pub capture: capture::Capture,
     pub permissions: permissions::Permissions,
     pub firewall: firewall::Firewall,
+    pub bans: bans::Bans,
+    pub online: online::Online,
+    pub netalerts: netalerts::NetAlerts,
+    pub holes: holes::Holes,
+    pub firmware: firmware::Firmware,
+    pub usbguard: usbguard::UsbDevices,
+    pub changed: changed::ChangedFiles,
+    pub auditlog: auditlog::AuditLog,
+    pub sysaudit: sysaudit::SystemAudit,
     pub accounts: accounts::Accounts,
     pub sources: sources::Sources,
     pub keep: keep::Keep,
@@ -157,14 +202,19 @@ pub struct Pages {
     pub gaming: gaming::Gaming,
     pub saves: saves::Saves,
     pub oldgames: oldgames::OldGames,
+    pub recordings: recordings::Recordings,
+    pub controllers: controllers::Controllers,
     pub tricks: tricks::Tricks,
     pub tinker: tinker::Tinker,
     pub tuning: tuning::Tuning,
     pub power: power::Power,
+    pub sleep: sleep::Sleep,
     pub drives: drives::Drives,
     pub atstart: atstart::AtStart,
     pub raids: raids::Raids,
     pub serverdrives: serverdrives::ServerDrives,
+    pub recover: recover::RecoverFiles,
+    pub vaults: vaults::VeraCrypt,
     pub netscan: netscan::DevicesAndPorts,
     pub modems: modems::MobileModems,
     pub sticks: sticks::Sticks,
@@ -176,10 +226,13 @@ pub struct Pages {
     pub leaks: leaks::Leaks,
     pub printers: printers::Printers,
     pub undoing: undoing::Undoing,
+    pub secureboot: secureboot::SecureBoot,
     pub clock: clock::Time,
     pub schedule: schedule::SchedulePage,
     pub profiles: profiles::Profiles,
     pub backups: backups::Backups,
+    pub sealed: sealed::EncryptedBackups,
+    pub boxed: boxed::Sandboxes,
     pub history: history::History,
     pub settings: settings::SettingsPage,
     /// The parts that are of no use on this PC.
@@ -188,6 +241,8 @@ pub struct Pages {
     chosen: HashMap<&'static str, &'static str>,
     /// The part that knows that it is in view.
     told: Option<&'static str>,
+    /// Other parts can be of use now, so the menu may have to change.
+    pub fitted: bool,
 }
 
 impl Pages {
@@ -217,6 +272,15 @@ impl Pages {
             capture: capture::Capture::default(),
             permissions: permissions::Permissions::default(),
             firewall: firewall::Firewall::new(bridge),
+            bans: bans::Bans::new(bridge),
+            online: online::Online::new(bridge),
+            netalerts: netalerts::NetAlerts::new(bridge),
+            holes: holes::Holes::new(bridge),
+            firmware: firmware::Firmware::new(bridge),
+            usbguard: usbguard::UsbDevices::new(bridge),
+            changed: changed::ChangedFiles::new(bridge),
+            auditlog: auditlog::AuditLog::new(bridge),
+            sysaudit: sysaudit::SystemAudit::new(bridge),
             accounts: accounts::Accounts::new(bridge),
             sources: sources::Sources::new(bridge),
             keep: keep::Keep::new(bridge),
@@ -228,6 +292,7 @@ impl Pages {
             timers: timers::Timers::new(bridge),
             gaming: gaming::Gaming::default(),
             power: power::Power::new(bridge),
+            sleep: sleep::Sleep::new(bridge),
             drives: drives::Drives::new(bridge),
             atstart: atstart::AtStart::new(bridge),
             raids: raids::Raids::new(bridge),
@@ -243,12 +308,19 @@ impl Pages {
             leaks: leaks::Leaks::new(bridge),
             printers: printers::Printers::new(bridge),
             undoing: undoing::Undoing::new(bridge),
+            secureboot: secureboot::SecureBoot::new(bridge),
             clock: clock::Time::new(bridge),
             schedule: schedule::SchedulePage::new(bridge),
             profiles: profiles::Profiles::new(bridge),
             backups: backups::Backups::new(bridge),
+            sealed: sealed::EncryptedBackups::new(bridge),
+            boxed: boxed::Sandboxes::new(bridge),
             saves: saves::Saves::new(bridge),
             oldgames: oldgames::OldGames::default(),
+            recordings: recordings::Recordings::default(),
+            controllers: controllers::Controllers::new(bridge),
+            recover: recover::RecoverFiles::new(bridge),
+            vaults: vaults::VeraCrypt::new(bridge),
             tricks: tricks::Tricks::default(),
             tinker: tinker::Tinker::default(),
             tuning: tuning::Tuning::new(bridge),
@@ -257,9 +329,19 @@ impl Pages {
             left_out: vec![],
             chosen: HashMap::new(),
             told: None,
+            fitted: false,
         };
-        pages.left_out = left_out(&bridge.pc, bridge.system.pm, &pages);
+        pages.fit(&bridge.pc, bridge.system.pm);
         pages
+    }
+
+    /// Finds out which parts are of use on this PC. What was installed meanwhile has one, too, and what is in view stays.
+    pub fn fit(&mut self, pc: &Pc, pm: Pm) {
+        self.left_out = left_out(pc, pm, self);
+        let in_view = self.told.into_iter().chain(self.chosen.values().copied()).collect::<Vec<_>>();
+        self.left_out.retain(|part| !in_view.contains(part));
+        self.fitted = true;
+        self.security.parts = every_part().into_iter().filter(|part| !self.left_out.contains(part)).collect();
     }
 
     /// The parts of a page that are of use on this PC.
@@ -276,12 +358,18 @@ impl Pages {
     /// The part of a page that is in view.
     pub fn in_view(&self, page: &'static str) -> &'static str {
         let parts = self.parts(page);
-        self.chosen.get(page).copied().filter(|part| parts.contains(part)).or_else(|| parts.first().copied()).unwrap_or(page)
+        // where none is of use any more, the first one says so
+        let first = || parts.first().or_else(|| JOINED.iter().find(|(name, _)| *name == page)?.1.first()).copied();
+        self.chosen.get(page).copied().filter(|part| parts.contains(part)).or_else(first).unwrap_or(page)
     }
 
     /// Chooses a part on its page, which is what comes back. With the name of a page, that page as it was left.
     pub fn turn_to(&mut self, name: &'static str) -> &'static str {
         let page = self.page_of(name);
+        // what leads somewhere also gets there: a page that seemed to be of no use here can have something to say
+        if name != "RESTORE POINTS" || self.points.is_some() {
+            self.left_out.retain(|part| *part != name);
+        }
         if self.parts(page).contains(&name) {
             self.chosen.insert(page, name);
         }
@@ -306,6 +394,7 @@ impl Pages {
             "CONTAINERS" => &mut self.containers,
             "DEVELOPER FILES" => &mut self.devfiles,
             "UNDO AN UPDATE" => &mut self.undoing,
+            "SECURE BOOT" => &mut self.secureboot,
             "INSTALLED APPS" => &mut self.uninstall,
             "GET NEW APPS" => &mut self.newapps,
             "MOVE TO A NEW PC" => &mut self.newpc,
@@ -315,6 +404,15 @@ impl Pages {
             "CAMERA AND MIC" => &mut self.capture,
             "APP PERMISSIONS" => &mut self.permissions,
             "FIREWALL" => &mut self.firewall,
+            "BLOCKED ADDRESSES" => &mut self.bans,
+            "ONLINE ACCESS" => &mut self.online,
+            "NETWORK ALERTS" => &mut self.netalerts,
+            "KNOWN HOLES" => &mut self.holes,
+            "FIRMWARE SECURITY" => &mut self.firmware,
+            "USB DEVICES" => &mut self.usbguard,
+            "CHANGED FILES" => &mut self.changed,
+            "AUDIT LOG" => &mut self.auditlog,
+            "SYSTEM AUDIT" => &mut self.sysaudit,
             "ACCOUNTS" => &mut self.accounts,
             "SOFTWARE SOURCES" => &mut self.sources,
             "NEVER TOUCH" => &mut self.keep,
@@ -330,13 +428,18 @@ impl Pages {
             "GAMES" => &mut self.gaming,
             "GAME SAVES" => &mut self.saves,
             "LEFTOVER GAME DATA" => &mut self.oldgames,
+            "PERFORMANCE" => &mut self.recordings,
+            "CONTROLLERS" => &mut self.controllers,
             "WINETRICKS" => &mut self.tricks,
             "STEAMTINKERLAUNCH" => &mut self.tinker,
             "MEMORY & LIMITS" => &mut self.tuning,
             "POWER" => &mut self.power,
+            "SLEEP" => &mut self.sleep,
             "DRIVES" => &mut self.drives,
             "AT EACH START" => &mut self.atstart,
             "RAID" => &mut self.raids,
+            "RECOVER FILES" => &mut self.recover,
+            "VERACRYPT" => &mut self.vaults,
             "SERVER DRIVES" => &mut self.serverdrives,
             "WRITE A USB STICK" => &mut self.sticks,
             "NETWORK" => &mut self.network,
@@ -349,6 +452,8 @@ impl Pages {
             "SCHEDULE" => &mut self.schedule,
             "PROFILES" => &mut self.profiles,
             "BACKUPS" => &mut self.backups,
+            "ENCRYPTED BACKUPS" => &mut self.sealed,
+            "SANDBOXES" => &mut self.boxed,
             "HISTORY" => &mut self.history,
             "SETTINGS" => &mut self.settings,
             _ => unreachable!("every part of a page is listed here"),
@@ -388,16 +493,19 @@ impl Pages {
     }
 
     /// These steps have run. What lists apps or sources reads them again when it comes into view.
-    pub fn changed_by<'a>(&mut self, verbs: impl IntoIterator<Item = &'a str>) {
+    pub fn changed_by<'a>(&mut self, bridge: &Bridge, verbs: impl IntoIterator<Item = &'a str>) {
         if verbs.into_iter().any(|verb| PACKAGE_STEPS.contains(&verb) || verb.contains("source") || verb.contains("codecs")) {
             self.uninstall.forget();
             self.newapps.forget();
             self.sources.forget();
+            self.security.forget();
+            self.holes.forget();
+            self.fit(&bridge.pc, bridge.system.pm); // a tool that is new or gone has a page or none
         }
     }
 
     pub fn finish(&mut self, bridge: &mut Bridge) {
-        for name in ["TASK MANAGER", "APP PERMISSIONS", "STARTUP"] {
+        for name in ["TASK MANAGER", "APP PERMISSIONS", "STARTUP", "CONTROLLERS"] {
             self.part(name).finish(bridge);
         }
     }
@@ -438,6 +546,8 @@ fn left_out(pc: &Pc, pm: Pm, pages: &Pages) -> Vec<&'static str> {
         ("BLUETOOTH", !pc.list("/sys/class/bluetooth").is_empty()),
         ("PRINTERS", crew::printers::any(pc)),
         ("GAMES", games),
+        ("PERFORMANCE", games || pc.have(crew::recordings::PROGRAM)),
+        ("CONTROLLERS", games || crew::controllers::any(pc)),
         ("WINETRICKS", crew::tricks::any(pc)),
         ("STEAMTINKERLAUNCH", crew::steam::library::any(pc)),
         ("MEMORY & LIMITS", games),
@@ -445,9 +555,19 @@ fn left_out(pc: &Pc, pm: Pm, pages: &Pages) -> Vec<&'static str> {
         ("LEFTOVER GAME DATA", crew::steam::left::any(pc)),
         ("RESTORE POINTS", pages.points.is_some()),
         ("UNDO AN UPDATE", crew::undoing::any(pc, pm)),
+        ("SECURE BOOT", crew::signing::any(pc)),
         ("GET NEW APPS", crew::newapps::any(pc)),
         ("APP PERMISSIONS", pc.have("flatpak") || pc.have("snap")),
         ("BLOCKED PROGRAMS", crew::confine::state(pc).is_some()),
+        ("BLOCKED ADDRESSES", crew::bans::any(pc)),
+        ("ONLINE ACCESS", crew::snitch::any(pc)),
+        ("NETWORK ALERTS", crew::suricata::any(pc)),
+        ("KNOWN HOLES", crew::holes::any(pc, pm)),
+        ("FIRMWARE SECURITY", crew::hsi::any(pc)),
+        ("USB DEVICES", crew::usb::any(pc)),
+        ("CHANGED FILES", crew::aide::any(pc)),
+        ("AUDIT LOG", crew::auditlog::any(pc)),
+        ("SYSTEM AUDIT", crew::lynis::any(pc)),
     ];
     useful.into_iter().filter(|(_, useful)| !useful).map(|(part, _)| part).collect()
 }

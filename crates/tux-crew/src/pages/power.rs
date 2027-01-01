@@ -1,7 +1,7 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
-//! The page Power: the power profile, batteries and where charging stops, TLP, what keeps the PC awake, and what powertop measures.
+//! The page Power: the power profile, batteries and where charging stops, TLP, and what powertop measures.
 
-use crew::energy::{self, Awake, LOOK, Measured};
+use crew::energy::{self, LOOK, Measured};
 use crew::loads::{self, Part};
 use crew::power;
 use crew::step::Fix;
@@ -53,18 +53,6 @@ fn battery(part: &Part, limit: Option<u32>) -> Thing<Watts> {
         Some(limit) => thing.can(Item::Battery(id, limit), [Act::Limit]),
         None => thing,
     }
-}
-
-fn keeps_awake(a: &Awake) -> Thing<Watts> {
-    let more = tr!(
-        "{who} (process {pid}) says why: {why}. Close it, or what it is doing, and the PC can rest again.",
-        who = a.who,
-        pid = a.pid,
-        why = a.why
-    );
-    Thing::new(format!("awake {} {}", a.pid, a.what), [a.who.clone(), capital(&tr!("prevents: {what}", what = a.what)), a.why.clone()])
-        .group(tr!("What keeps the PC awake"))
-        .more(more)
 }
 
 fn measured(found: &Measured) -> Vec<Thing<Watts>> {
@@ -161,7 +149,6 @@ impl Tool for Watts {
                 let id = part.key.split_once(' ').map_or("", |(_, id)| id);
                 battery(part, energy::limit(pc, id))
             }));
-            things.extend(energy::awake(pc).unwrap_or_default().iter().map(keeps_awake));
             let powertop = pc.have("powertop");
             things.extend(secret.map(energy::measured).iter().flat_map(measured));
             let note = match () {

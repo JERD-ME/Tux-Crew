@@ -269,6 +269,8 @@ Description={name}, times of the scheduled admin steps for user {uid}
 
 [Timer]
 {calendar}Persistent=true
+# What the PC was turned off for before it could begin. When nothing is due, the run ends at once.
+OnBootSec=3min
 
 [Install]
 WantedBy=timers.target
@@ -524,6 +526,24 @@ pub fn remove(h: &mut Helper, _: &[&str]) -> Step {
     goback::schedule_comes_along(h)
 }
 
+/// The files for systemd as this helper writes them. They can be from another version, which didn't know all of what is in them.
+fn refresh_units(h: &Helper, place: Place, room: &Own) -> io::Result<()> {
+    let Some(plan) = room.read("plan").ok().and_then(|text| Plan::read(&text)) else { return Ok(()) };
+    let units = Own::open(&h.pc, UNITS)?;
+    let mut is_new = false;
+    for (kind, text) in [("service", service_text(place)), ("timer", timer_text(place, &plan))] {
+        let name = place.unit(kind);
+        if units.has(&name) && units.read(&name).is_ok_and(|now| now != text) {
+            units.put(&name, 0o644, text)?;
+            is_new = true;
+        }
+    }
+    if is_new {
+        h.systemctl(&["daemon-reload"]); // without a restart of the timer: that could begin a run right now
+    }
+    Ok(())
+}
+
 /// After an update of the app: the copy becomes this helper, whose bytes root has just checked. The plan stays as it is.
 pub fn refresh(h: &mut Helper, _: &[&str]) -> Step {
     let place = Place::new(h.known_user()?);
@@ -533,7 +553,7 @@ pub fn refresh(h: &mut Helper, _: &[&str]) -> Step {
         Ok(room) if !room.has("helper") => return Ok(()),
         Ok(room) => room,
     };
-    match copy_program(h, &room) {
+    match copy_program(h, &room).and_then(|()| Ok(refresh_units(h, place, &room)?)) {
         Ok(()) => Ok(()),
         Err(Trouble::CantRun) => h.end(ended::MISSING, CANT_RUN),
         Err(Trouble::Disk(e)) => h.end(ended::FAILED, format!("{}/helper: {}", place.folder(), text::reason(&e))),
@@ -943,6 +963,9 @@ fn scheduled_with(h: &mut Helper, uid: u32, work: &mut dyn FnMut(&mut Helper, &s
         // a run that was missed starts with the PC: let the PC finish starting first
         while !h.ending() && h.pc.word("/proc/uptime").split('.').next().and_then(|n| n.parse::<u64>().ok()).is_some_and(|up| up < 180) {
             nap(h, 5.0);
+        }
+        if h.ending() {
+            return Ok(()); // before anything is written down as done: it comes again soon after the next start
         }
         due.clear();
         for often in Often::ALL {

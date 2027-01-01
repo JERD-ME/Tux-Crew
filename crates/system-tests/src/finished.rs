@@ -74,7 +74,7 @@ pub fn click(b: &mut Bench) {
     let send = |text: &str| crew::notices::send(&pc, "Finished", text, Some(&app), false);
     b.expect("it is shown", send("An older one"), &app);
     b.expect("the app waits for the click", wait_for(20, || text(NOTES).contains("An older one\n")) && unit(b) == "active", unit(b));
-    let words = "Done: 100% of $HOME\nNothing needs your attention.";
+    let words = "Done: 100% of $HOME\nNothing was found that needs your attention.";
     b.expect("the next one", send(words), "");
     b.expect("with its text as it is", wait_for(20, || text(NOTES).ends_with(&format!("\nFinished\n{words}\n"))), text(NOTES));
     let waiting = b.sh(&["pgrep", "-fc", "wait-for-click"]);
@@ -84,7 +84,7 @@ pub fn click(b: &mut Bench) {
     b.expect("nothing is opened before the click", !asked(b).contains("can't open its window"), "");
     fs::write("/tmp/click", "show\n").expect("the click");
     b.expect("a click opens the summary", wait_for(20, || asked(b).contains("can't open its window")), asked(b));
-    b.expect("the log doesn't tell the text", !asked(b).contains("Nothing needs your attention"), asked(b));
+    b.expect("the log doesn't tell the text", !asked(b).contains("that needs your attention"), asked(b));
     b.expect("and nothing waits any more", wait_for(20, || unit(b) != "active"), unit(b));
 }
 

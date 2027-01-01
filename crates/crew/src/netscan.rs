@@ -92,10 +92,13 @@ pub fn how(state: &str) -> String {
         "open" => tr!("Open (port)").replace(" (port)", ""),
         "closed" => tr!("Closed"),
         "filtered" => tr!("No answer, most likely a firewall"),
-        "open|filtered" => tr!("Open, or a firewall keeps quiet"),
+        QUIET => tr!("Open, or a firewall keeps quiet"),
         other => other.into(),
     }
 }
+
+/// An open one that doesn't answer looks the same as one behind a firewall.
+const QUIET: &str = "open|filtered";
 
 /// How the ports of a device were looked at.
 #[derive(Debug, Clone, PartialEq)]
@@ -410,7 +413,7 @@ impl Emit for Ears<'_> {
         self.reader.line(text);
         if self.reader.waits >= PATIENCE && !self.hangs && !self.stopper.stopped() {
             self.hangs = true;
-            self.stopper.stop();
+            self.stopper.cut();
         }
     }
 }
@@ -420,9 +423,7 @@ fn nmap(pc: &Pc, emit: &mut dyn Emit, reader: &mut Reader, command: &dyn Fn(bool
     let mut ears = Ears { emit, reader, stopper, hangs: false };
     // it gets no terminal: what a device says about itself shouldn't draw on one
     let code = pc.stream_with(&command(true), &mut ears, Some(""), stopper);
-    if ears.hangs {
-        stopper.renew();
-    } else if code >= 0 || stopper.stopped() {
+    if stopper.stopped() || code >= 0 && !ears.hangs {
         return code;
     }
     ears.emit.line(&tr!("The names of the devices can't be looked up. Once more, without them."));
@@ -751,6 +752,13 @@ fn scanned(pc: &Pc, code: i32, reader: &mut Reader, scan: &Scan, stopper: &Stopp
     nobody_else(&place, reader);
     let counts = |port: &&Port| port.udp == scan.udp && port.is_open();
     let open: usize = reader.known.lock().iter().filter(|h| reader.seen.contains(&h.address)).map(|h| h.ports.iter().filter(counts).count()).sum();
+    // usual for UDP, where an open port needn't answer
+    let quiet_of = |host: &Host| {
+        let listed = host.ports.iter().filter(|port| port.udp == scan.udp && port.state == QUIET).count();
+        let looked = if scan.udp { &host.udp } else { &host.tcp };
+        listed + looked.iter().flat_map(|looked| &looked.rest).filter(|(_, state)| state == QUIET).map(|(n, _)| *n as usize).sum::<usize>()
+    };
+    let quiet: usize = reader.known.lock().iter().filter(|h| reader.seen.contains(&h.address)).map(quiet_of).sum();
     let words = match (reader.seen.len(), open) {
         (0, _) if scan.silent || scan.target.count() > 1 => tr!("Nothing answered there"),
         (0, _) => {
@@ -760,6 +768,11 @@ fn scanned(pc: &Pc, code: i32, reader: &mut Reader, scan: &Scan, stopper: &Stopp
         _ if answered == 0 && !scan.silent => {
             tr!("What is there keeps quiet, so its ports weren't looked at. The tick “Also what seems to be off” does that")
         }
+        (_, 0) if quiet > 0 => trn!(
+            "No open port is certain. {n} port gave no answer: it is open, or a firewall keeps quiet",
+            "No open port is certain. {n} ports gave no answer: they are open, or a firewall keeps quiet",
+            quiet
+        ),
         (_, 0) => tr!("No open port found"),
         (_, n) => trn!("{n} open port found", "{n} open ports found", n),
     };
@@ -1124,6 +1137,13 @@ mod tests {
             (true, false, format!("{filtered}{done}"), "No open port found", 0),
             // as administrator, only nmap itself knows it
             (true, true, format!("{filtered}{card}{done}"), "No open port found", 1),
+            (
+                true,
+                true,
+                format!("{filtered}{card}{done}").replace("filtered", "open|filtered"),
+                "No open port is certain. 1000 ports gave no answer",
+                1,
+            ),
         ] {
             let (home, _) = home(move |_| (0, out.clone()));
             let known = Known::default();
@@ -1253,6 +1273,16 @@ mod tests {
             assert_eq!((end.0, end.1.as_str()), (0, "4 devices found"), "{code}");
             assert_eq!(did.lock().unwrap()[1], "nmap -T4 --stats-every 5s -sn -n 192.168.1.0/24");
         }
+        // whoever presses Stop in that moment gets no second scan
+        let held: Arc<Mutex<Option<Stopper>>> = Arc::default();
+        let (user, first) = (held.clone(), waits.repeat(5));
+        let (home, did) = self::home(move |_| {
+            user.lock().unwrap().as_ref().unwrap().stop();
+            (-15, first.clone())
+        });
+        let fix = find(target("192.168.1.0/24"), &Known::default()).unwrap();
+        *held.lock().unwrap() = fix.stop.clone();
+        assert_eq!((does(&home, &fix).0, did.lock().unwrap().len()), (ended::STOPPED, 1));
         // when it gets on with it, it may take its time
         let slow = format!("{}Nmap scan report for 192.168.1.1\n{}{FOUND}", waits.repeat(4), waits.repeat(4));
         let (home, did) = self::home(move |_| (0, slow.clone()));

@@ -23,8 +23,8 @@ pub enum Act {
 #[derive(Default)]
 pub struct Copied {
     shown: bool,
-    /// Which managers have something, and how much. For the question.
-    full: Vec<(Manager, usize)>,
+    /// Which managers have something, and how much, if that can be read. For the question.
+    full: Vec<(Manager, Option<usize>)>,
 }
 
 fn lines(board: &Board, open: bool) -> Vec<Thing<Copied>> {
@@ -32,7 +32,7 @@ fn lines(board: &Board, open: bool) -> Vec<Thing<Copied>> {
     let line = |state: String| Thing::new(name, [name.to_string(), capital(&state)]);
     let Some(entries) = &board.entries else {
         return vec![if board.manager.open() {
-            line(tr!("isn't running")).shade(Shade::Dim)
+            line(if board.unread() { tr!("can't be read") } else { tr!("isn't running") }).shade(Shade::Dim)
         } else {
             line(tr!("can only be cleared in its own menu")).more(tr!("Open it from the panel of your desktop, and clear its history there."))
         }];
@@ -53,7 +53,7 @@ fn lines(board: &Board, open: bool) -> Vec<Thing<Copied>> {
 impl Tool for Copied {
     type Act = Act;
     type Item = (Manager, Entry);
-    type Seen = Vec<(Manager, usize)>;
+    type Seen = Vec<(Manager, Option<usize>)>;
 
     fn page(pages: &mut Pages) -> &mut Clipboard {
         &mut pages.clipboard
@@ -79,13 +79,18 @@ impl Tool for Copied {
         Box::new(move |work, _| {
             let boards = clipboard::read(&work.pc);
             let any = boards.iter().any(|b| b.entries.as_ref().is_some_and(|all| !all.is_empty()));
-            let can = match (any, open) {
+            let mut can = match (any, open) {
                 (false, _) => vec![],
-                (true, true) => vec![Act::Hide, Act::Clear],
-                (true, false) => vec![Act::Show, Act::Clear],
+                (true, true) => vec![Act::Hide],
+                (true, false) => vec![Act::Show],
             };
+            // one that can't be read can still be cleared
+            if any || boards.iter().any(Board::unread) {
+                can.push(Act::Clear);
+            }
             let note = if boards.is_empty() { tr!("There is no clipboard manager any more.") } else { String::new() };
-            let full = boards.iter().filter_map(|board| Some((board.manager, board.entries.as_ref()?.len()))).filter(|(_, n)| *n > 0).collect();
+            let full = boards.iter().map(|board| (board, board.entries.as_ref().map(|all| all.len())));
+            let full = full.filter(|(board, n)| n.map_or(board.unread(), |n| n > 0)).map(|(board, n)| (board.manager, n)).collect();
             Ok(Found { seen: full, things: boards.iter().flat_map(|board| lines(board, open)).collect(), note, can, ..Found::default() })
         })
     }
@@ -95,13 +100,14 @@ impl Tool for Copied {
         std::mem::take(&mut self.shown)
     }
 
-    fn took(&mut self, full: Vec<(Manager, usize)>) {
+    fn took(&mut self, full: Vec<(Manager, Option<usize>)>) {
         self.full = full;
     }
 
     fn press(&mut self, act: Act, item: Option<&(Manager, Entry)>, _: &List<Copied>, _: &mut Bridge) -> Next {
-        let step = |title, what: &[(Manager, usize)], work| {
-            let what = what.iter().map(|(manager, n)| format!("  {}: {}", manager.name(), trn!("{n} entry", "{n} entries", *n)));
+        let step = |title, what: &[(Manager, Option<usize>)], work| {
+            let much = |n: &Option<usize>| n.map_or_else(|| tr!("can't be read, and is cleared as well"), |n| trn!("{n} entry", "{n} entries", n));
+            let what = what.iter().map(|(manager, n)| format!("  {}: {}", manager.name(), much(n)));
             let note = what.chain([tr!("This can't be undone.")]).collect::<Vec<_>>().join("\n");
             Fix { record: "tool".into(), group: String::new(), grave: true, ..Fix::own("clipboard", title, note, work) }.into()
         };

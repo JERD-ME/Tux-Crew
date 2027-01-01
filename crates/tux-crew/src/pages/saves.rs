@@ -1,6 +1,7 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! Game saves, a view of the page Gaming: copies of what the games of Steam keep for the player, and the way back.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -51,8 +52,9 @@ pub struct Games {
     seen: Seen,
 }
 
-/// away: the drive with the copies isn't connected, so nobody knows which there are.
-fn line(game: &saves::Game, copies: Vec<Copy>, state: State, away: bool) -> Thing<Games> {
+/// open: the numbers of the games that run. away: the drive with the copies isn't connected, so nobody knows which there are.
+fn line(game: &saves::Game, copies: Vec<Copy>, open: &[u32], away: bool) -> Thing<Games> {
+    let state = saves::state(game, &copies, open);
     // the one that has the files as they are now needn't be the newest one
     let told = saves::same(game, &copies).or(copies.first());
     let last = match (state, told) {
@@ -61,12 +63,20 @@ fn line(game: &saves::Game, copies: Vec<Copy>, state: State, away: bool) -> Thin
         (_, Some(copy)) => tr!("{day}, older", day = copy.day),
         _ => tr!("none"),
     };
-    let mut more = vec![trn!(
-        "{n} file: {folders}",
-        "{n} files: {folders}",
-        game.files.len(),
-        folders = game.folders().iter().take(6).cloned().collect::<Vec<_>>().join(", ")
-    )];
+    let mut more = vec![];
+    if !game.files.is_empty() {
+        let folders = game.folders().iter().take(6).cloned().collect::<Vec<_>>().join(", ");
+        more.push(trn!("{n} file: {folders}", "{n} files: {folders}", game.files.len(), folders));
+    }
+    if game.linked {
+        more.push(tr!(
+            "What it saves in its Windows data goes to another folder through a link, as SteamTinkerLaunch can set it up. That isn't copied."
+        ));
+    } else if game.own {
+        more.push(tr!(
+            "In its Windows data, folders such as Documents are your own ones, as Wine sets them up. There, only a folder with the name of the game is copied."
+        ));
+    }
     more.push(if game.second {
         tr!("The game is in another library now and has a folder there. This one is from before.")
     } else if game.cloud {
@@ -87,7 +97,10 @@ fn line(game: &saves::Game, copies: Vec<Copy>, state: State, away: bool) -> Thin
     match state {
         State::Large => more.push(tr!("That is a lot for saves. There can be mods or downloads in it, so it is only copied when you choose it.")),
         State::TooMany => more.push(tr!("There are too many files for saves alone. The page Backups can copy the whole folder.")),
-        State::Open => more.push(tr!("It is running. Close it before you make a copy.")),
+        State::Open => {
+            let name = saves::runs(game, open).unwrap_or(&game.name);
+            more.push(tr!("{name} is running. Close it first, so that its saves are complete.", name));
+        }
         _ => {}
     }
     if copies.len() > 1 {
@@ -101,7 +114,7 @@ fn line(game: &saves::Game, copies: Vec<Copy>, state: State, away: bool) -> Thin
         can.extend([Act::Back, Act::Open]);
     }
     let changed = game.newest().map(|at| date(at as f64, "%Y-%m-%d %H:%M")).unwrap_or_default();
-    let whole = state == State::Same && told.is_none_or(|copy| copy.without == 0);
+    let whole = state == State::Same && !game.linked && !game.own && told.is_none_or(|copy| copy.without == 0);
     let item = Item { id: game.id.clone(), name: game.title(), copies };
     let shade = if whole { Shade::Plain } else { Shade::Warn };
     Thing::new(&game.id, [game.title(), human(game.size()), changed, last]).shade(shade).more(more.join("\n")).can(item, can)
@@ -175,11 +188,12 @@ impl Tool for Games {
             let there = place.clone().filter(|_| away.is_none());
             let (games, open) = (saves::look(pc, &|| work.stopped()), playing(pc));
             let (mut things, mut none, mut seen) = (vec![], vec![], Seen { place: place.clone(), ..Seen::default() });
+            let mut listed = HashSet::new();
             for game in &games {
                 let copies = there.as_ref().map(|place| saves::copies(place, game)).unwrap_or_default();
                 let state = saves::state(game, &copies, &open);
                 match state {
-                    State::Nothing if copies.is_empty() => {
+                    State::Nothing if copies.is_empty() && !game.linked => {
                         if game.installed {
                             none.push(game.name.clone());
                         }
@@ -189,12 +203,13 @@ impl Tool for Games {
                     State::Large => seen.large.push(game.name.clone()),
                     _ => {}
                 }
-                things.push(line(game, copies, state, place.is_some() && there.is_none()));
+                listed.extend(copies.iter().map(|copy| copy.file.clone()));
+                things.push(line(game, copies, &open, place.is_some() && there.is_none()));
             }
             // those of another PC, or of a game that is gone with all its files
-            for copies in there.as_ref().map(|place| saves::list(place)).unwrap_or_default() {
-                let copy = &copies[0];
-                if games.iter().all(|game| game.id != copy.id) {
+            for mut copies in there.as_ref().map(|place| saves::list(place)).unwrap_or_default() {
+                copies.retain(|copy| !listed.contains(&copy.file));
+                if let Some(copy) = copies.first() {
                     let cells = [copy.name.clone(), String::new(), String::new(), copy.day.clone()];
                     let other = games.iter().any(|game| game.number == copy.number && game.installed);
                     let more = if other {
@@ -202,9 +217,10 @@ impl Tool for Games {
                     } else {
                         tr!("It has copies, but isn't on this PC. Install it in Steam and start it once. Then you can bring its saves back.")
                     };
-                    let id = copy.id.clone();
-                    let item = Item { id: id.clone(), name: copy.name.clone(), copies };
-                    things.push(Thing::new(id, cells).more(more).can(item, vec![Act::Back, Act::Open]));
+                    // a game above can have the same number
+                    let key = copy.file.parent().unwrap_or(&copy.file).to_string_lossy().into_owned();
+                    let item = Item { id: copy.id.clone(), name: copy.name.clone(), copies };
+                    things.push(Thing::new(key, cells).more(more).can(item, vec![Act::Back, Act::Open]));
                 }
             }
             let mut note = vec![match (&place, away) {

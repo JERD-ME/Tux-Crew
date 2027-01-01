@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crew::cleanup::{shown, user_place};
+use crew::cleanup::shown;
 use crew::pc::{Pc, Stopper};
 use crew::photos::{self, Picture, Told};
 use crew::step::{self, Fix, ended, job};
@@ -214,11 +214,10 @@ impl Tool for Album {
     fn press(&mut self, act: Act, item: Option<&Picture>, list: &List<Album>, bridge: &mut Bridge) -> Next {
         match (act, item) {
             (Act::File | Act::Folder, _) => {
-                let start = user_place(&bridge.pc, "PICTURES", "Pictures");
-                let start = if start.is_dir() { start } else { bridge.pc.home.clone() };
                 let folder = act == Act::Folder;
                 let wanted = if folder { Wanted::Folder } else { Wanted::File(ENDINGS) };
-                bridge.pick(&if folder { tr!("Add this folder") } else { tr!("Add this picture") }, wanted, &start, move |app, path| {
+                let title = if folder { tr!("Add this folder") } else { tr!("Add this picture") };
+                bridge.pick_in(&title, wanted, ("PICTURES", "Pictures"), move |app, path| {
                     if folder {
                         // a big one takes a moment
                         app.pages.photos.say(tr!("Looking for pictures in this folder…"));

@@ -64,6 +64,8 @@ struct Way {
     /// Names are found, but not the one of the page that is there for this question. Filters against trackers do that.
     page_blocked: bool,
     clock: Option<f64>,
+    /// The session goes online over a proxy.
+    proxy: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -436,6 +438,8 @@ fn router(pc: &Pc, way: &mut Way) -> Option<Report> {
     let there = known_neighbour(pc, &gateway);
     if way.router != Answers::Well && said.came == 0 && there {
         (way.router, asked_otherwise) = (Answers::Unknown, true);
+    } else if way.router == Answers::Unknown && said.sent == 0 {
+        way.router = Answers::No; // without ping. The ports have asked for its card by now
     }
     let mut details = vec![tr!("Asked: {address}", address = gateway.to_string())];
     if said.sent > 0 {
@@ -573,6 +577,7 @@ fn names(pc: &Pc, way: &mut Way) -> Option<Report> {
 }
 
 fn pages(pc: &Pc, way: &mut Way) -> Option<Report> {
+    way.proxy = web::has_proxy(pc, PAGE_HOST);
     if !way.route || way.names == Answers::No {
         return None;
     }
@@ -654,6 +659,12 @@ fn verdict(way: &Way) -> Report {
         }
         Way { router: Answers::No, outside: Answers::No, .. } => {
             wrong(tr!("The trouble is between this PC and the router, or the router hangs. Switch it off for ten seconds, then on again."))
+        }
+        Way { proxy: true, .. } => {
+            let words = tr!(
+                "This session goes online through a proxy, and this check can't look through it. If websites open in your browser, all is well. If not, ask whoever runs the proxy."
+            );
+            Report::new(tr!("What it comes to"), Mark::Info, words)
         }
         Way { outside: Answers::No, .. } => {
             wrong(vpn(tr!("The router is there, but the internet behind it isn't. Restart the router. If that doesn't help, it is the provider.")))
@@ -833,6 +844,27 @@ mod tests {
         let (pc, _folder) = pc(Net { outside: "", router: "", connects: &["9.9.9.9:443"], ..works() }, true);
         let (found, verdict) = all(&pc);
         assert_eq!(verdict.status, Mark::Ok, "{found:?}");
+    }
+
+    #[test]
+    fn neither_ping_nor_a_router() {
+        let silent = Net { router: "", outside: "", names: false, asked: false, page: None, connects: &[], ..works() };
+        let (pc, _folder) = pc(silent, true);
+        let (found, verdict) = all(&pc);
+        assert_eq!((found[1].status, found[1].summary.as_str()), (Mark::Warn, "It doesn't answer"));
+        assert!(verdict.summary.starts_with("The trouble is between this PC and the router"), "{verdict:?}");
+    }
+
+    /// There, only the proxy knows the names from outside.
+    #[test]
+    fn a_network_with_a_proxy() {
+        for names in [false, true] {
+            let (pc, _folder) = pc(Net { names, asked: names, page: None, ..works() }, true);
+            let (_, verdict) = all(&pc.with_env("https_proxy", "http://proxy.lan:3128"));
+            assert!(verdict.status == Mark::Info && verdict.summary.contains("through a proxy"), "{verdict:?}");
+        }
+        let (pc, _folder) = pc(works(), true);
+        assert_eq!(all(&pc.with_env("https_proxy", "http://proxy.lan:3128")).1.status, Mark::Ok);
     }
 
     #[test]

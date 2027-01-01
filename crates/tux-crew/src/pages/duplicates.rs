@@ -103,13 +103,13 @@ impl Duplicates {
         bridge.aside(work, move |app, result| app.pages.duplicates.looked(&app.bridge.pc, &from, result));
     }
 
-    /// The outer error: why nothing is looked for there.
+    /// The inner error: why nothing is looked for there.
     fn looked(&mut self, pc: &Pc, start: &Path, result: Result<Result<Option<Found>, String>, String>) {
         (self.stop, self.now) = (None, None);
         let result = match result {
             Ok(result) => result,
-            Err(why) => {
-                self.text = why;
+            Err(error) => {
+                self.text = tr!("The list couldn't be read: {error}", error);
                 return;
             }
         };
@@ -119,8 +119,8 @@ impl Duplicates {
                 self.text = tr!("Stopped, so nothing is listed.");
                 return;
             }
-            Err(error) => {
-                self.text = tr!("The list couldn't be read: {error}", error);
+            Err(why) => {
+                self.text = why;
                 return;
             }
         };
@@ -177,7 +177,7 @@ impl Duplicates {
         kit::dim(
             ui,
             tr!(
-                "Left out: files below 1 MB, hidden folders, other disks, games of Steam, folders of programs and of your backups. A copy can still be wanted, such as in a folder of a game or as a backup of your own."
+                "Left out: files below 1 MB, hidden folders, other disks, games of Steam, Lutris and Heroic, folders of programs and of your backups. A copy can still be wanted, such as in a folder of a game or as a backup of your own."
             ),
         );
         kit::flow(ui, |ui| match &self.stop {

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use crew::system::Pm;
 use crew::words::{self, tr as say};
-use crew::{schedule, topgrade, tr, word};
+use crew::{gametools, schedule, topgrade, tr, word};
 use egui::{Align, Context, Id, RawInput, Rect, Response, Stroke, StrokeKind, Ui, Vec2, pos2};
 
 use crate::app::App;
@@ -228,8 +228,17 @@ fn everywhere() -> Vec<String> {
     ]
 }
 
+/// A window that is large enough for a whole page. dots: how many a point of the real one has, so that pictures are read in the size that it needs.
+fn unseen(dots: f32) -> RawInput {
+    let mut input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(900.0, 3000.0))), ..Default::default() };
+    if let Some(window) = input.viewports.get_mut(&input.viewport_id) {
+        window.native_pixels_per_point = Some(dots);
+    }
+    input
+}
+
 /// Draws the pages one by one where nobody sees them, and takes down what they say.
-fn on_pages(app: &mut App) -> Vec<Hit> {
+fn on_pages(app: &mut App, dots: f32) -> Vec<Hit> {
     let ctx = app.finder.ctx.get_or_insert_with(Context::default).clone();
     let b = &app.bridge;
     let worn = look::Look::of(&b.settings, &b.desk, &b.system.desktop);
@@ -266,7 +275,7 @@ fn on_pages(app: &mut App) -> Vec<Hit> {
                 }
                 let shared = Shared::default();
                 ctx.data_mut(|d| d.insert_temp(hunt_id(), shared.clone()));
-                let input = RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), Vec2::new(900.0, 3000.0))), ..Default::default() };
+                let input = unseen(dots);
                 let mut out = ctx.run_ui(input, |ui| app.pages.part(part).show(ui, &mut app.bridge));
                 out.textures_delta.clear();
                 let hunt = with(&shared, std::mem::take);
@@ -301,16 +310,17 @@ fn there(app: &App, need: &str) -> bool {
         "" => true,
         "packages" => b.system.pm != Pm::None,
         "schedule" => schedule::why_not(&b.pc).is_none(),
+        "launchers" => gametools::has_launcher(&b.pc),
         "power" => b.pc.have("tuned-adm") || b.pc.have("powerprofilesctl"),
         topgrade::ID => topgrade::wider(&b.pc).have(need),
         tool => b.pc.have(tool),
     }
 }
 
-fn entries(app: &mut App) -> Vec<Hit> {
+fn entries(app: &mut App, dots: f32) -> Vec<Hit> {
     let mut all: Vec<Hit> = vec![];
     let mut seen: HashMap<(String, &str), usize> = HashMap::new();
-    for hit in on_pages(app) {
+    for hit in on_pages(app, dots) {
         if !all.iter().any(|h| (&h.title, &h.place) == (&hit.title, &hit.place)) {
             seen.entry((hit.title.to_lowercase(), hit.part)).or_insert(all.len());
             all.push(hit);
@@ -337,7 +347,7 @@ fn entries(app: &mut App) -> Vec<Hit> {
 /// The list in the place of the page, while something is typed. The arrows and Enter come from the box.
 pub fn show(app: &mut App, ui: &mut Ui) {
     if app.finder.hits.is_empty() || app.finder.text != app.search {
-        app.finder.hits = entries(app);
+        app.finder.hits = entries(app, ui.pixels_per_point());
         app.finder.text.clone_from(&app.search);
         app.finder.at = 0;
     }
@@ -424,6 +434,13 @@ const PLACES: &[Place] = &[
     ("CLEAN UP", word!("Temporary folders"), word!("tmp temp files clean"), "", 0),
     ("CLEAN UP", word!("Screenshots"), word!("pictures delete"), "", 0),
     ("CLEAN UP", word!("Data of uninstalled Flatpak apps"), word!("leftover clean space"), "flatpak", 0),
+    (
+        "SECURITY CHECK",
+        word!("How well this PC is protected"),
+        word!("security dashboard overview threats safe hacker attack clamav fail2ban crowdsec suricata opensnitch usbguard aide lynis auditd fwupd"),
+        "",
+        0,
+    ),
     ("SECURITY CHECK", word!("Firewall"), word!("ufw firewalld ports network open protect"), "", 0),
     ("SECURITY CHECK", word!("Remote sign-in (SSH)"), word!("sshd login server ports"), "", 0),
     ("SECURITY CHECK", word!("Open ports"), word!("network listening"), "", 0),
@@ -448,6 +465,28 @@ const PLACES: &[Place] = &[
         "",
         0,
     ),
+    (
+        "BLOCKED ADDRESSES",
+        word!("Block whoever tries many passwords"),
+        word!("fail2ban crowdsec ban jail brute force attacker ip address ssh sign-in allowlist whitelist"),
+        "",
+        0,
+    ),
+    (
+        "ONLINE ACCESS",
+        word!("Which programs may go online"),
+        word!("opensnitch application firewall outgoing connection internet allow deny rule prompt ask"),
+        "",
+        0,
+    ),
+    ("NETWORK ALERTS", word!("Attacks on the network"), word!("suricata ids intrusion detection alert signature rules traffic"), "", 0),
+    ("KNOWN HOLES", word!("Known security holes"), word!("cve vulnerability advisory exploit debsecan arch-audit update packages"), "", 0),
+    ("FIRMWARE SECURITY", word!("How well the firmware is protected"), word!("fwupd hsi host security id uefi bios tpm secure boot iommu"), "", 0),
+    ("USB DEVICES", word!("Which USB devices may be used"), word!("usbguard stick keyboard badusb allow block port device"), "", 0),
+    ("CHANGED FILES", word!("Files of the system that changed"), word!("aide integrity checksum tamper rootkit intrusion database compare"), "", 0),
+    ("AUDIT LOG", word!("Who changed important files"), word!("auditd auditctl ausearch log watch sudo sign-in event"), "", 0),
+    ("SYSTEM AUDIT", word!("Which settings could be safer"), word!("lynis hardening audit score suggestions warnings"), "", 0),
+    ("VIRUS SCAN", word!("Look at files as they are opened"), word!("clamav real time on access clamonacc background protection"), "clamonacc", 0),
     ("VIRUS SCAN", word!("Scan files for viruses"), word!("clamav clamscan freshclam malware antivirus trojan quarantine"), "", 0),
     (
         "LOOSE ENDS",
@@ -477,11 +516,19 @@ const PLACES: &[Place] = &[
     ("DRIVES", word!("Rescue the data of a failing drive"), word!("ddrescue copy image clone broken bad sectors damaged recover backup disk"), "", 0),
     ("AT EACH START", word!("Mount a drive at each start"), word!("fstab crypttab automatic boot nofail folder options permanent mount"), "", 0),
     ("RAID", word!("Several drives as one (RAID)"), word!("mdadm raid0 raid1 raid5 raid6 raid10 mirror stripe array spare rebuild degraded"), "", 0),
-    ("SERVER DRIVES", word!("Drives of a server over the network"), word!("iscsi nas san target initiator iscsiadm open-iscsi storage"), "", 0),
     (
-        "POWER",
-        word!("Battery and power profile"),
-        word!("laptop charge limit threshold tlp thermald powertop upower awake sleep inhibit quiet fast governor"),
+        "VERACRYPT",
+        word!("Encrypted volumes of VeraCrypt"),
+        word!("container truecrypt hidden volume password pim keyfile header mount open close file drive secret hc"),
+        "",
+        0,
+    ),
+    ("SERVER DRIVES", word!("Drives of a server over the network"), word!("iscsi nas san target initiator iscsiadm open-iscsi storage"), "", 0),
+    ("POWER", word!("Battery and power profile"), word!("laptop charge limit threshold tlp thermald powertop upower quiet fast governor"), "", 0),
+    (
+        "SLEEP",
+        word!("What wakes the PC, or keeps it awake"),
+        word!("suspend resume wakeup standby hibernate s3 s2idle inhibit keyboard mouse rtc timer nvidia black screen"),
         "",
         0,
     ),
@@ -490,6 +537,13 @@ const PLACES: &[Place] = &[
         word!("Launch options of Steam games"),
         word!("gamemode mangohud gamescope proton_log command line parameters arguments fps settings"),
         "",
+        0,
+    ),
+    (
+        "GAMES",
+        word!("Games of Lutris, Heroic and Bottles"),
+        word!("epic gog amazon legendary nile sideload launcher wine runner prefix bottle library"),
+        "launchers",
         0,
     ),
     (
@@ -547,6 +601,22 @@ const PLACES: &[Place] = &[
         "GAME SAVES",
         word!("Back up game saves"),
         word!("savegame save game progress steam cloud proton prefix compatdata restore copy settings"),
+        "",
+        0,
+    ),
+    (
+        "CONTROLLERS",
+        word!("Test a game controller"),
+        word!(
+            "gamepad joystick joypad xbox playstation dualsense dualshock nintendo switch pro 8bitdo battery buttons stick drift dead zone rumble vibration udev hidraw uinput steam input xpad xone"
+        ),
+        "",
+        0,
+    ),
+    (
+        "PERFORMANCE",
+        word!("Record how fast a game runs"),
+        word!("mangohud fps frames per second frame time benchmark compare proton versions stutter hitch log 1% low performance"),
         "",
         0,
     ),
@@ -640,6 +710,15 @@ const PLACES: &[Place] = &[
     ("PHOTOS", word!("Take the location out of photos"), word!("exif metadata gps location camera pictures jpeg heic privacy share"), "", 0),
     ("CLIPBOARD", word!("Clear the clipboard history"), word!("copy paste klipper cliphist copyq gpaste clipman passwords"), "", 0),
     ("BACKUPS", word!("Backups"), word!("backup copy restore rsync rclone cloud drive ssh NAS older versions"), "", 0),
+    (
+        "SANDBOXES",
+        word!("Start a program in a sandbox"),
+        word!("appimage download untrusted isolate bubblewrap bwrap firejail without access files"),
+        "",
+        0,
+    ),
+    ("ENCRYPTED BACKUPS", word!("Encrypted backups"), word!("restic backup password versions snapshot cloud drive ssh NAS private"), "", 0),
+    ("ENCRYPTED BACKUPS", word!("Can a backup be restored?"), word!("test try verify check backup restic damaged restore"), "", 0),
     ("SETTINGS", word!("Update Tux Crew"), word!("new version upgrade download release appimage"), "", 0),
     ("SETTINGS", word!("Updates for the tools"), word!("dependencies check clamav firewalld versions installed"), "", 0),
     ("SETTINGS", word!("Welcome screen"), word!("tour first start help introduction"), "", 0),
@@ -675,6 +754,7 @@ const PLACES: &[Place] = &[
         "",
         0,
     ),
+    ("TASK MANAGER", word!("Network use of each program"), word!("bandwidth traffic internet download upload data connection which app"), "", 0),
     ("TASK MANAGER", word!("Services"), word!("systemd start stop daemon failed background"), "systemctl", 1),
     ("STARTUP", word!("Apps that start with the PC"), word!("autostart boot login disable slow"), "", 0),
     ("STARTUP", word!("How long the start took"), word!("boot slow time"), "", 0),
@@ -689,6 +769,20 @@ const PLACES: &[Place] = &[
     ("INSTALLED APPS", word!("Older version of an app"), word!("downgrade go back revert flatpak snap"), "", 0),
     ("INSTALLED APPS", word!("Hold the updates of an app"), word!("pin mask freeze flatpak snap"), "", 0),
     ("INSTALLED APPS", word!("Channel of a Snap app"), word!("beta edge candidate stable"), "", 0),
+    (
+        "RECOVER FILES",
+        word!("Recover deleted files"),
+        word!("undelete restore lost photos pictures documents photorec testdisk accidentally formatted memory card sd usb"),
+        "",
+        0,
+    ),
+    (
+        "RECOVER FILES",
+        word!("Find lost partitions"),
+        word!("partition table gone missing testdisk gpt mbr repair unallocated not mounted raw"),
+        "",
+        0,
+    ),
     (
         "WRITE A USB STICK",
         word!("Write a Linux image to a USB stick"),
@@ -706,6 +800,13 @@ const PLACES: &[Place] = &[
         "",
         0,
     ),
+    (
+        "SECURE BOOT",
+        word!("Sign the NVIDIA driver for Secure Boot"),
+        word!("mok mokutil shim uefi signature key enroll register akmods dkms module black screen low resolution after update"),
+        "",
+        0,
+    ),
     ("RESTORE POINTS", word!("Restore points"), word!("snapshot btrfs undo rollback old version file"), "", 0),
     ("SCHEDULE", word!("Run by itself, daily, weekly or monthly"), word!("automatic timer regular plan notification"), "schedule", 0),
     ("SCHEDULE", word!("Past scheduled runs"), word!("history log"), "schedule", 1),
@@ -715,7 +816,8 @@ const PLACES: &[Place] = &[
     ("SETTINGS", word!("Text size"), word!("font bigger smaller large zoom read scale letters"), "", 0),
     ("SETTINGS", word!("Live output"), word!("commands terminal shell output console show typed"), "", 0),
     ("SETTINGS", word!("Logs"), word!("folder record files"), "", 0),
-    ("SETTINGS", word!("License"), word!("licence gpl source copyright"), "", 0),
+    ("SETTINGS", word!("Tools that Tux Crew uses"), word!("programs links website github makers list credits dependencies"), "", 0),
+    ("SETTINGS", word!("Licenses and bundled components"), word!("license licence gpl source copyright libraries"), "", 0),
 ];
 
 #[cfg(test)]
@@ -733,6 +835,13 @@ mod tests {
         for (part, title, ..) in PLACES {
             assert!(pages.contains(part), "{title} leads to {part}, and there is no such page");
         }
+    }
+
+    #[test]
+    fn nobody_sees_it_and_its_dots_are_those_of_the_window() {
+        let mut dots = vec![];
+        Context::default().run_ui(unseen(1.5), |ui| dots.push(ui.pixels_per_point())).textures_delta.clear();
+        assert!(!dots.is_empty() && dots.iter().all(|d| *d == 1.5), "{dots:?}");
     }
 
     #[test]

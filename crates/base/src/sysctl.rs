@@ -243,6 +243,12 @@ pub fn is_for_now_only(place: &Path) -> bool {
     place == Path::new("kernel/modules_disabled")
 }
 
+/// Does it belong to a part of the kernel that the firewall, or programs for containers and virtual machines, only load after the start? If it isn't
+/// there yet when the values are set, nothing sets this one.
+pub fn comes_late(place: &Path) -> bool {
+    ["net/netfilter", "net/bridge"].iter().any(|folder| place.starts_with(folder))
+}
+
 /// Can nothing on this PC stop working by it? All others are only tried out until somebody says that they can stay.
 pub fn is_harmless(place: &Path, value: &str) -> bool {
     let number = value.parse::<u64>().ok();
@@ -287,6 +293,13 @@ mod tests {
             ("kernel/panic", "5", false),
         ] {
             assert_eq!(is_one_way(Path::new(name), value), yes, "{name} {value}");
+        }
+    }
+
+    #[test]
+    fn what_is_only_there_later() {
+        for (name, yes) in [("net/netfilter/nf_conntrack_max", true), ("net/bridge/bridge-nf-call-iptables", true), ("net/ipv4/ip_forward", false)] {
+            assert_eq!(comes_late(Path::new(name)), yes, "{name}");
         }
     }
 

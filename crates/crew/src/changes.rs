@@ -14,7 +14,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::disks::SKIP_FS;
+use crate::disks::{SKIP_FS, is_vault};
 use crate::live::Snapshot;
 use crate::pc::{Pc, in_folder};
 use crate::report::Report;
@@ -189,7 +189,7 @@ pub fn disks(pc: &Pc) -> BTreeMap<String, Disk> {
         };
         let (Some(source), Some(kind), Some(size), Some(used)) = (next(), next(), next(), next()) else { continue };
         let (Ok(size), Ok(used)) = (size.parse(), used.parse()) else { continue };
-        if source.starts_with("/dev/") && !SKIP_FS.contains(&kind) && !rest.is_empty() && seen.insert(source) {
+        if source.starts_with("/dev/") && !SKIP_FS.contains(&kind) && !is_vault(source, rest) && !rest.is_empty() && seen.insert(source) {
             found.insert(rest.to_string(), Disk { used, size });
         }
     }

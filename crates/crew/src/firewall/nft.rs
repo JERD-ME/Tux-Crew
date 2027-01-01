@@ -32,8 +32,10 @@ pub fn tables(lines: &[&str]) -> Vec<Table> {
 }
 
 pub fn other(table: Table) -> Other {
+    // what programs make for themselves, such as Docker, keeps nothing out of this PC
+    let counts = table.filters("input").any(|chain| nft::shuts(&table, chain));
     let text = table.text.lines().map(shown).collect::<Vec<_>>().join("\n");
-    Other { name: printable(&format!("{} {}", table.family, table.name), LONGEST), text, counts: true }
+    Other { name: printable(&format!("{} {}", table.family, table.name), LONGEST), text, counts }
 }
 
 /// ours: "inet filter" for each table that can be changed.

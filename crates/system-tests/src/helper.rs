@@ -37,6 +37,7 @@ pub fn run(b: &mut Bench) {
         ("ping", &[0][..]),
         ("hardware", &[0]),
         ("energy", &[0, 3]),
+        ("network-use", &[0]),
         ("smart", &[0, 1, 3, 5]),
         ("who", &[0]),
         ("preview-kernels", &[0, 3]),

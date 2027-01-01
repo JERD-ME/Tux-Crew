@@ -66,8 +66,17 @@ pub fn odd_place(pc: &Pc) -> bool {
 /// How the menu starts the app. The command is read twice: first as a text of a desktop file, where a backslash is written double, then as a
 /// command.
 pub fn exec_line(pc: &Pc) -> String {
+    exec_of(&menu_target(pc).unwrap_or_default(), &[])
+}
+
+/// The same for an entry that starts the app with these options. They are plain words. None: nothing may start the app by itself.
+pub fn exec_with(pc: &Pc, options: &[&str]) -> Option<String> {
+    (!odd_place(pc)).then(|| menu_target(pc)).flatten().map(|app| exec_of(&app, options))
+}
+
+fn exec_of(app: &Path, options: &[&str]) -> String {
     let mut command = String::new();
-    for c in menu_target(pc).unwrap_or_default().to_string_lossy().chars() {
+    for c in app.to_string_lossy().chars() {
         match c {
             '\\' => command.push_str(r"\\\\"),
             '"' | '`' | '$' => command.extend([r"\\", c.encode_utf8(&mut [0; 4])]),
@@ -76,7 +85,8 @@ pub fn exec_line(pc: &Pc) -> String {
         }
     }
     // GNOME looks for the program before it has read the % codes, so a folder with a % in its name needs "env" in front
-    format!("Exec={}\"{command}\"\n", if command.contains('%') { "env " } else { "" })
+    let options: String = options.iter().map(|option| format!(" {option}")).collect();
+    format!("Exec={}\"{command}\"{options}\n", if command.contains('%') { "env " } else { "" })
 }
 
 pub fn in_menu(pc: &Pc) -> bool {
@@ -114,7 +124,7 @@ pub fn remove_from_menu(pc: &Pc) -> io::Result<()> {
 
 /// The lists of the desktop are made again. Plasma also remembers that it once had no picture of this name, until it hears that pictures have
 /// changed.
-fn tell_the_desktop(pc: &Pc) {
+pub(crate) fn tell_the_desktop(pc: &Pc) {
     if let Some(folder) = menu_file(pc).parent().filter(|_| pc.have("update-desktop-database")) {
         pc.run(["update-desktop-database".as_ref(), folder.as_os_str()]);
     }

@@ -153,6 +153,8 @@ fn page(there: There) -> Bench {
                         let on = now == There::Firewalld { on: true };
                         Some((if on { 0 } else { 3 }, if on { "active" } else { "inactive" }.into()))
                     }
+                    ["systemctl", "is-active", "--quiet", "fail2ban.service"] => Some((0, String::new())),
+                    ["systemctl", "show", "-p", "ConsistsOf", ..] => Some((0, "fail2ban.service".into())),
                     ["systemctl", "is-active", ..] => Some((3, "inactive".into())),
                     ["systemctl", ..] => Some((0, String::new())),
                     ["ss", ..] => Some((0, "tcp LISTEN 0 4096 0.0.0.0:631 0.0.0.0:* users:((\"cupsd\",pid=1,fd=3))".into())),
@@ -548,7 +550,7 @@ fn turned_off_from_here() {
     let mut b = unlocked(FIREWALLD);
     b.rig.press("Turn off the firewall…");
     b.rig.asks("Turn off the firewall?");
-    assert!(b.rig.warned("can be reached by others"));
+    assert!(b.rig.warned("can be reached by others") && b.rig.output().contains("fail2ban is stopped with it."));
     b.rig.helper.hold("firewall off");
     b.rig.answer("y");
     let helper = b.rig.helper.clone();

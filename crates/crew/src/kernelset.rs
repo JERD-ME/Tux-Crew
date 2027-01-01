@@ -174,6 +174,9 @@ fn about(s: &Setting, value: &str, kept: bool) -> (String, bool) {
     } else {
         tr!("It ends with the next start of the PC.")
     });
+    if kept && sysctl::comes_late(&s.place) {
+        note.push(tr!("That only works if this part of the kernel is loaded by then, which the firewall or programs for containers often do later."));
+    }
     (note.join(" "), weaker || one_way)
 }
 
@@ -284,6 +287,11 @@ mod tests {
         );
         assert_eq!(fix.note, "It is 60 now. It is set again at each start of the PC. “Put back” takes that away.");
         assert!(set(s, "999", false).note.contains("within 30 seconds") && back(s).is_none());
+        home.pc.put("/proc/sys/net/netfilter/nf_conntrack_max", "65536\n");
+        let [late] = &some(&home.pc, &["net/netfilter/nf_conntrack_max"])[..] else { panic!() };
+        for kept in [true, false] {
+            assert_eq!(set(late, "131072", kept).note.contains("if this part of the kernel is loaded by then"), kept);
+        }
         let [k] = &some(&home.pc, &["kernel/kptr_restrict"])[..] else { panic!() };
         let fix = set(k, "0", true);
         assert!(fix.grave && fix.title == "Set kernel.kptr_restrict to 0 (no)" && fix.note.contains("protected less"), "{fix:?} {}", fix.note);

@@ -202,3 +202,143 @@ fn a_download_with_a_list_next_to_it() {
     let said = check_it(&mut rig, "fine.txt: The checksum is right");
     assert!(said.contains("The SHA-256 checksum is the same as in ~/Downloads/SHA256SUMS."), "{said}");
 }
+
+/// systemd and the program that hears when a file is opened are there as well.
+fn watching(before: impl FnOnce(&crew::pc::Pc)) -> Rig {
+    watching_with(before, |pc| pc)
+}
+
+fn watching_with(before: impl FnOnce(&crew::pc::Pc), after: impl FnOnce(crew::pc::Pc) -> crew::pc::Pc) -> Rig {
+    let mut rig = rig_with(
+        |pc| {
+            pc.put("/run/systemd/system/x", "");
+            pc.put("/home/alex/Downloads/bad.sh", "echo bad");
+            pc.put("/home/alex/Downloads/fine.txt", "fine");
+            pc.put("/home/alex/Documents/a", "a");
+            before(&pc);
+            after(pc).answers(|cmd| match cmd {
+                ["clamscan" | "freshclam" | "clamonacc", ..] | ["systemctl", "is-active", ..] => Some((0, String::new())),
+                ["dnf", ..] => Some((0, "dnf5 version 5.2.0".into())),
+                ["systemctl", ..] => Some((1, String::new())),
+                ["sha256sum", file] => Some((0, format!("{}  {file}\n", "a1".repeat(32)))),
+                _ => None,
+            })
+        },
+        1120.0,
+        1000.0,
+    );
+    rig.app().go_to("VIRUS SCAN");
+    rig.read("the page has looked", |_| true);
+    rig
+}
+
+#[test]
+fn files_are_looked_at_as_they_are_opened() {
+    let mut rig = watching(|_| {});
+    let home = rig.pc.home.clone();
+    assert!(
+        rig.lines().iter().any(|l| l.starts_with("Files as they are opened, Not looked at")) && !rig.can_use("Stop looking at opened files…"),
+        "{:?}",
+        rig.lines()
+    );
+    rig.press("Look at files as they are opened…");
+    rig.write("Folders, one in each line", "/etc");
+    rig.press("Go on…");
+    assert!(rig.sees("ClamAV can't look after /etc."));
+    rig.write("Folders, one in each line", &home.join("Downloads").display().to_string());
+    rig.picture("virus-watch");
+    rig.press("Go on…");
+    rig.asks("Look at files as they are opened?");
+    assert!(rig.output().contains("ClamAV can be wrong.") && rig.output().contains("nothing is looked at"), "{}", rig.output());
+    rig.answer("y");
+    rig.idle();
+    let wanted = format!("realtime on block {}", crew::base64::encode(home.join("Downloads").as_os_str().as_encoded_bytes()));
+    assert!(rig.helper.asked().contains(&wanted), "{:?}", rig.helper.asked());
+}
+
+#[test]
+fn what_was_found_as_files_were_opened() {
+    let mut rig = watching(|pc| {
+        let bad = pc.home.join("Downloads/bad.sh");
+        pc.put("/etc/tux-crew/realtime.conf", format!("OnAccessIncludePath {}\nOnAccessPrevention yes\n", pc.home.join("Downloads").display()));
+        pc.put(crew::realtime::LOG, format!("{}: Win.Test-1 FOUND\n/srv/gone: Win.Test-2 FOUND\n", bad.display()));
+    });
+    rig.picture("virus-watching");
+    let lines = rig.lines();
+    assert!(lines.iter().any(|l| l.starts_with("Files as they are opened, Looked at, viruses stay closed")), "{lines:?}");
+    assert!(lines.iter().any(|l| l.starts_with("Found as files were opened (1)")), "what is gone isn't there: {lines:?}");
+    rig.choose("~/Downloads/bad.sh, Win.Test-1");
+    assert!(rig.can_use("Into quarantine…"));
+    rig.press("Stop looking at opened files…");
+    rig.asks("Stop looking at files as they are opened?");
+    rig.answer("y");
+    rig.idle();
+    assert!(rig.helper.asked().contains(&"realtime off".to_string()), "{:?}", rig.helper.asked());
+}
+
+/// Whoever says no to the step hasn't asked for the notification, either.
+#[test]
+fn the_notification_only_comes_with_the_step() {
+    let mut rig = watching_with(
+        |_| {},
+        |pc| {
+            let app = pc.put("/opt/apps/Tux_Crew.AppImage", "").display().to_string();
+            pc.with_env("APPIMAGE", &app)
+        },
+    );
+    for (answer, tells) in [("n", false), ("y", true)] {
+        rig.press("Look at files as they are opened…");
+        assert!(rig.sees("Show me a notification when it finds something"));
+        rig.write("Folders, one in each line", &rig.pc.home.join("Downloads").display().to_string());
+        rig.press("Go on…");
+        rig.asks("Look at files as they are opened?");
+        assert!(rig.output().contains("a small part of Tux Crew runs from now on whenever you are signed in"), "{}", rig.output());
+        rig.answer(answer);
+        rig.idle();
+        // another step that works says nothing about it
+        rig.press("Renew the list…");
+        rig.frames(3);
+        if rig.app().bridge.prompt.is_open() {
+            rig.frames(10);
+            rig.answer("y");
+        }
+        rig.idle();
+        let pc = rig.pc.clone();
+        rig.until("it is as wanted", move |_| crew::alerts::load(&pc).viruses == tells);
+        if tells {
+            break;
+        }
+        // the page with the USB sticks brings its own form for a download
+        rig.press("Look at files as they are opened…");
+        rig.write("Folders, one in each line", &rig.pc.home.join("Downloads").display().to_string());
+        rig.press("Go on…");
+        rig.asks("Look at files as they are opened?");
+        rig.answer("n");
+        rig.idle();
+        let file = rig.pc.home.join("Downloads/fine.txt");
+        tux_crew::pages::virus::check_this(rig.app(), file);
+        rig.frames(20);
+        rig.write("Checksum from the website", &"A1".repeat(32));
+        check_it(&mut rig, "fine.txt: The checksum is right");
+        assert!(!crew::alerts::load(&rig.pc).viruses);
+    }
+}
+
+#[test]
+fn everything_that_was_found_goes_into_quarantine() {
+    let mut rig = watching(|pc| {
+        let one = pc.put("/home/alex/Downloads/worse.sh", "echo worse");
+        pc.put("/etc/tux-crew/realtime.conf", format!("OnAccessIncludePath {}\n", pc.home.join("Downloads").display()));
+        pc.put(
+            crew::realtime::LOG,
+            format!("{}: Win.Test-1 FOUND\n{}: Win.Test-2 FOUND\n", pc.home.join("Downloads/bad.sh").display(), one.display()),
+        );
+    });
+    rig.press("All into quarantine…");
+    rig.until("it asks", |app| app.bridge.prompt.is_open());
+    rig.frames(10);
+    rig.answer("y");
+    rig.idle();
+    let left = ["bad.sh", "worse.sh"].iter().filter(|name| rig.pc.home.join("Downloads").join(name).exists()).count();
+    assert_eq!(left, 0, "{}", rig.output());
+}

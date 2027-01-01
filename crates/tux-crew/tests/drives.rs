@@ -22,7 +22,8 @@ const LSBLK: &str = r#"{"blockdevices": [
         {"path":"/dev/md0","type":"raid1","size":61500000000,"fstype":"ext4","label":"files","uuid":"7777-88","mountpoints":[null]}]}]},
     {"path":"/dev/sde","type":"disk","size":61504000000,"model":"Example Disk","children":[
       {"path":"/dev/sde1","type":"part","size":61503000000,"fstype":"linux_raid_member","children":[
-        {"path":"/dev/md0","type":"raid1","size":61500000000,"fstype":"ext4","label":"files","uuid":"7777-88","mountpoints":[null]}]}]}]}"#;
+        {"path":"/dev/md0","type":"raid1","size":61500000000,"fstype":"ext4","label":"files","uuid":"7777-88","mountpoints":[null]}]}]},
+    {"path":"/dev/sdf","type":"disk","size":61504000000}]}"#;
 
 fn made(pc: Pc) -> Pc {
     alive(&pc);
@@ -50,7 +51,9 @@ fn made(pc: Pc) -> Pc {
     pc.answers(|cmd| {
         Some(match cmd {
             ["lsblk", ..] => (0, LSBLK.into()),
-            ["udisksctl" | "smartctl" | "cryptsetup" | "ddrescue" | "mdadm" | "iscsiadm" | "mkfs.ext4" | "mkfs.btrfs"] => (0, String::new()),
+            ["udisksctl" | "smartctl" | "cryptsetup" | "ddrescue" | "mdadm" | "iscsiadm" | "mkfs.ext4" | "mkfs.btrfs" | "photorec" | "testdisk"] => {
+                (0, String::new())
+            }
             ["dnf", ..] => (0, "dnf5 version 5.2.0".into()),
             _ => return None,
         })
@@ -181,6 +184,68 @@ fn the_data_of_a_failing_drive() {
         std::thread::sleep(std::time::Duration::from_millis(5));
         rig.frames(1);
     }
+}
+
+#[test]
+fn deleted_files_are_looked_for() {
+    let mut rig = page("RECOVER FILES");
+    rig.picture("recover1");
+    let lines = rig.lines();
+    assert!(lines.iter().any(|l| l.starts_with("Photos (sdb1), ext4") && l.contains("Good, if little was written since")), "{lines:#?}");
+    assert!(lines.iter().any(|l| l.contains("sdc1") && l.contains("None while it is locked")), "{lines:#?}");
+    rig.choose("Photos (sdb1), ext4");
+    assert!(!rig.can_use("Look for lost partitions…"), "that is for a whole drive");
+    rig.press("Recover deleted files…");
+    rig.frames(2);
+    rig.picture("recover2");
+    for kind in
+        ["Pictures: JPG, PNG, GIF, RAW… (HEIC and WebP come with the videos)", "Videos: MP4, MKV, AVI…", "Music and sound: MP3, FLAC, OGG…", "Documents: Word, Excel, OpenDocument, PDF"]
+    {
+        rig.press(kind);
+    }
+    rig.press("Choose where they go…");
+    assert!(rig.sees("Tick at least one kind of file."));
+    rig.press("Pictures: JPG, PNG, GIF, RAW… (HEIC and WebP come with the videos)");
+    rig.press("Choose where they go…");
+    rig.until("the picker is there", |app| !app.sheets.is_empty());
+    rig.idle();
+    rig.frames(3);
+    rig.press("Choose");
+    rig.asks("Recover files from Photos (sdb1)?");
+    let said = rig.output();
+    assert!(said.contains("no names and no folders any more") && said.contains("They go into a new folder in ~"), "{said}");
+    let line = format!("recover-files drive sdb1 {} free pictures {}", mark(&rig, "sdb1"), word("/home/alex"));
+    rig.helper.hold(&line);
+    rig.answer("y");
+    rig.until("it searches", |app| app.bridge.stop_words().as_deref() == Some("Stop the search"));
+    rig.press("Stop the search");
+    rig.idle();
+    assert!(rig.helper.asked().contains(&line));
+}
+
+#[test]
+fn a_lost_partition_is_found_and_put_back() {
+    let mut rig = page("RECOVER FILES");
+    rig.choose("sdf, 57");
+    rig.press("Look for lost partitions…");
+    rig.take("Which search", "Deep: all of the drive. Up to many hours");
+    rig.press("Go on…");
+    rig.asks("Look for lost partitions on sdf?");
+    let mark = mark(&rig, "sdf");
+    let line = format!("find-partitions sdf {mark} deep");
+    let found = format!("1048576 314572800 vfat {}", word("MY PICTURES"));
+    rig.helper.news.lock().unwrap().insert(line, vec![("FOUND".into(), found)]);
+    rig.answer("y");
+    rig.idle();
+    rig.read("the partition is there", |lines| lines.iter().any(|l| l.starts_with("MY PICTURES, vfat, 300.0 MB, 1.0 MB behind the start of")));
+    assert!(rig.sees("1 partition was found that isn't in the table of its drive."));
+    rig.choose("MY PICTURES, vfat");
+    rig.picture("recover3");
+    rig.press("Put it back…");
+    rig.asks("Put the partition MY PICTURES back?");
+    assert!(rig.output().contains("gets a line for it again"));
+    let line = format!("put-partition-back sdf {mark} 1048576 314572800");
+    does(&mut rig, &line);
 }
 
 #[test]
@@ -353,6 +418,8 @@ fn programs_that_are_missing() {
     assert!(rig.sees("Copying a failing drive needs ddrescue: "));
     rig.app().go_to("RAID");
     rig.until_sees("RAIDs need the program mdadm, and it isn't installed.");
+    rig.app().go_to("RECOVER FILES");
+    rig.until_sees("This page needs PhotoRec and TestDisk, and they aren't installed.");
     rig.app().go_to("SERVER DRIVES");
     rig.until_sees("iSCSI needs the program iscsiadm, and it isn't installed.");
     rig.picture("iscsi2");

@@ -26,7 +26,8 @@ pub const PLACES: [&str; 2] = ["/.tux-crew/.snapshots", "/.linux-janitor/.snapsh
 pub const MOST: usize = 5;
 pub const ID: &str = "restore-point";
 /// What one is made before.
-pub const CHANGING: [&str; 8] = ["kernels", "unneeded", "upgrade", "earlier", "install", "uninstall", "nvidia", "boot-image"];
+pub const CHANGING: [&str; 9] =
+    ["kernels", "unneeded", "upgrade", "earlier", "install", "uninstall", "nvidia", "boot-image", crew_base::signing::SIGN];
 /// The switch in the settings.
 pub const SETTING: &str = "restore-points";
 
@@ -373,7 +374,7 @@ mod tests {
         assert!(points.contains(&format!("\npub const PLACES: [&str; 2] = {PLACES:?};\n")));
         assert!(points.contains(&format!("\nconst MOST: usize = {MOST};\n")));
         // the others can't be scheduled
-        let by_hand = ["earlier", "nvidia", "boot-image", "install", "uninstall"];
+        let by_hand = ["earlier", "nvidia", "boot-image", "install", "uninstall", crew_base::signing::SIGN];
         let own: Vec<&str> = CHANGING.into_iter().filter(|step| !by_hand.contains(step)).collect();
         assert!(schedule.contains(&format!("\nconst CHANGING: [&str; 3] = {own:?};\n")));
     }

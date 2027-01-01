@@ -158,6 +158,12 @@ fn entry(line: &str, family: Option<Family>) -> Option<(Option<&str>, Sum)> {
     Some((name, sum(value, family?)?))
 }
 
+/// Can this be the name of a file, or is it a word of the website that was copied with the checksum?
+fn is_name(text: &str) -> bool {
+    let whole = !text.contains(|c: char| c.is_whitespace() || "()[]{}<>|:".contains(c));
+    whole && Way::named(text).is_none() && text.rsplit_once('.').is_some_and(|(name, end)| !name.is_empty() && !end.is_empty())
+}
+
 /// What a browser calls the second download of a file: "app (1).iso" or "app(1).iso".
 fn first_name(name: &str) -> Option<String> {
     let (stem, end) = match name.find(").") {
@@ -970,11 +976,12 @@ impl Check<'_> {
             ));
         }
         let names = [Some(file.clone()), first_name(&file)];
-        let other = typed[0].about.as_ref().filter(|name| !names.iter().flatten().any(|own| name.rsplit('/').next() == Some(own)));
+        let about = typed[0].about.as_ref().filter(|name| is_name(name));
+        let other = about.filter(|name| !names.iter().flatten().any(|own| name.rsplit('/').next() == Some(own)));
         if let Some(name) = other {
             self.open = Some(tr!("The checksum that you have pasted is for another file"));
             return self.say(tr!(
-                "What you have pasted doesn't fit. It is about {name}, and this file is called {file}. Look for the line of this file.",
+                "What you have pasted doesn't fit. It is about {name}, and this file is called {file}. Look for the line of this file. If it is the right line, then the file is wrong: don't open it.",
                 name = printable(name, 60),
                 file = printable(&file, 60)
             ));
@@ -1331,7 +1338,11 @@ mod tests {
         assert!(said.contains("It is about other.iso, and this file is called app.iso.") && !said.contains("Delete it"), "{said}");
         // people give their downloads other names
         assert_eq!(b.check(&format!("{}  other.iso", sha256("hello"))).0, ended::DONE);
-        for line in [format!("{}  app.iso", sha256("other")), format!("SHA256 (./app.iso) = {}", sha256("other"))] {
+        assert!(said.contains("then the file is wrong: don't open it."), "{said}");
+        let other = sha256("other");
+        // words of the website behind it make no other file of it
+        let words = ["SHA-256", "Copy", "Copy to clipboard", "(SHA-256) app.img", "sha2.256"].map(|word| format!("{other} {word}"));
+        for line in [format!("{other}  app.iso"), format!("SHA256 (./app.iso) = {other}")].into_iter().chain(words) {
             assert_eq!(b.check(&line).0, ended::FAILED, "{line}");
         }
     }

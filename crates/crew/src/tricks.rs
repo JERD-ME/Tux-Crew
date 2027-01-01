@@ -1,7 +1,7 @@
 // Part of Tux Crew, free software under the GNU General Public License, version 3 or any later version. See the file LICENSE.
 //! Winetricks and Protontricks: which components, fonts and settings of Windows there are, which ones a game or another Windows program has got, and
-//! the commands that put them there. For games of Steam, Protontricks does that with their own version of Proton. For the rest, it is Winetricks with
-//! the Wine of the system.
+//! the commands that put them there. For games of Steam, Protontricks does that with their own version of Proton. For the rest, it is Winetricks, with
+//! the version of Wine that the data belong to: that of the system, or the one that Lutris, Heroic or Bottles has for them.
 
 use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::cleanup::shown;
 use crate::files::real_path;
+use crate::launchers::engine::{self, Engine, Owner};
 use crate::pc::{Emit, Pc, Stopper, in_folder};
 use crate::steam::{library, tinker};
 use crate::step::{Ended, Fix, Job, ended};
@@ -179,7 +180,7 @@ impl Toolbox {
         let wanted = match (&target.game, self.protontricks) {
             (Some(_), Some(Way::Flatpak)) => vec![],
             (Some(_), way) => vec![(PROTONTRICKS, way.is_some()), (WINETRICKS, self.winetricks)],
-            (None, _) => vec![(WINE, self.wine), (WINETRICKS, self.winetricks)],
+            (None, _) => vec![(WINE, self.wine || target.wine.is_some()), (WINETRICKS, self.winetricks)],
         };
         wanted.into_iter().filter(|(_, there)| !there).map(|(name, _)| name).collect()
     }
@@ -226,8 +227,10 @@ pub struct Game {
 pub struct Target {
     pub name: String,
     pub folder: PathBuf,
-    /// None: the Wine of the system works on them.
+    /// None: Wine works on them.
     pub game: Option<Game>,
+    /// The program of another Wine than that of the system.
+    pub wine: Option<PathBuf>,
 }
 
 /// Where Wine has its data if nobody says anything else.
@@ -280,16 +283,40 @@ pub fn targets(pc: &Pc) -> Vec<Target> {
                     library: library.clone(),
                     other: other.map(|tool| (tool.id.clone(), tool.name.clone())),
                 }),
+                wine: None,
             });
         }
     }
-    let of_wine = |folder: PathBuf| Target { name: format!("Wine: {}", shown(pc, &folder)), folder, game: None };
     let usual = usual(pc);
-    if (is_data(&usual) || pc.have(WINE)) && !of_proton(&usual) {
-        found.push(of_wine(usual));
+    if is_data(&usual) || pc.have(WINE) {
+        found.extend(of_wine(pc, usual).ok());
     }
-    found.extend(in_folder(&named(pc)).into_iter().filter(|folder| is_data(folder) && !of_proton(folder)).map(of_wine));
+    found.extend(in_folder(&named(pc)).into_iter().filter(|folder| is_data(folder)).filter_map(|folder| of_wine(pc, folder).ok()));
     found
+}
+
+/// Data that aren't from Steam. Err: why nothing may work on them here.
+fn of_wine(pc: &Pc, folder: PathBuf) -> Result<Target, String> {
+    let owner = engine::owner(pc, &folder).map_err(|why| {
+        tr!(
+            "It isn't known whether another program has these data. The wrong version of Wine could damage them, so nothing is done there: {why}",
+            why
+        )
+    })?;
+    let owner = owner.map(|owner| {
+        let engine = if of_proton(&folder) { Engine::Proton } else { owner.engine };
+        Owner { engine, ..owner }
+    });
+    if let Some(why) = owner.as_ref().and_then(Owner::refusal) {
+        return Err(why);
+    }
+    if of_proton(&folder) {
+        return Err(tr!(
+            "These data belong to Proton, and to none of the installed games of Steam. The Wine of the system could damage them, so nothing is done there."
+        ));
+    }
+    let wine = owner.and_then(|owner| if let Engine::Wine(program) = owner.engine { Some(program) } else { None });
+    Ok(Target { name: format!("Wine: {}", shown(pc, &folder)), folder, game: None, wine })
 }
 
 /// The data in a folder that somebody has chosen. all: what `targets` found.
@@ -303,12 +330,7 @@ pub fn chosen(pc: &Pc, folder: &Path, all: &[Target]) -> Result<Target, String> 
     if let Some(known) = all.iter().find(same) {
         return Ok(known.clone());
     }
-    if of_proton(&folder) {
-        return Err(tr!(
-            "These data belong to Proton, and to none of the installed games of Steam. The Wine of the system could damage them, so nothing is done there."
-        ));
-    }
-    Ok(Target { name: format!("Wine: {}", shown(pc, &folder)), folder, game: None })
+    of_wine(pc, folder)
 }
 
 /// What a setting is about: a later one of the same kind takes its place, such as another version of Windows.
@@ -367,7 +389,7 @@ impl Ears<'_> {
         self.heard += text;
         if !self.wrong && !self.stopper.stopped() && self.heard.contains(WRONG) {
             self.wrong = true;
-            self.stopper.stop();
+            self.stopper.cut();
         }
         let from = self.heard.len().saturating_sub(WRONG.len());
         self.heard.drain(..self.heard.ceil_char_boundary(from));
@@ -462,7 +484,17 @@ impl Target {
                 all.push("env".into());
                 all.extend(quiet.map(Into::into));
                 all.push(with("WINEPREFIX=", &self.folder));
-                all.push(if start == Start::Tricks { WINETRICKS } else { WINE }.into());
+                if let Some(wine) = &self.wine {
+                    all.push(with("WINE=", wine));
+                    // both have to be of the same version
+                    let server = wine.with_file_name("wineserver");
+                    all.extend(server.exists().then(|| with("WINESERVER=", &server)));
+                }
+                all.push(match &self.wine {
+                    _ if start == Start::Tricks => WINETRICKS.into(),
+                    Some(wine) => wine.clone().into(),
+                    None => WINE.into(),
+                });
             }
         }
         match (&self.game, start) {
@@ -477,7 +509,15 @@ impl Target {
 
     /// Why nothing can be done there now.
     fn busy(&self, pc: &Pc) -> Option<String> {
-        let number = self.game.as_ref()?.number;
+        let Some(game) = &self.game else {
+            // another version can have been chosen for them since the page was read
+            return match of_wine(pc, self.folder.clone()) {
+                Ok(now) if now.wine == self.wine => None,
+                Ok(_) => Some(tr!("{name}: these data belong to another version of Wine now. Choose them again first.", name = self.name)),
+                Err(why) => Some(why),
+            };
+        };
+        let number = game.number;
         library::playing(pc).contains(&number).then(|| tr!("{name} is running. Close it first, then try again.", name = self.name))
     }
 
@@ -494,7 +534,6 @@ impl Target {
             let mut ears = Ears { emit, stopper: &stopper, heard: String::new(), wrong: false };
             let code = own.as_ref().unwrap_or(pc).stream_with(&command, &mut ears, None, &stopper);
             if ears.wrong {
-                stopper.renew(); // that wasn't the user
                 return Ended::with(
                     ended::FAILED,
                     tr!("Stopped: a file isn't the one that Winetricks knows. The output names it. Its installer can have started already."),
@@ -522,6 +561,7 @@ impl Target {
                         had
                     ),
                 ),
+                () if code == 0 && all == 0 && !aim.windows => Ended::with(ended::DONE, tr!("Winetricks says that this is done.")),
                 () if code == 0 => ended::DONE.into(),
                 () if stopper.stopped() => ended::STOPPED.into(),
                 // with these two, it couldn't be started
@@ -667,7 +707,7 @@ pub fn create(pc: &Pc, name: &str) -> Result<(Target, Fix), String> {
     if folder.symlink_metadata().is_ok() {
         return Err(tr!("{folder} is there already.", folder = shown(pc, &folder)));
     }
-    let target = Target { name: format!("Wine: {}", shown(pc, &folder)), folder: folder.clone(), game: None };
+    let target = Target { name: format!("Wine: {}", shown(pc, &folder)), folder: folder.clone(), game: None, wine: None };
     let mut prefix = OsString::from("WINEPREFIX=");
     prefix.push(&folder);
     let title = tr!("Make new Windows data called {name}", name);
@@ -845,7 +885,7 @@ mod tests {
         }
         let other = pc.path("/home/alex/Games/x");
         fs::create_dir_all(other.join("drive_c")).unwrap();
-        assert_eq!(chosen(&pc, &other, &all).unwrap(), Target { name: "Wine: ~/Games/x".into(), folder: other.clone(), game: None });
+        assert_eq!(chosen(&pc, &other, &all).unwrap(), Target { name: "Wine: ~/Games/x".into(), folder: other.clone(), game: None, wine: None });
         assert!(chosen(&pc, &pc.home, &all).unwrap_err().starts_with("There are no data of Wine in "));
         started(&pc, HOME, 77);
         let gone = pc.path(format!("{HOME}/steamapps/compatdata/77"));
@@ -865,6 +905,42 @@ mod tests {
         pc.put("/home/alex/.local/share/wineprefixes/y/tracked_files", "");
         fs::create_dir_all(pc.path("/home/alex/.local/share/wineprefixes/y/drive_c")).unwrap();
         assert_eq!(targets(&pc).len(), 1);
+    }
+
+    /// Bottles leaves none of the marks that Proton itself leaves, and another version of Wine could damage them.
+    #[test]
+    fn data_of_the_other_launchers() {
+        let (_folder, pc) = made();
+        crate::launchers::samples::bottles(&pc);
+        let bottle = format!("/home/alex/{}/bottles/Games", crate::launchers::samples::BOTTLES);
+        fs::create_dir_all(pc.path(format!("{bottle}/drive_c"))).unwrap();
+        let folder = pc.path(&bottle);
+        let target = chosen(&pc, &folder, &[]).unwrap();
+        let wine = pc.path(format!("/home/alex/{}/runners/soda-9.0-1/bin/wine", crate::launchers::samples::BOTTLES));
+        assert_eq!(target.wine, Some(wine.clone()));
+        let tools = Toolbox { winetricks: true, ..Toolbox::default() };
+        assert!(tools.missing(&target).is_empty(), "that of the system isn't needed");
+        let words = |start| target.command::<&str>(&tools, start, &[]).iter().map(|word| word.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        let tricks = words(Start::Tricks);
+        assert_eq!(&tricks[2..], [format!("WINEPREFIX={}", folder.display()), format!("WINE={}", wine.display()), "winetricks".into()]);
+        fs::write(wine.with_file_name("wineserver"), "x").unwrap();
+        assert!(words(Start::Tricks).contains(&format!("WINESERVER={}/wineserver", wine.parent().unwrap().display())));
+        assert_eq!(words(Start::File(Path::new("/x.exe")))[4..], [&wine.to_string_lossy(), "start", "/wait", "/unix", "/x.exe"]);
+        assert_eq!(target.busy(&pc), None);
+        let other = pc.read(format!("{bottle}/bottle.yml")).unwrap();
+        pc.put(&format!("/home/alex/{}/runners/soda-9.0-2/bin/wine", crate::launchers::samples::BOTTLES), "x");
+        pc.put(&format!("{bottle}/bottle.yml"), other.replace("soda-9.0-1", "soda-9.0-2"));
+        assert!(target.busy(&pc).unwrap().contains("these data belong to another version of Wine now"));
+        // the same bottle with Proton
+        let text = other.replace("soda-9.0-1", "GE-Proton10-4");
+        pc.put(&format!("{bottle}/bottle.yml"), text);
+        assert!(target.busy(&pc).unwrap().starts_with("Bottles runs this with a version of Proton."));
+        assert!(chosen(&pc, &folder, &[]).unwrap_err().starts_with("Bottles runs this with a version of Proton."));
+        // marks of Proton count, whatever is chosen now
+        let text = pc.read(format!("{bottle}/bottle.yml")).unwrap().replace("GE-Proton10-4", "soda-9.0-1");
+        pc.put(&format!("{bottle}/bottle.yml"), text);
+        pc.put(&format!("{bottle}/tracked_files"), "");
+        assert!(chosen(&pc, &folder, &[]).unwrap_err().starts_with("Bottles runs this with a version of Proton."));
     }
 
     #[test]
@@ -887,7 +963,7 @@ mod tests {
     fn what_is_missing() {
         let (_folder, pc) = made();
         let game = targets(&pc).remove(0);
-        let wine = Target { name: "Wine".into(), folder: pc.path("/home/alex/.wine"), game: None };
+        let wine = Target { name: "Wine".into(), folder: pc.path("/home/alex/.wine"), game: None, wine: None };
         let none = Toolbox::look(&pc);
         assert_eq!(none, Toolbox::default());
         assert_eq!((none.missing(&game), none.missing(&wine)), (vec!["protontricks", "winetricks"], vec!["wine", "winetricks"]));
@@ -926,7 +1002,7 @@ mod tests {
         let words = |all: Vec<OsString>| all.iter().map(|word| word.to_string_lossy().into_owned()).collect::<Vec<_>>().join("|");
         let root = pc.root.to_string_lossy().trim_end_matches('/').to_string();
         let game = targets(&pc).remove(0);
-        let wine = Target { name: "Wine".into(), folder: "/home/alex/my wine".into(), game: None };
+        let wine = Target { name: "Wine".into(), folder: "/home/alex/my wine".into(), game: None, wine: None };
         let own = Toolbox { winetricks: true, wine: true, protontricks: Some(Way::Program) };
         let boxed = Toolbox { protontricks: Some(Way::Flatpak), ..own.clone() };
         let file = Start::File(Path::new("/home/alex/Down loads/setup.exe"));
@@ -1032,7 +1108,7 @@ mod tests {
         }
         assert!(!ears.wrong && !stopper.stopped());
         ears.draw("!\r\n");
-        assert!(ears.wrong && stopper.stopped());
+        assert!(ears.wrong && !stopper.stopped()); // that wasn't the user
     }
 
     #[test]
@@ -1126,7 +1202,7 @@ mod tests {
         let fix = game.open(&tools, Window::Settings);
         assert!(fix.free && fix.looks && fix.record.is_empty() && fix.stop.is_some());
         assert_eq!(run(&pc, &fix).1[0], "This ends when you close its window.");
-        let wine = Target { name: "Wine".into(), folder: pc.path("/home/alex/.wine"), game: None };
+        let wine = Target { name: "Wine".into(), folder: pc.path("/home/alex/.wine"), game: None, wine: None };
         let new = wine.open(&tools, Window::Settings);
         assert!(!new.free && new.note.contains("Wine makes them first"));
         let fix = game.start(&pc, &tools, Path::new("/tmp/setup.exe"));

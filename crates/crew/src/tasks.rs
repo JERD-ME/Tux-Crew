@@ -23,9 +23,11 @@ use nix::unistd::{AccessFlags, access};
 use crate::appnames::{self, is_helper, is_number, readable, script_of, snap_of};
 pub use crate::appnames::{Entry, Names, app_id, entries, known_app, unit_name};
 use crate::live::{self, Process, read_into};
+use crate::managers::{self, one_of};
 use crate::pc::Pc;
 use crate::services;
 use crate::text::{clean_line, printable, reason};
+use crate::traffic::Speed;
 use crate::units::{is_vital, is_vital_program, unit_of};
 use crate::{names, nutshell, tr};
 
@@ -97,6 +99,8 @@ pub struct Task {
     pub video: u64,
     /// MB/s, only for the user's own programs.
     pub disk: Option<f64>,
+    /// Only while the admin helper counts it.
+    pub net: Option<Speed>,
 }
 
 impl Task {
@@ -129,6 +133,7 @@ impl From<Process> for Task {
             gpu: None,
             video: 0,
             disk: None,
+            net: None,
         }
     }
 }
@@ -312,6 +317,10 @@ impl Group {
     pub fn disk(&self) -> Option<f64> {
         self.tasks.iter().filter_map(|t| t.disk).reduce(|a, b| a + b)
     }
+
+    pub fn net(&self) -> Option<Speed> {
+        self.tasks.iter().filter_map(|t| t.net).reduce(Speed::with)
+    }
 }
 
 /// What starts by one of these is a program of its own.
@@ -447,16 +456,29 @@ const PANELS: [&str; 12] = [
     "dde-shell",
     "ukui-panel",
 ];
-const NETWORK: [&str; 6] = ["NetworkManager", "wpa_supplicant", "iwd", "systemd-resolved", "systemd-networkd", "connman"];
+const NETWORK: [&str; 9] =
+    ["NetworkManager", "wpa_supplicant", "iwd", "systemd-resolved", "systemd-networkd", "connmand", "dhcpcd", "dhclient", "wickedd"];
 
 /// A window manager, or the part of a desktop that is one.
 fn draws_windows(name: &str) -> bool {
     nutshell::window_managers().any(|one| one_of(&[one], name))
 }
 
-/// Is it one of these? Linux only keeps 15 letters of a name, and not every program says the rest.
-pub(crate) fn one_of(names: &[&str], name: &str) -> bool {
-    names.iter().any(|n| *n == name || n.get(..15) == Some(name))
+/// What works on the system itself, and can't be cut off without harm. name: of a process, or of a service without ".service".
+pub(crate) fn half_way(name: &str) -> Option<String> {
+    let services = ["packagekit", "unattended-upgrades", "rpm-ostreed"];
+    let on_time = ["apt-daily", "dnf-automatic", "dnf5-automatic", "transactional-update"].iter().any(|start| name.starts_with(start));
+    Some(if managers::is_manager(name) || managers::is_service(name) || services.contains(&name) || on_time {
+        tr!(
+            "It installs, updates or removes packages. Stopping it half way can leave the system broken. Only do this when it hasn't moved for a long time."
+        )
+    } else if name == "fwupd" {
+        tr!(
+            "It writes new firmware into the parts of the PC. A part whose update is cut off may never work again. Only do this when no such update runs."
+        )
+    } else {
+        return None;
+    })
 }
 
 /// Which process started which.
@@ -527,10 +549,8 @@ pub fn warning(tasks: &[Task], everything: &[Task]) -> Option<String> {
             "This is the panel of your desktop, with the menu and the clock. Open programs stay open. Restart is what you want here, not Close."
         ));
     }
-    if tasks.iter().any(|t| live::MANAGERS.contains(&t.name.as_str()) && t.uid == Some(0)) {
-        return Some(tr!(
-            "It installs, updates or removes packages. Stopping it half way can leave the system broken. Only do this when it hasn't moved for a long time."
-        ));
+    if let Some(text) = tasks.iter().filter(|t| t.uid == Some(0)).find_map(|t| half_way(&t.name)) {
+        return Some(text);
     }
     if any(&NETWORK) {
         return Some(tr!("The PC loses its network connection until this runs again."));
@@ -665,7 +685,8 @@ pub struct Start {
     pub folder: PathBuf,
     /// The one it had.
     pub unit: String,
-    /// Only its file, without the words behind it: an AppImage doesn't show whether those were options or its own.
+    /// Without the words behind it: an AppImage doesn't show whether those were options or its own, and what runs in a Flatpak or Snap
+    /// isn't the command that started it.
     pub bare: bool,
 }
 
@@ -691,7 +712,7 @@ pub fn how_to_start(pc: &Pc, group: &Group) -> Result<Start, String> {
                 env: pc.env_of_user(),
                 folder: "/".into(),
                 unit: String::new(),
-                bare: false,
+                bare: true,
             });
         }
     }
@@ -824,6 +845,7 @@ pub fn start(pc: &Pc, how: &Start) -> io::Result<()> {
             Ok(())
         });
     }
+    pc.limit(&mut command);
     let mut child = command.spawn()?;
     if apart.is_some() {
         child.wait()?; // it only starts the other one
@@ -1409,7 +1431,13 @@ mod tests {
             ("kwin_wayland_wr", "desktop"),
             ("plasmashell", "panel"),
             ("dnf5", "packages"),
+            ("packagekitd", "packages"),
+            ("dnf5daemon-serv", "packages"),
+            ("unattended-upgr", "packages"),
+            ("fwupd", "firmware"),
             ("NetworkManager", "network"),
+            ("connmand", "network"),
+            ("dhcpcd", "network"),
             ("kate", ""),
         ] {
             assert!(one(name).contains(word) && one(name).is_empty() == word.is_empty(), "{name}");

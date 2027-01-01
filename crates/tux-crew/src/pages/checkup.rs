@@ -6,13 +6,13 @@ use std::collections::BTreeSet;
 use crew::diary::Log;
 use crew::history::Kind;
 use crew::live::Record;
-use crew::looks::{self, Look};
+use crew::looks;
 use crew::preview::{self, Preview};
 use crew::report::Report;
 use crew::step::{Fix, Mark, ended};
 use crew::system::{Pm, System};
 use crew::text::date;
-use crew::{checks, fixes, schedrun, tr};
+use crew::{checks, dashboard, fixes, schedrun, tr};
 use egui::Ui;
 
 use super::checks::look;
@@ -83,9 +83,9 @@ impl CheckUp {
         let work = move |work: &Work| {
             let mut log = Log::new(&work.pc, "check-up");
             let mut found = vec![];
-            for one in all.into_iter().map(Look::check) {
+            for one in all {
                 work.doing(tr!("Checking: {item}", item = one.name));
-                let new = look(work, one, &mut log);
+                let new = look(work, one, Some(&mut log));
                 found.extend(new.clone());
                 work.act(move |app| app.pages.checkup.results.extend(new));
                 work.step();
@@ -135,7 +135,7 @@ impl CheckUp {
 
     fn count(&mut self) {
         let time = date(self.at, "%H:%M");
-        self.about = tr!("Last check-up at {time}: {found}.", time, found = looks::count(&self.results));
+        self.about = tr!("Last check-up at {time}: {found}.", time, found = dashboard::verdict(&self.results));
     }
 
     fn check_smart(&mut self, bridge: &mut Bridge) {
@@ -270,8 +270,8 @@ impl Page for CheckUp {
             |ui| {
                 let (page, bridge) = &mut *this.borrow_mut();
                 let (results, open) = (&page.results, &mut page.open);
-                for report in results {
-                    if rows::result_with(ui, report, open, free, None).go {
+                for (n, report) in results.iter().enumerate() {
+                    if ui.push_id(n, |ui| rows::result_with(ui, report, open, free, None)).inner.go {
                         go.clone_from(&report.go);
                     }
                 }

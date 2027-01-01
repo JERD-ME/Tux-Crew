@@ -10,9 +10,11 @@ use std::time::Duration;
 use crew::loads::{Facts, Library, Meter, Part};
 use crew::pc::Pc;
 use crew::services;
+use crew::step::ended;
 use crew::tasks::{self, Group, Id, Key, Kind, Names, Reader, Task, What};
 use crew::text::{clean_line, human};
-use crew::{live, tr};
+use crew::traffic::{self, Use, pace};
+use crew::{live, tr, trn};
 use egui::{Label, Rect, RichText, Ui, UiBuilder, pos2};
 
 use super::services::Services;
@@ -50,8 +52,9 @@ const CPU: usize = 1;
 const MEMORY: usize = 2;
 const GPU: usize = 3;
 const DISK: usize = 4;
-const PID: usize = 5;
-const ABOUT: usize = 6;
+const NET: usize = 5;
+const PID: usize = 6;
+const ABOUT: usize = 7;
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
     what.lock().unwrap_or_else(|e| e.into_inner())
@@ -65,6 +68,7 @@ struct Eyes {
     reader: Reader,
     names: Names,
     meter: Meter,
+    wires: traffic::Meter,
     accounts: HashMap<u32, String>,
 }
 
@@ -83,6 +87,8 @@ struct Wish {
     open: Mutex<String>,
     /// The admin helper is there and has nothing else to do, so it can read the processor's energy meter.
     energy: AtomicBool,
+    /// The same for what each program sends and receives, if somebody wants to know.
+    net: AtomicBool,
     /// It is there, and may be busy.
     unlocked: AtomicBool,
     /// The page was drawn since the last reading.
@@ -94,6 +100,10 @@ struct Seen {
     groups: Vec<Group>,
     parts: Vec<Part>,
     accounts: HashMap<u32, String>,
+    /// What goes over the network, if it was counted.
+    net: Option<Use>,
+    /// Why it can't be counted.
+    refused: Option<String>,
     /// The part that was open when this was read.
     open: String,
 }
@@ -113,7 +123,7 @@ fn look(work: &Work, eyes: &Mutex<Eyes>, wish: &Wish) -> Option<Seen> {
         lines
     };
     let metered = open == "cpu" && wish.energy.load(Sync::Relaxed);
-    let Eyes { reader, names, meter, accounts } = &mut *eyes;
+    let Eyes { reader, names, meter, wires, accounts } = &mut *eyes;
     meter.unlocked = wish.unlocked.load(Sync::Relaxed);
     if meter.stale(pc) {
         meter.read(pc, &mut reader.read(pc), &open, metered.then_some(&mut ask as &mut dyn FnMut() -> Vec<String>));
@@ -123,11 +133,22 @@ fn look(work: &Work, eyes: &Mutex<Eyes>, wish: &Wish) -> Option<Seen> {
     names.refresh(pc);
     names.learn(pc, everything.iter().map(|t| t.unit.as_str()));
     let parts = meter.read(pc, &mut everything, &open, metered.then_some(&mut ask as &mut dyn FnMut() -> Vec<String>)); // this also says how much each program uses the graphics card
+    let net = wish.net.load(Sync::Relaxed).then(|| {
+        let mut lines: Vec<String> = vec![];
+        match work.admin.act(pc, traffic::COUNT, &mut lines, &mut |_, _| {}) {
+            Ok(ended::FAILED) => (None, lines.pop()), // such as a kernel that doesn't let anybody look
+            _ => (wires.take(lines.iter().map(String::as_str)), None),
+        }
+    });
+    let (net, refused) = net.unwrap_or_default();
+    if let Some(net) = &net {
+        net.tell(&mut everything);
+    }
     for uid in everything.iter().filter_map(|t| t.uid).filter(|uid| *uid != 0 && *uid != pc.uid) {
         accounts.entry(uid).or_insert_with(|| account(pc, uid));
     }
     let groups = tasks::arrange(everything.clone(), names, pc.uid);
-    Some(Seen { everything, groups, parts, accounts: accounts.clone(), open })
+    Some(Seen { everything, groups, parts, accounts: accounts.clone(), net, refused, open })
 }
 
 fn account(pc: &Pc, uid: u32) -> String {
@@ -136,7 +157,7 @@ fn account(pc: &Pc, uid: u32) -> String {
 }
 
 /// What the line below the list says about the chosen ones.
-fn detail(pc: &Pc, first: &Task, chosen: &[Task]) -> String {
+fn detail(pc: &Pc, first: &Task, chosen: &[Task], net: Option<&Use>) -> String {
     let command = std::fs::read(pc.path(format!("/proc/{}/cmdline", first.pid))).unwrap_or_default();
     let command: Vec<u8> = command.into_iter().map(|b| if matches!(b, 0 | b'\n' | b'\r') { b' ' } else { b }).collect();
     let command = clean_line(&String::from_utf8_lossy(&command)).trim().to_string();
@@ -149,6 +170,11 @@ fn detail(pc: &Pc, first: &Task, chosen: &[Task]) -> String {
     if swap > 0 {
         about.push(tr!("{size} in swap", size = human(swap)));
     }
+    if let Some(net) = net {
+        let all = net.total(chosen);
+        let time = live::minutes(net.time);
+        about.push(tr!("{received} received and {sent} sent in {time}", received = human(all.received), sent = human(all.sent), time));
+    }
     let about = about.join(", ");
     if command.is_empty() { about } else { format!("{about}: {command}") }
 }
@@ -157,9 +183,9 @@ fn detail(pc: &Pc, first: &Task, chosen: &[Task]) -> String {
 
 /// A group, or one process of it.
 struct Row {
-    texts: [String; 7],
-    /// What the numbers are sorted by: processor, graphics card, disk.
-    shares: [f64; 3],
+    texts: [String; 8],
+    /// What the numbers are sorted by: processor, graphics card, disk, network.
+    shares: [f64; 4],
     memory: u64,
     pid: i32,
     /// What the search looks through.
@@ -171,9 +197,9 @@ impl Row {
     fn of(group: &Group, task: Option<&Task>, me: u32, accounts: &HashMap<u32, String>) -> Row {
         let first = task.or(group.tasks.first());
         let only = task.or(group.tasks.first().filter(|_| group.tasks.len() == 1));
-        let (name, cpu, memory, gpu, video, disk) = match task {
-            Some(t) => (&t.name, t.cpu, t.memory, t.gpu, t.video, t.disk),
-            None => (&group.title, group.cpu(), group.memory(), group.gpu(), group.video(), group.disk()),
+        let (name, cpu, memory, gpu, video, disk, net) = match task {
+            Some(t) => (&t.name, t.cpu, t.memory, t.gpu, t.video, t.disk, t.net),
+            None => (&group.title, group.cpu(), group.memory(), group.gpu(), group.video(), group.disk(), group.net()),
         };
         let own = if task.is_some() { "" } else { group.about.as_str() };
         let foreign = first.and_then(|t| t.uid).filter(|uid| *uid != 0 && *uid != me);
@@ -191,6 +217,7 @@ impl Row {
             _ if first.is_some_and(|t| t.terminal != 0) => tr!("In a terminal"),
             _ => String::new(),
         };
+        let net = net.map_or(0.0, |net| net.total());
         let percent = |x: f64| format!("{x:.1}%");
         let texts = [
             if only.is_some() { name.clone() } else { format!("{name} ({})", group.tasks.len()) },
@@ -198,6 +225,7 @@ impl Row {
             human(memory),
             gpu.filter(|g| *g > 0.0 || video > 0).map(percent).unwrap_or_default(),
             disk.filter(|d| *d >= 0.05).map(|d| format!("{d:.1} MB/s")).unwrap_or_default(),
+            if net >= 0.005 { format!("{} MB/s", pace(net)) } else { String::new() },
             only.map(|t| t.pid.to_string()).unwrap_or_default(),
             about,
         ];
@@ -210,7 +238,7 @@ impl Row {
         };
         let several = task.is_none() && group.tasks.len() > 1;
         let tasks = group.tasks.iter().filter(|_| several).map(|t| Row::of(group, Some(t), me, accounts)).collect();
-        Row { texts, shares: [cpu, gpu.unwrap_or(0.0), disk.unwrap_or(0.0)], memory, pid: first.map_or(0, |t| t.pid), words, tasks }
+        Row { texts, shares: [cpu, gpu.unwrap_or(0.0), disk.unwrap_or(0.0), net], memory, pid: first.map_or(0, |t| t.pid), words, tasks }
     }
 
     fn order(&self, other: &Row, column: usize) -> Ordering {
@@ -219,6 +247,7 @@ impl Row {
             CPU => share(0),
             GPU => share(1),
             DISK => share(2),
+            NET => share(3),
             MEMORY => self.memory.cmp(&other.memory),
             PID => self.pid.cmp(&other.pid),
             text => self.texts[text].to_lowercase().cmp(&other.texts[text].to_lowercase()),
@@ -287,6 +316,10 @@ pub struct Tasks {
     sort: Sort,
     /// A graphics card says who uses it.
     gpu: bool,
+    /// Somebody wants to know what each program sends and receives.
+    counting: bool,
+    net: Option<Use>,
+    /// The group or the process that the buttons work on.
     chosen: Option<Chosen>,
     detail: String,
     note: String,
@@ -346,6 +379,8 @@ impl Tasks {
             unfolded: HashSet::new(),
             sort: (CPU, false),
             gpu: false,
+            counting: false,
+            net: None,
             chosen: None,
             detail: String::new(),
             note: steady(),
@@ -360,10 +395,15 @@ impl Tasks {
 
     fn take(&mut self, bridge: &mut Bridge, seen: Seen) {
         let now = bridge.pc.steady();
-        let Seen { everything, groups, parts, accounts, open } = seen;
+        let Seen { everything, groups, parts, accounts, net, refused, open } = seen;
         self.gpu = everything.iter().any(|t| t.gpu.is_some());
         if !self.gpu && self.sort.0 == GPU {
             self.sort = (CPU, false); // nobody would see why the list has this order
+        }
+        self.net = net;
+        if let Some(why) = refused.filter(|_| self.counting) {
+            self.stop_counting();
+            self.note = why;
         }
         self.graphs.take(parts, now);
         let there: BTreeSet<(&str, &str)> = self.graphs.parts.iter().map(|p| (p.key.as_str(), p.name.as_str())).collect();
@@ -374,7 +414,8 @@ impl Tasks {
             self.chosen = None; // it has ended. The one next to it must not get the next click
         }
         self.unfolded.retain(|key| self.groups.iter().any(|g| g.key == *key));
-        let fresh = now - self.ordered >= ORDER;
+        // while nothing is counted, the order by it stays
+        let fresh = now - self.ordered >= ORDER && (self.sort.0 != NET || self.net.is_some());
         if fresh {
             self.ordered = now;
         }
@@ -412,6 +453,64 @@ impl Tasks {
         };
         // it goes on for as long as the part is open
         if repeat { bridge.quietly(work, done) } else { bridge.aside(work, done) }
+    }
+
+    /// Begins to count what each program sends and receives, or stops. The first look needs the password.
+    fn turn_counting(&mut self, bridge: &mut Bridge) {
+        if self.counting {
+            return self.stop_counting();
+        }
+        if bridge.admin.running() {
+            return self.start_counting();
+        }
+        let question = run::Question::new(traffic::COUNT, tr!("Asking what programs send and receive"));
+        run::ask_admin(
+            bridge,
+            question,
+            |_, said| said.map(|_| ()),
+            |app, result| match result {
+                Ok(()) => app.pages.tasks.start_counting(),
+                Err(why) => app.pages.tasks.note = why,
+            },
+        );
+    }
+
+    fn start_counting(&mut self) {
+        self.counting = true;
+        if let Some(again) = &self.again {
+            again.now();
+        }
+    }
+
+    fn stop_counting(&mut self) {
+        (self.counting, self.net) = (false, None);
+        if self.sort.0 == NET {
+            self.sort = (CPU, false);
+            self.arrange(true);
+        }
+    }
+
+    /// What stands below the list while it is counted.
+    fn counted(&self, bridge: &Bridge) -> Option<String> {
+        if !self.counting {
+            return None;
+        }
+        let Some(net) = &self.net else {
+            return Some(if bridge.job.is_some() {
+                tr!("The network use of programs isn't read while a step runs.")
+            } else {
+                tr!("Counting what each program sends and receives…")
+            });
+        };
+        let mut words = tr!(
+            "Network use counted for {time}. Of no program here, such as containers, virtual machines or a VPN: {speed} MB/s.",
+            time = live::minutes(net.time),
+            speed = pace(net.nobody.total())
+        );
+        if net.lost > 0 {
+            words += &format!(" {}", trn!("{n} packet came too fast to be counted.", "{n} packets came too fast to be counted.", net.lost));
+        }
+        Some(words)
     }
 
     // ---------- the list ----------
@@ -491,13 +590,13 @@ impl Tasks {
             self.detail.clear();
             return;
         };
-        let whose = self.chosen.clone();
+        let (whose, net) = (self.chosen.clone(), self.net.clone());
         if self.looking == whose {
             return; // it hasn't come back from the last time
         }
         self.looking.clone_from(&whose);
         bridge.aside(
-            move |work| detail(&work.pc, &first, &chosen),
+            move |work| detail(&work.pc, &first, &chosen, net.as_ref()),
             move |app, found| {
                 let page = &mut app.pages.tasks;
                 if page.looking == whose {
@@ -511,14 +610,14 @@ impl Tasks {
     }
 
     fn list(&mut self, ui: &mut Ui, bridge: &mut Bridge, menu: &mut dyn FnMut(&mut Ui, usize)) {
-        let names = [tr!("Name"), "CPU".into(), tr!("Memory"), "GPU".into(), tr!("Disk"), "PID".into(), tr!("About")];
-        let there: Vec<usize> = (NAME..=ABOUT).filter(|c| *c != GPU || self.gpu).collect();
+        let names = [tr!("Name"), "CPU".into(), tr!("Memory"), "GPU".into(), tr!("Disk"), tr!("Network"), "PID".into(), tr!("About")];
+        let there: Vec<usize> = (NAME..=ABOUT).filter(|c| (*c != GPU || self.gpu) && (*c != NET || self.counting)).collect();
         let columns: Vec<Column> = there
             .iter()
             .map(|c| match *c {
                 NAME => Column::rest(&names[NAME], 170.0),
                 ABOUT => Column::rest(&names[ABOUT], 110.0),
-                MEMORY | DISK => Column::new(&names[*c], 90.0).right(),
+                MEMORY | DISK | NET => Column::new(&names[*c], 90.0).right(),
                 c => Column::new(&names[c], 75.0).right(),
             })
             .collect();
@@ -553,7 +652,7 @@ impl Tasks {
         if let Some((column, up)) = touched.sort {
             // the first press on numbers shows the highest on top
             let column = there[column];
-            self.sort = (column, if column == self.sort.0 { up } else { !matches!(column, CPU | MEMORY | GPU | DISK) });
+            self.sort = (column, if column == self.sort.0 { up } else { !matches!(column, CPU | MEMORY | GPU | DISK | NET) });
             self.arrange(true);
             return;
         }
@@ -619,7 +718,7 @@ impl Tasks {
         );
     }
 
-    /// Asks in the live output, and then does it. bare: started again, it only gets its file.
+    /// Asks in the live output, and then does it. bare: started again, it doesn't get the words that it was started with.
     fn question(&mut self, bridge: &mut Bridge, what: What, group: Group, only: Option<Task>, bare: bool) {
         let affected = only.as_ref().map_or(group.tasks.as_slice(), std::slice::from_ref);
         // twenty processes of an app can have the same name
@@ -648,7 +747,7 @@ impl Tasks {
             What::Restart if bare => (
                 tr!("Restart {title}?", title),
                 tr!(
-                    "It is closed and started again from its AppImage. If it was started with options, it doesn't get them again. Open windows, tabs and unsaved work may not come back."
+                    "It is closed and started again. If it was started with options or to open a file, it doesn't get them again. Open windows, tabs and unsaved work may not come back."
                 ),
             ),
             What::Restart => (
@@ -703,7 +802,11 @@ impl Tasks {
         let detail = if self.detail.is_empty() { " ".to_string() } else { self.detail.clone() };
         let (any, can) = (self.chosen.is_some(), self.chosen.is_some() && !self.begun.is_busy());
         let mut pressed = None;
+        let counted = self.counted(bridge);
         let low = |ui: &mut Ui| {
+            if let Some(words) = &counted {
+                kit::dim(ui, words);
+            }
             // always there with a chosen line, so that the buttons keep their place when the answer comes
             if any {
                 let shade = worn(ui).shades.dim;
@@ -743,7 +846,7 @@ impl Tasks {
     fn middle(&mut self, ui: &mut Ui, bridge: &mut Bridge) {
         let look = worn(ui);
         let paces = [tr!("4 times a second"), tr!("Twice a second"), tr!("Once a second"), tr!("Every 2 seconds")];
-        let mut pace = self.pace;
+        let (mut pace, mut turn) = (self.pace, false);
         let room = paces.iter().map(|words| kit::wide(ui, words)).fold(0.0, f32::max) + look.px(34.0) + 1.0;
         kit::flow(ui, |ui| {
             for (n, name) in [tr!("Programs"), tr!("Services")].iter().enumerate() {
@@ -752,6 +855,13 @@ impl Tasks {
                 if response.clicked() {
                     self.view = n;
                 }
+            }
+            if self.view == 0 {
+                let words = if self.counting { tr!("Network use") } else { tr!("Network use…") };
+                let about = tr!(
+                    "What each program sends and receives. Counting it needs the password. It looks at the size and the ends of each packet, not at what is in it."
+                );
+                turn = button(&words).on(self.counting).show(ui).on_hover_text(about).clicked();
             }
             if ui.available_size_before_wrap().x < look.px(120.0) + room {
                 ui.end_row();
@@ -763,6 +873,9 @@ impl Tasks {
             }
             kit::choice(ui, &tr!("How often the numbers change"), &mut pace, &paces);
         });
+        if turn {
+            self.turn_counting(bridge);
+        }
         if pace != self.pace {
             self.pace = pace;
             bridge.settings.set(PACE, &PACES[pace].to_string());
@@ -781,6 +894,10 @@ impl Page for Tasks {
             self.wish.seen.store(true, Sync::Relaxed);
             let free = bridge.job.is_none() && bridge.admin.running() && !self.begun.is_busy() && !self.services.is_busy();
             self.wish.energy.store(free, Sync::Relaxed);
+            if self.counting && !bridge.admin.running() {
+                self.stop_counting(); // it has gone, and would need the password again
+            }
+            self.wish.net.store(free && self.counting && self.view == 0, Sync::Relaxed);
             self.wish.unlocked.store(bridge.admin.running(), Sync::Relaxed);
             // each view is only read while it can be seen
             match self.view {

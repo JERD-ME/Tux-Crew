@@ -69,7 +69,7 @@ fn with_those_below(pc: &Pc, name: &str) -> Vec<String> {
     found
 }
 
-fn is_ssd(pc: &Pc, name: &str) -> bool {
+pub(crate) fn is_ssd(pc: &Pc, name: &str) -> bool {
     with_those_below(pc, name).iter().any(|n| read(&device(pc, n).join("queue/rotational")) == "0" && takes_trim(pc, n))
 }
 

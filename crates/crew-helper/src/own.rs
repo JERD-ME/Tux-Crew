@@ -21,24 +21,34 @@ const LONGEST: u64 = 8 << 20;
 pub struct Own {
     fd: OwnedFd,
     pub path: PathBuf,
+    /// See `of_service`.
+    service: bool,
 }
 
-/// Can only root change it?
-fn is_ours(about: &FileStat) -> io::Result<()> {
-    let fine = about.st_uid == geteuid().as_raw() && about.st_mode & 0o022 == 0;
+/// People have numbers from here on, and services of the system those below.
+const PEOPLE: u32 = 1000;
+
+/// Can only root change it? service: or the account of a service.
+fn is_ours(about: &FileStat, service: bool) -> io::Result<()> {
+    let fine = (about.st_uid == geteuid().as_raw() || service && about.st_uid < PEOPLE) && about.st_mode & 0o022 == 0;
     if fine { Ok(()) } else { Err(io::ErrorKind::PermissionDenied.into()) }
 }
 
 impl Own {
-    fn at(from: impl AsFd, path: &Path, shown: PathBuf) -> io::Result<Own> {
+    fn at(from: impl AsFd, path: &Path, shown: PathBuf, service: bool) -> io::Result<Own> {
         let fd = openat(from, path, FOLDER, Mode::empty())?;
-        is_ours(&fstat(&fd)?)?;
-        Ok(Own { fd, path: shown })
+        is_ours(&fstat(&fd)?, service)?;
+        Ok(Own { fd, path: shown, service })
+    }
+
+    /// The settings of a service, which can belong to its account instead of root. Only for what tells that service what to do, and nothing to root.
+    pub fn of_service(pc: &Pc, path: impl AsRef<Path>) -> io::Result<Own> {
+        Own::at(AT_FDCWD, &pc.path(&path), path.as_ref().into(), true)
     }
 
     /// Fails for a link, and for a folder that isn't root's alone.
     pub fn open(pc: &Pc, path: impl AsRef<Path>) -> io::Result<Own> {
-        Own::at(AT_FDCWD, &pc.path(&path), path.as_ref().into())
+        Own::at(AT_FDCWD, &pc.path(&path), path.as_ref().into(), false)
     }
 
     fn made_at(from: impl AsFd, path: &Path, shown: PathBuf) -> io::Result<Own> {
@@ -46,7 +56,7 @@ impl Own {
             Ok(()) | Err(nix::Error::EEXIST) => {}
             Err(e) => return Err(e.into()),
         }
-        let folder = Own::at(from, path, shown)?;
+        let folder = Own::at(from, path, shown, false)?;
         fchmod(&folder.fd, Mode::from_bits_truncate(0o755))?;
         Ok(folder)
     }
@@ -73,7 +83,7 @@ impl Own {
     }
 
     pub fn folder(&self, name: &str) -> io::Result<Own> {
-        Own::at(&self.fd, Path::new(name), self.path.join(name))
+        Own::at(&self.fd, Path::new(name), self.path.join(name), self.service)
     }
 
     pub fn made_folder(&self, name: &str) -> io::Result<Own> {
@@ -118,7 +128,7 @@ impl Own {
     pub fn up_to(&self, most: u64, name: &str) -> io::Result<Vec<u8>> {
         let file = std::fs::File::from(openat(&self.fd, name, FILE, Mode::empty())?);
         let about = fstat(&file)?;
-        is_ours(&about)?;
+        is_ours(&about, self.service)?;
         if about.st_mode & SFlag::S_IFMT.bits() != SFlag::S_IFREG.bits() || about.st_size as u64 > most {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -129,6 +139,10 @@ impl Own {
 
     /// Writes a new file next to the others, and gives its name. It is nothing yet: see `settle`. owner: gives it to this user.
     pub fn part(&self, mode: u32, owner: Option<u32>, from: &mut dyn Read) -> io::Result<String> {
+        self.part_of(mode, (owner, None), from)
+    }
+
+    fn part_of(&self, mode: u32, (user, group): (Option<u32>, Option<u32>), from: &mut dyn Read) -> io::Result<String> {
         let name = format!(".{}.part", std::process::id());
         let _ = self.remove(&name); // from a run that was cut off
         let flags = OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
@@ -136,8 +150,8 @@ impl Own {
             let mut file = std::fs::File::from(fd);
             io::copy(from, &mut file)?;
             file.flush()?;
-            if let Some(uid) = owner {
-                fchown(&file, Some(Uid::from_raw(uid)), None::<Gid>)?;
+            if user.is_some() || group.is_some() {
+                fchown(&file, user.map(Uid::from_raw), group.map(Gid::from_raw))?;
             }
             fchmod(&file, Mode::from_bits_truncate(mode))?;
             file.sync_all() // or a power failure could leave an empty file under the right name
@@ -161,6 +175,23 @@ impl Own {
     pub fn put(&self, name: &str, mode: u32, text: impl AsRef<[u8]>) -> io::Result<()> {
         let part = self.part(mode, None, &mut text.as_ref())?;
         self.settle(&part, self, name)
+    }
+
+    /// The same for a file that is there: it stays as open or closed as it is, and with the same owner. Fails for a link, which is open to everybody.
+    pub fn replace(&self, name: &str, text: impl AsRef<[u8]>) -> io::Result<()> {
+        let old = self.look(name)?;
+        if old.st_mode & SFlag::S_IFMT.bits() != SFlag::S_IFREG.bits() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let part = self.part_of(old.st_mode & 0o777, (Some(old.st_uid), Some(old.st_gid)), &mut text.as_ref())?;
+        self.settle(&part, self, name)
+    }
+
+    /// Writes the same bytes into the file once more, for programs that only see a change when the file itself is written.
+    pub fn again(&self, name: &str) -> io::Result<()> {
+        let bytes = self.bytes(name)?;
+        let flags = OFlag::O_WRONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
+        std::fs::File::from(openat(&self.fd, name, flags, Mode::empty())?).write_all(&bytes)
     }
 
     /// Gives a file of this folder a second name in another one. Neither opens it nor follows it.
@@ -226,6 +257,45 @@ mod tests {
     }
     fn set(path: &Path, mode: u32) {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn a_replaced_file_stays_as_closed_as_it_was() {
+        let b = Bench::new();
+        let file = b.pc.put("/etc/x/one", "old");
+        set(&file, 0o640);
+        let folder = Own::open(&b.pc, "/etc/x").unwrap();
+        folder.replace("one", "new").unwrap();
+        assert_eq!((folder.read("one").unwrap().as_str(), mode(&file), folder.names()), ("new", 0o640, vec!["one".to_string()]));
+        assert!(folder.replace("two", "new").is_err() && !folder.has("two"));
+        // a link would hand its own rights on, and everybody has those
+        b.link("/etc/x/three", "one");
+        assert!(folder.replace("three", "new").is_err() && !folder.is_file("three") && folder.names() == ["one", "three"]);
+    }
+
+    #[test]
+    fn the_folder_of_a_service() {
+        let b = Bench::new();
+        let file = b.pc.put("/etc/x/one", "text");
+        let there = |pc: &Pc| Own::of_service(pc, "/etc/x").and_then(|folder| folder.read("one")).is_ok();
+        assert!(there(&b.pc));
+        set(&file, 0o666);
+        assert!(!there(&b.pc));
+        // only root can give files away
+        if geteuid().is_root() {
+            for (uid, fine) in [(996, true), (1000, false)] {
+                set(&file, 0o600);
+                for path in [&file, &b.pc.path("/etc/x")] {
+                    std::os::unix::fs::chown(path, Some(uid), None).unwrap();
+                }
+                assert_eq!((there(&b.pc), Own::open(&b.pc, "/etc/x").is_ok()), (fine, false));
+                if fine {
+                    Own::of_service(&b.pc, "/etc/x").unwrap().replace("one", "new").unwrap();
+                    let about = file.metadata().unwrap();
+                    assert_eq!((about.uid(), about.mode() & 0o777), (996, 0o600));
+                }
+            }
+        }
     }
 
     #[test]

@@ -40,6 +40,8 @@ pub struct Seen {
     kinds: Vec<(String, String)>,
     /// What could be erased for a copy of another drive.
     free: Vec<Target>,
+    /// To find a copy that was stopped. None without ddrescue.
+    around: Option<Around>,
     /// By the name of the drive. Only known with the administrator's rights.
     tests: HashMap<String, Tests>,
 }
@@ -83,11 +85,13 @@ fn block(b: &Block, group: &str, udisks: bool, tests: &HashMap<String, Tests>) -
 /// What the views of this page show can change with a step on any of them. own: the one that reads its list again by itself.
 pub fn forget_others(app: &mut App, own: &str) {
     let pages = &mut app.pages;
-    for part in ["DRIVES", "AT EACH START", "RAID", "SERVER DRIVES"].into_iter().filter(|part| *part != own) {
+    for part in ["DRIVES", "AT EACH START", "RAID", "SERVER DRIVES", "RECOVER FILES", "VERACRYPT"].into_iter().filter(|part| *part != own) {
         match part {
             "DRIVES" => pages.drives.forget(),
             "RAID" => pages.raids.forget(),
             "AT EACH START" => pages.atstart.forget(),
+            "RECOVER FILES" => pages.recover.forget(),
+            "VERACRYPT" => pages.vaults.forget(),
             _ => pages.serverdrives.forget(),
         }
     }
@@ -224,8 +228,9 @@ impl Tool for Blocks {
             ];
             let missing = programs.into_iter().filter(|(name, _)| !pc.have(name));
             let how = missing.map(|(name, packages)| (name, install_hint(work.system.pm, packages))).collect();
-            let free = if pc.have("ddrescue") { Around::with(pc, all).free(pc, false) } else { vec![] };
-            let seen = Seen { how, tests, kinds: erase::kinds(pc), free };
+            let around = pc.have("ddrescue").then(|| Around::with(pc, all));
+            let free = around.as_ref().map(|around| around.free(pc, false)).unwrap_or_default();
+            let seen = Seen { how, tests, kinds: erase::kinds(pc), free, around };
             Ok(Found { things, note, whole: secret.is_some(), seen, ..Found::default() })
         })
     }
@@ -296,6 +301,8 @@ impl Tool for Blocks {
                 let mut places = vec![(tr!("A file on another drive"), String::new())];
                 let to = rescue::targets(&bridge.pc, b, &self.seen.free);
                 places.extend(to.iter().map(|to| (tr!("This drive, which is erased: {name}", name = to.label()), to.words())));
+                let on = self.seen.around.as_ref().map(|around| rescue::begun(&bridge.pc, b, around)).unwrap_or_default();
+                places.extend(on.iter().map(|to| (tr!("Go on with a copy that was stopped: {name}", name = to.label()), to.words())));
                 let note = tr!(
                     "Copies all of it that can still be read. Do this before you try to repair a drive that is failing: each further try can damage it more."
                 );

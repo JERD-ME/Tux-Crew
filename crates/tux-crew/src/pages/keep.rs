@@ -30,8 +30,7 @@ fn word_of(kind: Kind) -> String {
 
 /// An entry as it stands in the list.
 struct Line {
-    kind: Kind,
-    id: String,
+    entry: Kept,
     name: String,
     note: String,
 }
@@ -97,7 +96,7 @@ fn note(pc: &Pc, entry: &Kept) -> String {
 }
 
 fn look(pc: &Pc) -> Seen {
-    let line = |k: Kept| Line { kind: k.kind, note: note(pc, &k), name: plain(&k.name), id: k.id };
+    let line = |k: Kept| Line { note: note(pc, &k), name: plain(&k.name), entry: k };
     Seen { lines: keep::load(pc).map(|all| all.into_iter().map(line).collect()), old: schedule::old_keep(pc) }
 }
 
@@ -168,15 +167,11 @@ impl Keep {
             return self.refresh(bridge, full);
         }
         let said = tr!("{name} is on the list.", name = plain(&entry.name));
-        let with_it = |kept: &mut Vec<Kept>| {
-            kept.retain(|k| (k.kind, &k.id) != (entry.kind, &entry.id));
-            kept.push(entry);
-        };
-        self.change(bridge, with_it, said);
+        self.change(bridge, |kept| keep::put(kept, entry), said);
     }
 
-    fn remove(&mut self, bridge: &mut Bridge, (kind, id, name): (Kind, String, String)) {
-        self.change(bridge, |kept| kept.retain(|k| (k.kind, &k.id) != (kind, &id)), tr!("{name} is off the list.", name));
+    fn remove(&mut self, bridge: &mut Bridge, (entry, name): (Kept, String)) {
+        self.change(bridge, |kept| kept.retain(|k| !k.same(&entry)), tr!("{name} is off the list.", name));
     }
 
     fn start_over(&self, bridge: &mut Bridge) {
@@ -276,7 +271,7 @@ fn row(ui: &mut Ui, line: &Line, usable: bool) -> bool {
         look.px(260.0),
         |ui| {
             ui.horizontal_top(|ui| {
-                kit::tag(ui, &word_of(line.kind), &[Kind::Folder, Kind::App, Kind::Browser].map(word_of));
+                kit::tag(ui, &word_of(line.entry.kind), &[Kind::Folder, Kind::App, Kind::Browser].map(word_of));
                 ui.vertical(|ui| {
                     ui.add_space(2.0);
                     kit::title(ui, &line.name);
@@ -326,7 +321,7 @@ impl Page for Keep {
                 Some(Ok(lines)) => search::quiet(ui, |ui| {
                     for (n, line) in lines.iter().enumerate() {
                         if ui.push_id(n, |ui| row(ui, line, !busy)).inner {
-                            off = Some((line.kind, line.id.clone(), line.name.clone()));
+                            off = Some((line.entry.clone(), line.name.clone()));
                         }
                     }
                 }),

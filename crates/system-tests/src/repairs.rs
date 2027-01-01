@@ -44,6 +44,6 @@ pub fn run(b: &mut Bench) {
         (&said, b.state("firewalld.service")),
     );
     let system = System::detect(&b.pc);
-    let count = crew::security::checks().into_iter().filter_map(|(_, check)| check(&b.pc, &system)).count();
+    let count = crew::dashboard::checks(crew::dashboard::Pace::Slow).into_iter().flat_map(|look| (look.run)(&b.pc, &system)).count();
     b.expect("every security check runs", count > 4, count);
 }

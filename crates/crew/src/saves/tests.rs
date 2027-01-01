@@ -339,6 +339,9 @@ fn strange(p: &Player, files: &[(&str, &str)]) -> Copy {
         let mut head = tar::Header::new_gnu();
         head.set_size(text.len() as u64);
         head.set_mode(0o777);
+        if name.ends_with("far.sav") {
+            head.set_mtime(u64::MAX - 5);
+        }
         archive.append_data(&mut head, name, text.as_bytes()).unwrap();
     };
     let roots: BTreeSet<&str> = files.iter().map(|(name, _)| name.split('/').next().unwrap()).collect();
@@ -499,6 +502,187 @@ fn two_kinds_of_steam_keep_their_copies_apart() {
     std::thread::sleep(Duration::from_millis(1100));
     assert_eq!(p.back(&copy).0, ended::DONE);
     assert_eq!((text("1091500").1, text("1091500-flatpak").1), ("of the package".into(), "of the Flatpak".into()));
+}
+
+/// The Flatpak was there alone, and its game had the plain number. Then the package of the distribution came, which gets that one.
+#[test]
+fn a_second_steam_that_comes_later() {
+    let p = Player::new();
+    let own = p.pc.path(HOME);
+    let flatpak = "/home/alex/.var/app/com.valvesoftware.Steam/.local/share/Steam";
+    p.pc.put(&format!("{flatpak}/steamapps/appmanifest_1091500.acf"), "\"AppState\"\n{\n\t\"name\"\t\t\"Neon Town\"\n}\n");
+    p.put(&format!("{flatpak}/steamapps/compatdata/1091500/pfx/drive_c/users/steamuser/Saved Games/a.sav"), "of the Flatpak");
+    p.put(&format!("{BIG}/users/steamuser/Saved Games/a.sav"), "of the package");
+    let away = p.pc.path("/away");
+    fs::rename(&own, &away).unwrap();
+    let place = p.place();
+    assert_eq!(p.save("1091500").0, ended::DONE);
+    fs::rename(&away, &own).unwrap();
+    let (first, other) = (p.game("1091500"), p.game("1091500-flatpak"));
+    assert_eq!((copies(&place, &first).len(), copies(&place, &other).len()), (0, 1));
+    assert_eq!(state(&other, &copies(&place, &other), &[]), State::Same);
+    let file = p.pc.path(format!("{flatpak}/steamapps/compatdata/1091500/pfx/drive_c/users/steamuser/Saved Games/a.sav"));
+    fs::write(&file, "x").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let copy = copies(&place, &other).remove(0);
+    let (code, said) = p.back(&copy);
+    assert_eq!((code, fs::read_to_string(&file).unwrap()), (ended::DONE, "of the Flatpak".to_string()), "{said}");
+    assert_eq!(fs::read_to_string(p.pc.path(format!("{BIG}/users/steamuser/Saved Games/a.sav"))).unwrap(), "of the package");
+    // on a PC that has only the other kind, it is a copy of the game there
+    let alone = Player::new();
+    assert_eq!(copies(&place, &alone.game("1091500")).len(), 1);
+}
+
+/// The Flatpak was removed, which leaves its data, and the game was installed in the Steam that came after it.
+#[test]
+fn a_move_from_one_steam_to_another() {
+    let p = Player::new();
+    let own = p.pc.path(HOME);
+    let flatpak = "/home/alex/.var/app/com.valvesoftware.Steam/.local/share/Steam";
+    p.pc.put(&format!("{flatpak}/steamapps/appmanifest_1091500.acf"), "\"AppState\"\n{\n\t\"name\"\t\t\"Neon Town\"\n}\n");
+    p.put(&format!("{flatpak}/steamapps/compatdata/1091500/pfx/drive_c/users/steamuser/Saved Games/a.sav"), "of the Flatpak");
+    let save = p.put(&format!("{BIG}/users/steamuser/Saved Games/a.sav"), "new");
+    let away = p.pc.path("/away");
+    fs::rename(&own, &away).unwrap();
+    let place = p.place();
+    assert_eq!(p.save("1091500").0, ended::DONE);
+    fs::rename(&away, &own).unwrap();
+    let copy = list(&place).remove(0).remove(0);
+    // its folder of Proton is still there, and then nothing of it
+    fs::remove_file(p.pc.path(format!("{flatpak}/steamapps/appmanifest_1091500.acf"))).unwrap();
+    for folder in ["nothing", "compatdata"] {
+        let _ = fs::remove_dir_all(p.pc.path(format!("{flatpak}/steamapps/{folder}")));
+        fs::write(&save, "new").unwrap();
+        std::thread::sleep(Duration::from_millis(1100));
+        let (code, said) = p.back(&copy);
+        assert_eq!((code, fs::read_to_string(&save).unwrap()), (ended::DONE, "of the Flatpak".to_string()), "{said}");
+    }
+}
+
+/// Such as when two PCs share the folder, and the clock of one is wrong.
+#[test]
+fn a_new_copy_that_looks_old() {
+    let p = Player::new();
+    let save = p.put(&format!("{BIG}/users/steamuser/Saved Games/Neon/one.sav"), "level 5");
+    let folder = p.place().join("Neon Town (1091500)");
+    fs::create_dir_all(&folder).unwrap();
+    for month in 1..=12 {
+        fs::write(folder.join(format!("2097-{month:02}-01 10.00.00.tar.gz")), "x").unwrap();
+    }
+    let (code, said) = p.save("1091500");
+    assert!(code == ended::DONE && !said.contains("An old copy went"), "{said}");
+    assert_eq!(in_folder(&folder).len(), 13);
+    drop(save);
+}
+
+/// SteamTinkerLaunch can start a game with Wine, which gets a drive C: of its own, and can put the folder of the user somewhere else.
+#[test]
+fn what_steamtinkerlaunch_puts_elsewhere() {
+    let p = Player::new();
+    p.put(&format!("{BIG}/users/steamuser/Saved Games/a.sav"), "with Proton");
+    let wine = BIG.replace("pfx", "wfx");
+    let save = p.put(&format!("{wine}/users/alex/Saved Games/a.sav"), "with Wine");
+    assert_eq!(p.files("1091500"), ["windows: users/steamuser/Saved Games/a.sav", "wine: users/alex/Saved Games/a.sav"]);
+    assert_eq!(p.game("1091500").folders(), ["Saved Games"]);
+    let place = p.place();
+    assert_eq!(p.save("1091500").0, ended::DONE);
+    fs::write(&save, "x").unwrap();
+    std::thread::sleep(Duration::from_millis(1100));
+    let (code, said) = p.back(&list(&place).remove(0).remove(0));
+    assert_eq!((code, fs::read_to_string(&save).unwrap()), (ended::DONE, "with Wine".to_string()), "{said}");
+
+    // Wine makes this folder a link to the real one, where only the name of the game tells what is of it
+    assert!(!p.game("1091500").own);
+    p.put("/home/alex/Documents/Neon Town/b.sav", "x");
+    p.put("/home/alex/Documents/The Makers/Neon Town/c.sav", "x");
+    symlink(p.pc.path("/home/alex/Documents"), p.pc.path(format!("{wine}/users/alex/Documents"))).unwrap();
+    let game = p.game("1091500");
+    assert!(game.own && !game.linked && game.files.len() == 3, "{game:?}");
+    assert!(p.save("1091500").1.starts_with("Neon Town: in its Windows data, folders such as Documents are your own ones."));
+
+    let p = Player::new();
+    let user = p.pc.path(format!("{BIG}/users/steamuser"));
+    let elsewhere = p.pc.path("/home/alex/.config/steamtinkerlaunch/proton/steamuser");
+    p.put("/home/alex/.config/steamtinkerlaunch/proton/steamuser/Saved Games/a.sav", "x");
+    let _ = fs::remove_dir_all(&user);
+    fs::create_dir_all(user.parent().unwrap()).unwrap();
+    symlink(&elsewhere, &user).unwrap();
+    let game = p.game("1091500");
+    assert!(game.linked && game.files.is_empty(), "{game:?}");
+    p.place();
+    let mut said = vec![];
+    let end = run_all(&p.pc, &mut said, &Stopper::default());
+    assert!(
+        end.words.as_deref().is_some_and(|words| words.contains("1 saves somewhere else"))
+            && said.iter().any(|line| line.starts_with("Neon Town: what it saves")),
+        "{end:?} {said:?}"
+    );
+    let (code, said) = p.save("1091500");
+    assert!(code == ended::PARTLY && said.starts_with("Neon Town: what it saves") && !said.contains("no saves were found"), "{said}");
+    // a second name for the same folder is none of that
+    fs::remove_file(&user).unwrap();
+    p.put(&format!("{BIG}/users/alex/Saved Games/a.sav"), "x");
+    symlink("alex", &user).unwrap();
+    assert!(!p.game("1091500").linked);
+}
+
+#[test]
+fn games_with_the_same_windows_data() {
+    let p = Player::new();
+    let save = p.put(&format!("{BIG}/users/steamuser/Saved Games/a.sav"), "level 5");
+    let folder = |number: u32| p.pc.path(format!("/mnt/big disk/steamapps/compatdata/{number}"));
+    symlink(folder(1_091_500), folder(77)).unwrap();
+    assert_eq!(p.game("1091500").shared, [(77, "Game 77".to_string())]);
+    assert_eq!(p.game("77").shared, [(1_091_500, "Neon Town".to_string())]);
+    let place = p.place();
+    assert_eq!(p.save("1091500").0, ended::DONE);
+    fs::write(&save, "level 6").unwrap();
+    let copy = list(&place).remove(0).remove(0);
+    let (code, said) = listed(&p, &copy);
+    assert!(code == ended::DONE && said.contains("the same Windows data as Game 77."), "{said}");
+    process(&p.pc, 70, "reaper", &["reaper", "SteamLaunch", "AppId=77", "--"], "");
+    let (code, said) = p.save("1091500");
+    assert_eq!((code, &said[..]), (ended::BLOCKED, "Game 77 is running. Close it first, so that its saves are complete."));
+    let (code, said) = p.back(&copy);
+    assert_eq!((code, &said[..]), (ended::BLOCKED, "Game 77 is running. Close it first."));
+}
+
+#[test]
+fn links_that_the_search_goes_through() {
+    let p = Player::new();
+    let data = p.pc.path("/mnt/data");
+    for name in ["remote", "company"] {
+        fs::create_dir_all(data.join(name)).unwrap();
+    }
+    let own = p.pc.path(format!("{HOME}/userdata/{ANN}/440"));
+    fs::create_dir_all(&own).unwrap();
+    let _ = fs::remove_dir_all(own.join("remote"));
+    symlink(data.join("remote"), own.join("remote")).unwrap();
+    fs::create_dir_all(p.pc.path("/home/alex/.config/unity3d")).unwrap();
+    symlink(data.join("company"), p.pc.path("/home/alex/.config/unity3d/Company")).unwrap();
+    p.put(&format!("{HOME}/userdata/{ANN}/440/remote/one.sav"), "level 5");
+    p.put("/home/alex/.config/unity3d/Company/Hats/two.sav", "level 5");
+    let place = p.place();
+    assert_eq!(p.save("440").0, ended::DONE);
+    let copy = list(&place).remove(0).remove(0);
+    let saves = [data.join("remote/one.sav"), data.join("company/Hats/two.sav")];
+    saves.iter().for_each(|save| fs::write(save, "x").unwrap());
+    std::thread::sleep(Duration::from_millis(1100));
+    let (code, said) = p.back(&copy);
+    assert_eq!(code, ended::DONE, "{said}");
+    assert!(saves.iter().all(|save| fs::read_to_string(save).unwrap() == "level 5"), "{said}");
+}
+
+/// Archives can hold any number as the time of a file.
+#[test]
+fn a_time_that_no_clock_knows() {
+    let p = Player::new();
+    p.put("/home/alex/.hats/one.sav", "mine");
+    let copy = strange(&p, &[("home/.hats/far.sav", "old 1"), ("home/.hats/one.sav", "old 2")]);
+    let (code, said) = p.back(&copy);
+    assert_eq!(code, ended::DONE, "{said}");
+    let read = |name: &str| fs::read_to_string(p.pc.path(format!("/home/alex/.hats/{name}.sav"))).unwrap();
+    assert_eq!([read("far"), read("one")], ["old 1", "old 2"]);
 }
 
 #[test]

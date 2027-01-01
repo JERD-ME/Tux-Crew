@@ -199,7 +199,7 @@ pub fn about(section: &str) -> String {
             "Traces of apps and browsers, what photos tell about you, large files, files that are there more than once, what containers and developer tools keep, and your apps: which are there, new ones, and where they come from."
         ),
         "GUARD" => tr!(
-            "How well the PC is protected, virus scan, programs that were blocked, browser extensions, firewall, who can get in, and what must never be touched."
+            "One dashboard for how well the PC is protected, viruses, known holes, firmware, changed files, the firewall, what goes online, who can get in, and what must never be touched."
         ),
         "WATCHMAN" => tr!("What is running, what is inside your PC, how it does over time, and alerts."),
         "MECHANIC" => tr!("What starts by itself or at set times, which app opens what, games, power, and drives."),

@@ -8,6 +8,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 
 use common::{Rig, rig, rig_with};
 use crew::gametools::ask::PAGES;
+use crew::launchers::samples;
 use crew::steam::library::{Shelf, look};
 use crew::steam::ratings::Tier;
 use crew::steam::samples::{ANN, GitHub, HOME, NEWER, Packed, archive_of, furnish, good, process, scoped};
@@ -104,6 +105,10 @@ fn without_steam_there_are_tools_for_the_others() {
     let release = web.release_of("doitsujin/dxvk", "v3.2.1", "Version 3.2.1", &[("dxvk-3.2.1.tar.gz", archive_of(&files))]);
     web.put("/repos/doitsujin/dxvk/releases?per_page=15", format!("[{release}]"));
     let mut rig = with_lutris(&web);
+    // Lutris is the only one there is. It was never opened
+    assert!(rig.sees("No installed games were found."));
+    rig.take("Games of", "Steam");
+    ready(&mut rig);
     assert!(rig.sees("Steam isn't on this PC.") && !rig.buttons().iter().any(|name| name == "Tick all"));
     // the one that is chosen first is of no use here
     assert!(rig.sees("None of the programs that can use it is on this PC: Steam, Heroic, Bottles.") && !rig.can_use("Download…"));
@@ -268,6 +273,8 @@ fn gamescope_for_one_game_and_for_all() {
     rig.press("Hats");
     rig.press("Gamescope…");
     rig.picture("gamescope");
+    let unsure = "The app can't ask that gamescope which options it knows.";
+    assert!(!rig.sees(unsure));
     // the size of the display is there already, and only a filter that sharpens has a sharpness
     assert!(filled(&rig, "Size on the display") == "2560x1440" && !rig.sees("Sharpness"));
     rig.write("Size of the game", "1080p");
@@ -310,6 +317,15 @@ fn gamescope_for_one_game_and_for_all() {
 }
 
 /// A game wouldn't start any more with a program that isn't there. Taking it away again still works.
+/// It is there, but what its help says makes no sense to the app.
+#[test]
+fn a_gamescope_that_says_nothing() {
+    let mut rig = page_with(|pc| scoped(pc, "a script\n"), 1120.0, 1100.0);
+    rig.press("Hats");
+    rig.press("Gamescope…");
+    assert!(rig.sees("The app can't ask that gamescope which options it knows."));
+}
+
 #[test]
 fn without_gamescope() {
     let mut rig = page_with(
@@ -582,4 +598,105 @@ fn protondb_cannot_be_reached() {
     assert_eq!(rating(&rig, "Hats"), None);
     // the rest of the page goes on
     assert!(rig.can_use("Rescan") && rig.can_use("Tick all"));
+}
+
+fn of_the_others(pc: crew::pc::Pc) -> crew::pc::Pc {
+    samples::lutris(&pc);
+    samples::heroic(&pc);
+    samples::bottles(&pc);
+    pc
+}
+
+/// Only where one of them is: otherwise there is nothing on the page to choose.
+#[test]
+fn the_search_knows_the_other_launchers() {
+    for (there, mut rig) in [(true, page_with(of_the_others, 1120.0, 900.0)), (false, page_with(|pc| pc, 1120.0, 900.0))] {
+        rig.app().search = "games of lutris".into();
+        rig.frames(3);
+        assert_eq!(rig.sees("Games of Lutris, Heroic and Bottles"), there, "{:?}", rig.lines());
+    }
+}
+
+#[test]
+fn games_of_lutris_heroic_and_bottles() {
+    let mut rig = page_with(of_the_others, 1120.0, 900.0);
+    assert!(rig.sees("Show ratings"), "Steam comes first: {:?}", rig.lines());
+    rig.take("Games of", "Heroic");
+    ready(&mut rig);
+    assert!(rig.sees("3 installed games") && !rig.sees("Show ratings"));
+    assert!(rig.sees("Epic. 4.7 GB. Runs with GE-Proton9-20. Options of the game: -nosplash. Variables: PROTON_LOG=1."), "{:?}", rig.lines());
+    rig.press("Quiet Hills");
+    rig.press("Own Game");
+    rig.press("Settings of the games…");
+    rig.take("Version of Wine or Proton", "GE-Proton10-4");
+    rig.picture("launchers-heroic");
+    rig.press("Go on…");
+    rig.asks("Heroic: Change the version of Wine or Proton of 2 games?");
+    assert!(rig.output().contains("then: GE-Proton10-4"), "{}", rig.output());
+    rig.answer("y");
+    rig.idle();
+    ready(&mut rig);
+    assert!(rig.sees("Runs with GE-Proton10-4. Options of the game: -nosplash."));
+    // and back
+    rig.press("Undo the last change…");
+    yes(&mut rig, "Heroic: Undo the last change?");
+    assert!(rig.sees("Runs with GE-Proton9-20.") && !rig.buttons().iter().any(|name| name == "Undo the last change…"));
+    // each program has its own games and ticks
+    rig.take("Games of", "Bottles (Flatpak)");
+    ready(&mut rig);
+    assert!(rig.sees("My Games. Runs with soda-9.0-1. Options of the game: -dx11. With GameMode."), "{:?}", rig.lines());
+    assert!(!rig.can_use("Settings of the games…"));
+    rig.press("Tick all");
+    rig.press("Settings of the games…");
+    rig.take("What to change", "MangoHud, numbers over the game");
+    rig.press("Go on…");
+    yes(&mut rig, "Bottles (Flatpak): Change MangoHud for 1 game?");
+    assert!(rig.sees("With MangoHud. With GameMode."));
+}
+
+#[test]
+fn what_a_launcher_gives_to_all_games_is_marked() {
+    let with = |pc: crew::pc::Pc| {
+        let pc = of_the_others(pc);
+        let file = pc.path("/home/alex/.config/heroic/config.json");
+        let all = std::fs::read_to_string(&file).unwrap();
+        let empty = "\"enviromentOptions\": []";
+        assert!(all.contains(empty), "{all}");
+        std::fs::write(&file, all.replace(empty, "\"enviromentOptions\": [{\"key\": \"DXVK_HUD\", \"value\": \"fps\"}]")).unwrap();
+        pc
+    };
+    let mut rig = page_with(with, 1120.0, 900.0);
+    rig.take("Games of", "Heroic");
+    ready(&mut rig);
+    assert!(rig.sees("Variables: DXVK_HUD=fps (as for all games).") && rig.sees("Variables: PROTON_LOG=1."), "{:?}", rig.lines());
+}
+
+#[test]
+fn a_game_of_lutris_in_winetricks() {
+    let mut rig = page_with(of_the_others, 1120.0, 900.0);
+    rig.take("Games of", "Lutris");
+    ready(&mut rig);
+    rig.press("Small Boat");
+    assert!(!rig.can_use("Winetricks…"), "a game for Linux has no Windows data");
+    rig.press("Small Boat");
+    rig.press("Red Lake");
+    rig.press("Winetricks…");
+    rig.until_sees("There are no data of Wine in ~/Games/lake.");
+    // not the data of a game of Steam, which were shown before
+    rig.sees("Nothing chosen");
+    // with the version of Wine that Lutris has for it, and never with that of the system
+    std::fs::create_dir_all(rig.pc.path("/home/alex/Games/lake/drive_c")).unwrap();
+    rig.press("Games");
+    rig.idle();
+    rig.press("Winetricks…");
+    rig.until_sees("so that one works on them: ~/.local/share/lutris/runners/wine/wine-ge-8-26-x86_64/bin/wine");
+    // and nothing at all if that is Proton
+    let file = "/home/alex/.local/share/lutris/games/red-lake-1.yml";
+    let text = rig.pc.read(file).unwrap().replace("wine-ge-8-26-x86_64", "ge-proton");
+    rig.pc.put(file, text);
+    rig.press("Games");
+    rig.idle();
+    rig.press("Winetricks…");
+    rig.until_sees("Lutris runs this with a version of Proton.");
+    rig.sees("Nothing chosen");
 }

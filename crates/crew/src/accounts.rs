@@ -318,15 +318,13 @@ fn spelled_out(mut list: Vec<String>, aliases: &HashMap<String, Vec<String>>) ->
 /// Is this the PC that a rule is for? host: its name.
 fn is_here(places: &[String], host: &str) -> bool {
     let short = host.split('.').next().unwrap_or_default();
-    let fits = |place: &str| {
-        // a pattern, an address or a group of PCs: that can't be told from here, and a right that is there is better named than missed
-        let unknown = place.contains(['*', '?', '[', '/', ':', '+']) || place.split('.').all(|part| part.parse::<u8>().is_ok());
-        place == "ALL" || unknown || place.eq_ignore_ascii_case(host) || place.eq_ignore_ascii_case(short)
-    };
+    let fits = |place: &str| place == "ALL" || place.eq_ignore_ascii_case(host) || place.eq_ignore_ascii_case(short);
+    // a pattern, an address or a group of PCs: that can't be told from here, and a right that is there is better named than missed
+    let unknown = |place: &str| place.contains(['*', '?', '[', '/', ':', '+']) || place.split('.').all(|part| part.parse::<u8>().is_ok());
     // the last one that fits counts
     let last = places.iter().rev().find_map(|place| match place.strip_prefix('!') {
         Some(place) => fits(place.trim()).then_some(false),
-        None => fits(place).then_some(true),
+        None => (fits(place) || unknown(place)).then_some(true),
     });
     last.unwrap_or(false)
 }
@@ -933,6 +931,8 @@ audio:x:63:
             ("ann thispc.other=(ALL) ALL", false),
             ("Host_Alias MINE = other, thispc\nann MINE=(ALL) ALL", true),
             ("Host_Alias MINE = other, thispc\nann ALL, !MINE=(ALL) ALL", false),
+            ("ann ALL, !web* = (ALL) ALL", true),
+            ("ann ALL, !192.168.5.0/24 = (ALL) ALL", true),
             // whether that is this one can't be told, so it is better to name it
             ("ann 192.168.1.0/24=(ALL) ALL", true),
             ("ann this*=(ALL) ALL", true),

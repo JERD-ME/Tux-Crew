@@ -7,7 +7,7 @@ use crew::alerts::{self, Config, HIGHEST, Limits, Part, Past, Reading};
 use crew::disks::disks;
 use crew::pc::Pc;
 use crew::text::{date, human, printable, reason};
-use crew::{names, notices, tr};
+use crew::{names, notices, realtime, tr};
 use egui::Ui;
 
 use super::{Page, sections};
@@ -72,6 +72,10 @@ struct There {
     parts: Vec<Part>,
     full: String,
     failing: String,
+    /// ClamAV can look at files as they are opened.
+    viruses: bool,
+    /// Somebody else turned that on, so nothing is told here.
+    closed: bool,
 }
 impl There {
     fn of(pc: &Pc, readings: &[Reading]) -> There {
@@ -95,7 +99,13 @@ impl There {
             () => tr!("The drives' own health reports can't be read, because udisks is missing (package \"udisks2\"). "),
         };
         let files = tr!("Errors that the file systems ext4 and btrfs count, and a RAID that lost a disk, are watched as well.");
-        There { parts: PARTS.into_iter().filter(|p| readings.iter().any(|r| r.part == *p)).collect(), full, failing: health + &files }
+        There {
+            parts: PARTS.into_iter().filter(|p| readings.iter().any(|r| r.part == *p)).collect(),
+            full,
+            failing: health + &files,
+            viruses: realtime::can(pc),
+            closed: realtime::found(pc).1,
+        }
     }
 }
 
@@ -253,6 +263,16 @@ impl Alerts {
             );
             changed |= self.limits(ui, &parts);
         });
+        if self.config.viruses || self.there.as_ref().is_some_and(|there| there.viruses) {
+            ui.add_space(look.px(8.0));
+            changed |= kit::tick(ui, &mut self.config.viruses, &tr!("Warn me when ClamAV finds a virus in a file that is opened")).changed();
+            indented(ui, |ui| {
+                kit::dim(ui, tr!("ClamAV only looks at files as they are opened if that is turned on, on the page \"Virus scan\"."));
+                if self.there.as_ref().is_some_and(|there| there.closed) {
+                    kit::dim(ui, tr!("Somebody else turned it on, so only they can see what it finds."));
+                }
+            });
+        }
         changed
     }
 }

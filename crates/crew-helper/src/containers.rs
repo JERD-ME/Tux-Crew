@@ -8,7 +8,7 @@ use crew_base::containers::{Engine, Kind, SERVICE, State, is_docker, is_off, pla
 use crew_base::ended;
 
 use crate::helper::{CHANGED, Helper, List, Step, WRONG};
-use crate::look::harmless;
+use crate::look::harmless_lines;
 use crate::out::name_of;
 use crate::run::How;
 
@@ -41,7 +41,7 @@ pub fn look(h: &mut Helper, _: &[&str]) -> Step {
             let said = h.ask_how(cmd, How { ends_with_pc: true, ..How::default() });
             if said.worked() {
                 h.say(format!("@@ {} {question}", engine.word()));
-                h.out.bytes(&harmless(&said.out));
+                h.out.bytes(&harmless_lines(&said.out));
             } else {
                 h.say(format!("@@ {}", engine.word())); // it is there, but doesn't say
             }

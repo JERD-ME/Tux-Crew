@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{Rig, rig_with};
@@ -28,11 +29,15 @@ fn journal() -> Vec<String> {
 struct Bench {
     rig: Rig,
     asked: Arc<Mutex<Vec<String>>>,
+    /// Only this start of the PC is left.
+    gone: Arc<AtomicBool>,
 }
 
 fn bench(wide: f32) -> Bench {
     let asked: Arc<Mutex<Vec<String>>> = Arc::default();
     let hears = asked.clone();
+    let gone: Arc<AtomicBool> = Arc::default();
+    let is_gone = gone.clone();
     let mut rig = rig_with(
         |pc| {
             pc.put("/usr/bin/journalctl", "");
@@ -41,7 +46,10 @@ fn bench(wide: f32) -> Bench {
                     return None;
                 }
                 hears.lock().unwrap().push(cmd.join(" "));
+                let gone = is_gone.load(Ordering::SeqCst);
                 Some(match () {
+                    _ if cmd.contains(&"--list-boots") && gone => (0, r#"[{"index":0,"boot_id":"b","first_entry":1790000000000000}]"#.into()),
+                    _ if cmd.contains(&"-1") && gone => (1, "No journal boot entry found from the specified boot offset".into()),
                     _ if cmd.contains(&"--list-boots") => (0, STARTS.into()),
                     _ if cmd.contains(&"--disk-usage") => (0, "Archived and active journals take up 3.9G in the file system.".into()),
                     _ => (0, journal().join("\n")),
@@ -52,7 +60,7 @@ fn bench(wide: f32) -> Bench {
         900.0,
     );
     rig.app().go_to("LOGS");
-    let mut bench = Bench { rig, asked };
+    let mut bench = Bench { rig, asked, gone };
     bench.rig.read("3 lines", |lines| lines.len() == 3);
     bench
 }
@@ -188,4 +196,26 @@ fn old_ones_can_be_deleted() {
     b.rig.answer("y");
     b.rig.idle();
     assert_eq!(b.rig.helper.asked()[1..], ["preview-older-logs 1-week and-files", "older-logs 1-week and-files"]);
+}
+
+/// What an earlier start has left behind is gone then, and the page doesn't go on showing it.
+#[test]
+fn the_start_that_was_chosen_is_deleted() {
+    let mut b = bench(1120.0);
+    b.rig.helper.say("look-logs 0 3 all", 0, &[&line(95, "sshd", "Failed password for invalid user", 3, "")]);
+    b.rig.helper.say("look-logs -1 3 all", 0, &[&line(-9000, "sshd", "An old message", 3, "")]);
+    b.rig.press("Show the rest, with your password…");
+    b.rig.read("what the helper said", |lines| lines.len() == 1);
+    b.rig.take("From which start", &format!("Start of {}", &moment(1_789_900_000)[..16]));
+    b.rig.read("the start before", |lines| lines.len() == 1 && lines[0].contains("An old message"));
+    b.rig.helper.say("look-logs -1 3 all", 1, &["No journal boot entry found"]);
+    b.rig.helper.say("preview-older-logs 1-week", 0, &[]);
+    b.rig.helper.say("older-logs 1-week", 0, &["Vacuuming done"]);
+    b.rig.press("Delete logs…");
+    b.rig.take("What to delete", "What is older than a week");
+    b.rig.press("Delete…");
+    b.rig.asks("Delete old logs?");
+    b.gone.store(true, Ordering::SeqCst);
+    b.rig.answer("y");
+    b.rig.read("this start", |lines| !lines.is_empty() && !lines.iter().any(|line| line.contains("An old message")));
 }

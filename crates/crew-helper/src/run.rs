@@ -10,8 +10,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crew_base::ended;
 use crew_base::typed::{self, Answer, NoAnswer, Said as Typed, Typist};
+use crew_base::{ended, veracrypt};
 use nix::errno::Errno;
 use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
 use nix::sys::signal::{Signal, killpg};
@@ -117,6 +117,9 @@ impl Helper {
         command.stdin(Stdio::null()).current_dir("/");
         // dnf 5 only says what it is doing right now when it thinks a person is watching. The app draws this like a terminal
         command.env("DNF5_FORCE_INTERACTIVE", if self.unwatched { "0" } else { "1" });
+        if cmd.first() == Some(&veracrypt::PROGRAM) {
+            command.env("XDG_CONFIG_HOME", veracrypt::NO_SETTINGS);
+        }
         Some(command)
     }
 

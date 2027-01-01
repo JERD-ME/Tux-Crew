@@ -6,19 +6,20 @@ use std::path::{Path, PathBuf};
 
 use crew_base::disk::{self, Disk, MAKES, No, Shut};
 
-use crate::copies::{self, Backup, Place};
+use crate::copies::{self, Place};
 use crate::drives::{self, Block};
 use crate::keep::{self, Guard, Unreadable};
 use crate::pc::Pc;
 use crate::step::Fix;
 use crate::text::human;
-use crate::{files, saves, tr};
+use crate::{files, saves, sealed, tr};
 
 /// What is the same for all drives that are looked at.
 pub struct Around {
     pub blocks: Vec<Block>,
     guard: Result<Guard, Unreadable>,
-    backups: Result<Vec<Backup>, String>,
+    /// The name of each and where it is.
+    backups: Result<Vec<(String, Place)>, String>,
 }
 
 /// What is on a drive, and what to know about it.
@@ -39,7 +40,10 @@ impl Around {
 
     /// blocks: all drives, when they were just read.
     pub fn with(pc: &Pc, blocks: Vec<Block>) -> Around {
-        Around { blocks, guard: keep::guard(pc), backups: copies::load(pc) }
+        let plain = copies::load(pc).map(|all| all.into_iter().map(|b| (b.name, b.to)));
+        let shut = sealed::load(pc).map(|all| all.into_iter().map(|b| (b.name, b.to)));
+        let backups = plain.and_then(|plain| Ok(plain.chain(shut?).collect()));
+        Around { blocks, guard: keep::guard(pc), backups }
     }
 
     pub fn block(&self, name: &str) -> Option<&Block> {
@@ -65,12 +69,10 @@ impl Around {
         if let Err(why) = &self.backups {
             cautions.push(tr!("Nobody can say whether a backup of yours is on it: {why}", why));
         }
-        for backup in self.backups.iter().flatten() {
-            match &backup.to {
-                Place::Folder(to) if on_it(to) => cautions.push(tr!("Your backup \"{name}\" is on it.", name = backup.name)),
-                Place::Folder(to) if could(to) => {
-                    cautions.push(tr!("Not all of it is mounted now. Your backup \"{name}\" could be on it.", name = backup.name))
-                }
+        for (name, place) in self.backups.iter().flatten() {
+            match place {
+                Place::Folder(to) if on_it(to) => cautions.push(tr!("Your backup \"{name}\" is on it.", name)),
+                Place::Folder(to) if could(to) => cautions.push(tr!("Not all of it is mounted now. Your backup \"{name}\" could be on it.", name)),
                 _ => {}
             }
         }
@@ -93,13 +95,23 @@ impl Around {
 
     /// None: there is no such drive, or it is one that is never erased.
     pub fn target(&self, pc: &Pc, name: &str) -> Option<Target> {
-        let disk = disk::one(pc, name)?;
+        Some(self.target_of(pc, disk::one(pc, name)?))
+    }
+
+    /// A drive that is named for each start, where nothing else speaks against erasing it.
+    pub fn at_start(&self, pc: &Pc, name: &str) -> Option<Target> {
+        let disk = disk::one(pc, name).filter(|disk| matches!(disk.no, Some(No::AtStart(_))))?;
+        Some(self.target_of(pc, Disk { no: None, ..disk })).filter(|target| target.about.no.is_empty())
+    }
+
+    fn target_of(&self, pc: &Pc, disk: Disk) -> Target {
+        let name = disk.name.as_str();
         let mut about = self.about(pc, name, &disk.places, &disk.shut, disk.no.as_ref());
         if disk.starts {
             about.cautions.push(tr!("A PC can start from it. If it is this one, it won't start any more."));
         }
         let label = self.block(name).map(drives::name).unwrap_or_else(|| name.into());
-        Some(Target { disk, name: label, about })
+        Target { disk, name: label, about }
     }
 
     /// All that could be erased, whole drives and their parts. RAIDs too, if they are wanted. The only part of a drive is left out when the whole
@@ -243,9 +255,12 @@ mod tests {
         let (_home, pc) = pc();
         let folder = crew_base::names::config(&pc);
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("backups.json"), "[").unwrap();
-        let target = Around::of(&pc).free(&pc, false).remove(0);
-        assert!(target.about.cautions.iter().any(|line| line.starts_with("Nobody can say whether a backup")), "{:?}", target.about);
+        for list in ["backups.json", "encrypted-backups.json"] {
+            std::fs::write(folder.join(list), "[").unwrap();
+            let target = Around::of(&pc).free(&pc, false).remove(0);
+            assert!(target.about.cautions.iter().any(|line| line.starts_with("Nobody can say whether a backup")), "{:?}", target.about);
+            std::fs::write(folder.join(list), "[]").unwrap();
+        }
     }
 
     #[test]

@@ -213,8 +213,8 @@ pub fn package_of(pc: &Pc, file: &Path, pm: Pm) -> Option<String> {
         Pm::Apt => {
             let (mut code, mut out) = ask(pc, &["dpkg-query", "-S"], &[&path]);
             // a file from before /bin and /usr/bin became one
-            if let Some(before) = path.strip_prefix("/usr").ok().filter(|_| code != 0) {
-                (code, out) = ask(pc, &["dpkg-query", "-S"], &[&Path::new("/").join(before)]);
+            if let Some(before) = before_usr(&path).filter(|_| code != 0) {
+                (code, out) = ask(pc, &["dpkg-query", "-S"], &[&before]);
             }
             (code, out.lines().filter_map(|line| Some(owner_in(line)?.0)).next().unwrap_or_default().into())
         }
@@ -225,31 +225,50 @@ pub fn package_of(pc: &Pc, file: &Path, pm: Pm) -> Option<String> {
     is_package_name(name).then(|| name.into())
 }
 
+/// Without the "/usr" that many packages don't know of yet: they still name files as if /lib wasn't a link into it.
+fn before_usr(path: &Path) -> Option<PathBuf> {
+    Some(Path::new("/").join(path.strip_prefix("/usr").ok()?))
+}
+
 /// The same for many files at once, which is much faster than one after the other.
 pub fn packages_of(pc: &Pc, files: &[PathBuf], pm: Pm) -> HashMap<PathBuf, String> {
-    static OWNED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(/.+) is owned by (\S+) \S+$").expect("a pattern that is tested"));
-    let mut found = HashMap::new();
-    for part in files.chunks(200) {
-        let paths: Vec<&Path> = part.iter().map(PathBuf::as_path).collect();
-        let rows: HashMap<PathBuf, String> = match pm {
-            Pm::Dnf | Pm::Zypper => {
-                let out = ask(pc, &["rpm", "-qf", "--qf", "%{NAME}\n"], &paths).1;
-                let names: Vec<&str> = out.lines().collect();
-                // a file can belong to two packages. Then one by one, below
-                if names.len() == part.len() { part.iter().cloned().zip(names.into_iter().map(String::from)).collect() } else { HashMap::new() }
+    let real = |file: &Path| std::fs::canonicalize(file).ok().filter(|real| real != file);
+    let apt = |path: Option<PathBuf>| path.filter(|_| pm == Pm::Apt).and_then(|path| before_usr(&path));
+    // the ways in which a package can name a file, each only for those that nothing was found for until then
+    let ways: [&dyn Fn(&Path) -> Option<PathBuf>; 4] = [&|f| Some(f.into()), &|f| apt(Some(f.into())), &|f| real(f), &|f| apt(real(f))];
+    let mut found: HashMap<PathBuf, String> = HashMap::new();
+    // rpm says nothing at all about one that has gone, and the lines of its answer are told apart by their number
+    let can_be_asked = |file: &PathBuf| !matches!(pm, Pm::Dnf | Pm::Zypper) || file.symlink_metadata().is_ok();
+    for way in ways {
+        let open = files.iter().filter(|file| !found.contains_key(*file) && can_be_asked(file));
+        let asked: Vec<(&PathBuf, PathBuf)> = open.filter_map(|file| Some((file, way(file)?))).collect();
+        for part in asked.chunks(200) {
+            let rows = owners_of(pc, &part.iter().map(|(_, path)| path.as_path()).collect::<Vec<_>>(), pm);
+            for (file, path) in part {
+                found.extend(rows.get(path).filter(|name| is_package_name(name)).map(|name| ((*file).clone(), name.clone())));
             }
-            Pm::Apt => ask(pc, &["dpkg-query", "-S"], &paths).1.lines().filter_map(owner_in).map(|(name, path)| (path.into(), name.into())).collect(),
-            Pm::Pacman => {
-                ask(pc, &["pacman", "-Qo"], &paths).1.lines().filter_map(|l| OWNED.captures(l)).map(|m| (m[1].into(), m[2].into())).collect()
-            }
-            Pm::None => return found,
-        };
-        for file in part {
-            let name = rows.get(file).cloned().or_else(|| package_of(pc, file, pm));
-            found.extend(name.filter(|n| is_package_name(n)).map(|n| (file.clone(), n)));
         }
     }
     found
+}
+
+fn owners_of(pc: &Pc, paths: &[&Path], pm: Pm) -> HashMap<PathBuf, String> {
+    static OWNED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(/.+) is owned by (\S+) \S+$").expect("a pattern that is tested"));
+    match pm {
+        Pm::Dnf | Pm::Zypper => {
+            let out = ask(pc, &["rpm", "-qf", "--qf", "%{NAME}\n"], paths).1;
+            let names: Vec<&str> = out.lines().collect();
+            if names.len() == paths.len() || paths.len() == 1 {
+                return paths.iter().map(|path| path.to_path_buf()).zip(names.into_iter().map(String::from)).collect();
+            }
+            // one of them belongs to two packages, and the answer doesn't say which: half of them at a time
+            let (one, other) = paths.split_at(paths.len() / 2);
+            owners_of(pc, one, pm).into_iter().chain(owners_of(pc, other, pm)).collect()
+        }
+        Pm::Apt => ask(pc, &["dpkg-query", "-S"], paths).1.lines().filter_map(owner_in).map(|(name, path)| (path.into(), name.into())).collect(),
+        Pm::Pacman => ask(pc, &["pacman", "-Qo"], paths).1.lines().filter_map(|l| OWNED.captures(l)).map(|m| (m[1].into(), m[2].into())).collect(),
+        Pm::None => HashMap::new(),
+    }
 }
 
 /// All packages that it can't do without: the one of its menu entry, also when a menu editor has put a copy in front of it, and the one of
@@ -404,17 +423,34 @@ mod tests {
 
     #[test]
     fn packages_of_many_files() {
-        let files = ["/no/a b".into(), "/no/c".into(), "/no/d".into()];
         let home = Home::new();
+        let files = ["/no/a b".into(), "/no/c".into(), "/no/d".into()];
         let of = |pm, answers: &[(&str, i32, &str)]| {
             let found = packages_of(&home.pc.clone().programs(answers), &files, pm);
             files.iter().map(|f| found.get(f).cloned().unwrap_or_default()).collect::<Vec<_>>()
         };
-        assert_eq!(of(Pm::Dnf, &[("rpm", 0, "one\ntwo\nfile /no/d is not owned by any package")]), ["one", "two", ""]);
+        let there = ["a b", "c", "d"].map(|name| home.pc.put(&format!("/no/{name}"), ""));
+        let of_rpm = |files: &[PathBuf], said: &str| {
+            let found = packages_of(&home.pc.clone().programs(&[("rpm", 0, said)]), files, Pm::Dnf);
+            files.iter().map(|f| found.get(f).cloned().unwrap_or_default()).collect::<Vec<_>>()
+        };
+        assert_eq!(of_rpm(&there, "one\ntwo\nfile /no/d is not owned by any package"), ["one", "two", ""]);
+        // rpm has no word about one that has gone, and the first of the others is in two packages
+        assert_eq!(of_rpm(&[files[0].clone(), there[1].clone(), there[2].clone()], "one\nuno\ntwo"), ["", "one", "one"]);
         // two packages have the first one, so there are more lines than files
-        assert_eq!(of(Pm::Dnf, &[("rpm", 0, "one\nuno\ntwo\nthree")]), ["one", "one", "one"]);
+        assert_eq!(of_rpm(&there, "one\nuno\ntwo\nthree"), ["one", "one", "one"]);
         let dpkg = "one:amd64, uno: /no/a b\ndiversion by x from: /no/c\ntwo: /no/c\ndiversion by x from: /no/c";
         assert_eq!(of(Pm::Apt, &[("dpkg-query -S /no/a b /no/c /no/d", 1, dpkg)]), ["one", "two", ""]);
+        // the package says /lib, where this PC has /usr/lib. One question for all of them
+        let files: Vec<PathBuf> = (0..150).map(|n| format!("/usr/lib/no/{n}").into()).collect();
+        let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = asked.clone();
+        let pc = home.pc.clone().answers(move |cmd| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some((1, cmd[2..].iter().filter(|path| path.starts_with("/lib/")).map(|path| format!("tools: {path}\n")).collect()))
+        });
+        let found = packages_of(&pc, &files, Pm::Apt);
+        assert_eq!((found.len(), asked.load(std::sync::atomic::Ordering::SeqCst)), (150, 2));
         assert_eq!(of(Pm::Pacman, &[("pacman -Qo", 1, "/no/a b is owned by one 1-2\n/no/c is owned by two 3")]), ["one", "two", ""]);
     }
 

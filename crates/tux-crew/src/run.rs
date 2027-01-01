@@ -16,7 +16,7 @@ use crew::live::{self, PACKAGE_STEPS, Record, Step, StepOutput, Summary, Watch};
 use crew::pc::{Emit, Pc, Stopper};
 use crew::settings::Settings;
 use crew::step::{Ended, Fix, Mark, ended, verb};
-use crew::{changes, checks, rescue, restore, saves, scan, sticks, topgrade, tr};
+use crew::{aide, changes, checks, lynis, recover, rescue, restore, saves, scan, sticks, topgrade, tr, vaults};
 
 use crate::app::App;
 use crate::bridge::{Bridge, Cut, How, Work};
@@ -456,6 +456,8 @@ fn begin(app: &mut App, fix: &Fix, row: Option<(Place, usize)>) {
             sticks::WRITE => Some(tr!("Stop writing")),
             rescue::RESCUE => Some(tr!("Stop the copy")),
             scan::ACTION => Some(tr!("Stop the scan")),
+            aide::REMEMBER | aide::CHECK | lynis::RUN | vaults::MAKE => Some(tr!("Stop")),
+            recover::RECOVER | recover::SEARCH => Some(tr!("Stop the search")),
             // it is stopped in the middle, and not after it
             _ if fix.stop.is_some() && !fix.root => Some(tr!("Stop")),
             _ => None,
@@ -483,7 +485,10 @@ impl SoFar {
         if summary.seconds == 0.0 {
             summary.seconds = self.began.elapsed().as_secs_f64();
         }
-        let run = history::of(pc, self.kind, &summary, &self.log, &self.name);
+        let mut run = history::of(pc, self.kind, &summary, &self.log, &self.name);
+        if run.attention.is_empty() && summary.count(Mark::Skip) > 0 {
+            run.attention.push(summary.headline()); // so that the history doesn't call it done
+        }
         drop(summary);
         self.once.write(pc, run.clone());
         run
@@ -557,7 +562,7 @@ pub fn run_fixes(app: &mut App, place: Place, rows: Vec<(usize, Fix)>, lists: BT
                 return;
             }
         };
-        app.pages.changed_by(verbs.iter().map(String::as_str));
+        app.pages.changed_by(&app.bridge, verbs.iter().map(String::as_str));
         let after = place(app).after;
         after(app);
         let panel = place(app);
@@ -760,7 +765,7 @@ fn restore_point(work: &Work, emit: &mut StepOutput) -> (Step, bool) {
             .part(tr!("The next steps change system files. Without a restore point, you can't copy the old ones back."));
         go_on = work.ask(ask);
     }
-    let words = if step.kind == Mark::Fail { "FAILED".into() } else { step.words.clone() };
+    let words = if step.kind == Mark::Fail { tr!("FAILED") } else { step.words.clone() };
     emit.line(&format!("== {}: {words}\n", fix.title));
     (step, go_on)
 }
@@ -939,7 +944,12 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
             if fix.root && work.stopped() {
                 ends.push(ended::STOPPED.into());
             } else if fix.root {
-                let code = work.admin.act(pc, &fix.id, &mut emit, &mut |what, value| news(work, None, what, value));
+                let code = work.admin.act(pc, &fix.id, &mut emit, &mut |what, value| {
+                    if let Some(told) = &fix.told {
+                        told(what, value);
+                    }
+                    news(work, None, what, value);
+                });
                 let code = code.map_err(|e| e.to_string())?;
                 ends.push(fix.tells.as_ref().map_or_else(|| code.into(), |tells| tells(pc, code)));
             }
@@ -981,7 +991,7 @@ fn start_one(bridge: &mut Bridge, fix: &Fix, after: impl FnOnce(&mut App) + Send
     let fix = fix.clone();
     bridge.start(how, work, move |app, result| {
         app.bridge.worked = matches!(&result, Ok(Ok(end)) if end.code == ended::DONE);
-        app.pages.changed_by([fix.verb()]);
+        app.pages.changed_by(&app.bridge, [fix.verb()]);
         let part = match result.and_then(|r| r) {
             Ok(end) if end.code == ended::STOPPED => {
                 Part::Text(if fix.stop.is_some() { tr!("Stopped.") } else { tr!("Stopped. Nothing was changed.") })

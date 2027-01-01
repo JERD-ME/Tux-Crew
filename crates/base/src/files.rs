@@ -6,7 +6,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -83,6 +83,14 @@ pub struct Mount {
     pub options: String,
     /// Nothing can be written through this place, whatever the file system itself allows.
     pub read_only: bool,
+}
+
+impl Mount {
+    /// Nobody else can look into it, not even root: a file system of a program of the user, such as a network drive that was opened in the file
+    /// manager.
+    pub fn is_private(&self) -> bool {
+        (self.kind == "fuse" || self.kind.starts_with("fuse.")) && !self.options.split(',').any(|option| option == "allow_other")
+    }
 }
 
 /// What is mounted, in the order in which it was. Nothing when the table can't be read.
@@ -162,6 +170,26 @@ pub fn folder_size(pc: &Pc, path: &Path) -> u64 {
     out.split_whitespace().next().and_then(|n| n.parse().ok()).unwrap_or(0)
 }
 
+/// Deletes a folder that this app has made, with everything in it, also where a folder in it can't be written to. It follows no link, and it is fine
+/// if nothing is there.
+pub fn remove_made(folder: &Path) -> io::Result<()> {
+    if !folder.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return match fs::remove_file(folder) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+    }
+    let mut todo = vec![folder.to_path_buf()];
+    while let Some(folder) = todo.pop() {
+        if folder.metadata().is_ok_and(|m| m.permissions().mode() & 0o700 != 0o700) {
+            let _ = fs::set_permissions(&folder, fs::Permissions::from_mode(0o700));
+        }
+        let inside = fs::read_dir(&folder).into_iter().flatten().flatten();
+        todo.extend(inside.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir())).map(|entry| entry.path()));
+    }
+    fs::remove_dir_all(folder)
+}
+
 /// What a file system says about its room.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Room {
@@ -197,10 +225,21 @@ pub fn read_only(folder: &Path) -> bool {
     room(folder).is_ok_and(|r| r.read_only)
 }
 
-/// A lock that ends when it is dropped, or with the program. None: someone else has it.
-pub fn hold(path: &Path) -> Option<File> {
+/// A lock that ends when it is dropped, or with the program.
+#[derive(Debug)]
+pub struct Hold(File);
+
+impl Drop for Hold {
+    /// A program that is just being started has all open files for a moment, and would keep the lock until then.
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// None: someone else has it.
+pub fn hold(path: &Path) -> Option<Hold> {
     let file = OpenOptions::new().append(true).create(true).mode(0o600).open(path).ok()?;
-    file.try_lock().is_ok().then_some(file)
+    file.try_lock().is_ok().then_some(Hold(file))
 }
 
 #[cfg(test)]
@@ -255,8 +294,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let first = hold(&folder.path().join("l"));
         assert!(first.is_some() && hold(&folder.path().join("l")).is_none());
+        // what a program has that starts right now
+        let copy = first.as_ref().unwrap().0.try_clone();
         drop(first);
         assert!(hold(&folder.path().join("l")).is_some());
+        drop(copy);
     }
 
     #[test]

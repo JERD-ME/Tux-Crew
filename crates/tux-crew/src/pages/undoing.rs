@@ -27,6 +27,39 @@ fn versions(c: &Change) -> String {
     format!("{}  {old}  ->  {}", c.name, c.new)
 }
 
+/// What stands below the list when it is chosen.
+fn about(past: &Past) -> String {
+    let (u, still) = (&past.update, past.still.len());
+    let unknown = u.changed.iter().filter(|c| c.old.is_empty()).count();
+    let mut about = vec![match still {
+        _ if u.back => tr!("This put earlier versions back. The usual update brings the newer ones again."),
+        0 if unknown == u.changed.len() => tr!("Its earlier versions aren't known, so there is nothing to put back."),
+        0 => tr!("All of it was changed again since then, so there is nothing to put back."),
+        n if n == u.changed.len() => tr!("All of it is still as this update left it."),
+        n if n + unknown == u.changed.len() => trn!("{n} package can be put back.", "{n} packages can be put back.", n),
+        n => trn!(
+            "{n} package is still as this update left it. The others were changed again since then, and stay as they are.",
+            "{n} packages are still as this update left them. The others were changed again since then, and stay as they are.",
+            n
+        ),
+    }];
+    if unknown > 0 && unknown < u.changed.len() && !u.back {
+        about.push(trn!(
+            "The earlier version of {n} package isn't known, so it stays.",
+            "The earlier versions of {n} packages aren't known, so they stay.",
+            unknown
+        ));
+    }
+    about.extend(u.changed.iter().map(versions));
+    if !u.added.is_empty() {
+        about.push(tr!("Added, and they stay: {names}", names = u.added.join(", ")));
+    }
+    if !u.removed.is_empty() {
+        about.push(tr!("Removed, and they stay away: {names}", names = u.removed.join(", ")));
+    }
+    about.join("\n")
+}
+
 fn line(past: &Past) -> Thing<Updates> {
     let (u, still) = (&past.update, past.still.len());
     let mut what = vec![trn!("{n} changed", "{n} changed", u.changed.len())];
@@ -37,23 +70,6 @@ fn line(past: &Past) -> Thing<Updates> {
         what.push(trn!("{n} removed", "{n} removed", u.removed.len()));
     }
     let names: Vec<&str> = u.changed.iter().map(|c| c.name.as_str()).collect();
-    let mut about = vec![match still {
-        _ if u.back => tr!("This put earlier versions back. The usual update brings the newer ones again."),
-        0 => tr!("All of it was changed again since then, so there is nothing to put back."),
-        n if n == u.changed.len() => tr!("All of it is still as this update left it."),
-        n => trn!(
-            "{n} package is still as this update left it. The others were changed again since then, and stay as they are.",
-            "{n} packages are still as this update left them. The others were changed again since then, and stay as they are.",
-            n
-        ),
-    }];
-    about.extend(u.changed.iter().map(versions));
-    if !u.added.is_empty() {
-        about.push(tr!("Added, and they stay: {names}", names = u.added.join(", ")));
-    }
-    if !u.removed.is_empty() {
-        about.push(tr!("Removed, and they stay away: {names}", names = u.removed.join(", ")));
-    }
     let can: &[Act] = match still {
         _ if u.back => &[],
         0 => &[],
@@ -62,7 +78,7 @@ fn line(past: &Past) -> Thing<Updates> {
     };
     Thing::new(u.id.clone(), [u.at.clone(), what.join(", "), names.join(", ")])
         .shade(if still == 0 { Shade::Dim } else { Shade::Plain })
-        .more(about.join("\n"))
+        .more(about(past))
         .can(past.clone(), can)
 }
 
@@ -153,5 +169,24 @@ impl Tool for Updates {
         };
         let (past, change) = change;
         put_back(&format!("{} {}", past.update.id, change.key()), tr!("Put back {name} {version}", name = change.name, version = change.old))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_earlier_version_that_nobody_knows() {
+        let change = |name: &str, old: &str| Change { name: name.into(), arch: "noarch".into(), old: old.into(), new: "2".into() };
+        let about = |changed: Vec<Change>, still: usize| {
+            let still = changed[..still].to_vec();
+            let update = crew::undoing::Update { changed, ..Default::default() };
+            super::about(&Past { update, still })
+        };
+        assert!(about(vec![change("a", "")], 0).starts_with("Its earlier versions aren't known, so there is nothing to put back.\n"));
+        let both = about(vec![change("a", "1"), change("b", "")], 1);
+        assert!(both.starts_with("1 package can be put back.\nThe earlier version of 1 package isn't known, so it stays.\na  1  ->  2"), "{both}");
+        assert!(about(vec![change("a", "1")], 1).starts_with("All of it is still as this update left it.\na"));
     }
 }

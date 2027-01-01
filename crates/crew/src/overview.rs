@@ -2,12 +2,13 @@
 //! The lines of the check-up that sum up what other pages know in full: protection, temperatures, and how long the start took.
 
 use crate::alerts::{self, Limits, Reading};
-use crate::looks::problems;
+use crate::dashboard::{self, Pace};
+use crate::looks::is_problem;
 use crate::pc::Pc;
 use crate::report::Report;
 use crate::step::Mark;
 use crate::system::System;
-use crate::{checks::Check, live, security, startup, tr};
+use crate::{checks::Check, live, startup, tr};
 
 /// From here on, a start is long enough to look at what takes the time.
 const LONG_START: f64 = 90.0;
@@ -22,16 +23,25 @@ pub fn checks() -> Vec<(String, Check)> {
     ]
 }
 
-/// The security check in one line. The updates have a line of their own here.
+/// The dashboard of the page Security in one line. The updates have a line of their own here.
 fn safety(pc: &Pc, system: &System) -> Report {
-    let all: Vec<Report> = security::quick_checks().into_iter().filter_map(|(_, check)| check(pc, system)).collect();
+    told(&dashboard::checks(Pace::Now).into_iter().flat_map(|look| (look.run)(pc, system)).collect::<Vec<_>>())
+}
+
+fn told(all: &[Report]) -> Report {
     let details: Vec<String> = all.iter().map(|r| format!("{}: {}", r.title, r.summary)).collect();
-    let worth: Vec<&str> = all.iter().filter(|r| r.status == Mark::Warn).map(|r| r.title.as_str()).collect();
+    let mut worth: Vec<&Report> = all.iter().filter(|r| is_problem(r)).collect();
+    worth.sort_by_key(|r| r.status != Mark::Fail);
+    let worst = if worth.first().is_some_and(|r| r.status == Mark::Fail) { Mark::Fail } else { Mark::Warn };
+    let worth: Vec<&str> = worth.iter().map(|r| r.title.as_str()).collect();
     let open: Vec<&str> = all.iter().filter(|r| r.unknown).map(|r| r.title.as_str()).collect();
     let report = match () {
-        () if problems(&all) > 0 => Report::new(tr!("Security"), Mark::Warn, tr!("Worth a look: {names}", names = worth.join(", "))),
+        () if !worth.is_empty() => Report::new(tr!("Security"), worst, tr!("Worth a look: {names}", names = worth.join(", "))),
         () if !open.is_empty() => Report::unknown(tr!("Security"), tr!("Not everything could be checked: {names}", names = open.join(", "))),
-        () => Report::new(tr!("Security"), Mark::Ok, tr!("Nothing needs your attention")),
+        () => {
+            let (mark, words) = dashboard::state(&all.iter().collect::<Vec<_>>());
+            Report::new(tr!("Security"), mark.unwrap_or(Mark::Info), words)
+        }
     };
     report.details(details.join("\n")).go("SECURITY CHECK")
 }
@@ -114,5 +124,18 @@ mod tests {
         assert!(r.details.lines().count() > 3 && r.go.is_some(), "{r:?}");
         assert!(!r.details.contains("Security updates"));
         assert!(r.unknown && r.summary.contains("Firewall"), "{r:?}"); // nothing answered, so nothing is fine
+        // the worst comes first, and isn't made smaller
+        let pc = Pc::pretend(folder.path()).answers(|cmd| (cmd[0] == "systemctl").then(|| (0, String::new())));
+        pc.put("/run/systemd/system/x", "");
+        pc.put("/etc/tux-crew/realtime.conf", "OnAccessIncludePath /srv\n");
+        pc.put("/srv/virus", "x");
+        pc.put(crate::realtime::LOG, format!("{}: Win.Test FOUND\n", pc.path("/srv/virus").display()));
+        let pc = pc.clone().programs(&[("clamscan", 0, ""), ("systemctl", 0, "")]);
+        let r = safety(&pc, &System::default());
+        assert!(r.status == Mark::Fail && r.summary.starts_with("Worth a look: Files as they are opened"), "{r:?}");
+        // a tool that is here and off covers nothing
+        let (ok, off) = (Report::new("Firewall", Mark::Ok, "On"), Report::gap("fail2ban", "fail2ban is installed, but off."));
+        let r = told(&[ok, off]);
+        assert_eq!((r.status, r.summary.as_str()), (Mark::Info, "Nothing found, 1 thing not covered"));
     }
 }

@@ -118,7 +118,7 @@ impl Start {
             moving::tidy(&late);
             renew::tidy(&late);
         });
-        Shell { app, trial, decorated: None, _watch: watch, focused: true, window: window.clone(), wayland, rest }
+        Shell { app, trial, decorated: None, watch, focused: true, window: window.clone(), wayland, rest }
     }
 }
 
@@ -132,8 +132,8 @@ pub struct Shell {
     trial: Option<PathBuf>,
     /// Is there a frame from the desktop now?
     decorated: Option<bool>,
-    /// Ends the listening to the desktop with the window.
-    _watch: Stopper,
+    /// Listens to the desktop.
+    watch: Stopper,
     focused: bool,
     window: Arc<Window>,
     wayland: Option<Wayland>,
@@ -143,6 +143,7 @@ pub struct Shell {
 impl Drop for Shell {
     /// Also when the window goes without being closed: the connection to the desktop can end, or the graphics driver can give up.
     fn drop(&mut self) {
+        self.watch.stop(); // it wouldn't notice that nobody hears it any more
         self.app.leave();
     }
 }

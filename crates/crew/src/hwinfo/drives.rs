@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::memory::chosen;
 use super::*;
+use crate::disks::is_vault;
 use crate::drives::{is_busy, places_of};
 use crate::odd;
 
@@ -166,7 +167,11 @@ fn add_partition(s: &mut Section, p: &Value) {
     let places = places_of(p);
     let more = if places.len() > PLACES { ", …" } else { "" };
     let place = if places.is_empty() { String::new() } else { format!(", at {}{more}", places[..places.len().min(PLACES)].join(", ")) };
-    s.add(name.as_str(), format!("{}, {kind}{used}{place}", human(whole(&p["size"]).unwrap_or(0))));
+    let text = format!("{}, {kind}{used}{place}", human(whole(&p["size"]).unwrap_or(0)));
+    if places.iter().chain([&String::new()]).any(|place| is_vault(&format!("/dev/mapper/{name}"), place)) {
+        return s.add_private(name, Some(text)); // who has such a volume, and how large it is, is nobody's business
+    }
+    s.add(name.as_str(), text);
     // The label is a name that people gave. That of the partition mostly comes from the installer
     match (word(&p["label"]), word(&p["partlabel"])) {
         (None, Some(label)) if OF_INSTALLERS.contains(&&label.to_lowercase()[..]) => s.add(format!("{name} label"), label),
@@ -286,6 +291,10 @@ mod tests {
         };
         assert_eq!(row(r#"["/home", "/"]"#), "1 KB, btrfs, at /, /home");
         assert!(row(r#"["/var", "/home", "/.snapshots", "/", "/srv", "/opt"]"#).ends_with(", at /, /.snapshots, /home, /opt, …"));
+        // an open volume of VeraCrypt isn't in a text for others
+        let mut s = Section::new("Partitions");
+        add_partition(&mut s, &serde_json::from_str(r#"{"name": "veracrypt1", "size": 1024, "fstype": "ext4", "label": "TAXES"}"#).unwrap());
+        assert!(s.rows.iter().all(|row| row.private) && s.rows.len() == 1);
     }
 
     #[test]

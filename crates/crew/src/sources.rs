@@ -122,8 +122,13 @@ impl Source {
 
     /// With the way to turn it on or off. Turning off what the distribution itself runs would end all updates.
     fn switched(self) -> Source {
-        let switch = (!(self.ours && self.on) && can_be_told(&self.id)).then(|| self.told(&self.id));
+        let switch = (!(self.ours && self.on) && self.can_be_told()).then(|| self.told(&self.id));
         Source { switch, ..self }
+    }
+
+    /// zypper takes a name of digits for the number of a source, and that could be another one.
+    pub fn can_be_told(&self) -> bool {
+        can_be_told(&self.id) && !(self.tool == Tool::Zypper && self.id.bytes().all(|b| b.is_ascii_digit()))
     }
 
     fn told(&self, name: &str) -> String {
@@ -131,7 +136,7 @@ impl Source {
     }
 
     fn removable(self) -> Source {
-        let remove = can_be_told(&self.id).then(|| format!("source {} remove {}", self.tool.word(), self.id));
+        let remove = self.can_be_told().then(|| format!("source {} remove {}", self.tool.word(), self.id));
         Source { remove, ..self }
     }
 
@@ -735,12 +740,14 @@ name = Two
         put(
             "x.repo",
             b"[home_x]\nname=home:x\nenabled=1\nbaseurl=https://download.opensuse.org/repositories/home:/x/openSUSE_Tumbleweed/\ngpgcheck=0\n\
-              [more]\nBaseURL = https://a.example\n  https://b.example\n# enabled=0\n[off]\nenabled=False\ngpgcheck=off\n[signed]\ngpgcheck=0\nrepo_gpgcheck=1\n",
+              [more]\nBaseURL = https://a.example\n  https://b.example\n# enabled=0\n[off]\nenabled=False\ngpgcheck=off\n[signed]\ngpgcheck=0\nrepo_gpgcheck=1\n[123]\nname=x\n",
         );
         put("broken.repo", b"no section\n\xff");
         put("old.repo.bak", b"[bak]\n");
         let found = zypper(&pc);
-        assert_eq!(found.len(), 5);
+        assert_eq!(found.len(), 6);
+        // the helper refuses this name, because zypper would take it for the number of a source
+        assert!(by(&found, "123").switch.is_none() && by(&found, "123").remove.is_none() && by(&found, "more").remove.is_some());
         assert_eq!((by(&found, "repo-oss").ours, by(&found, "repo-oss").checked), (true, true));
         let home = by(&found, "home_x");
         assert_eq!((home.ours, home.private, home.checked, &home.file[..]), (false, true, false, "/etc/zypp/repos.d/x.repo"));

@@ -6,7 +6,7 @@ mod iptables;
 mod nft;
 #[cfg(test)]
 mod tests;
-mod zones;
+pub(crate) mod zones;
 
 use sha2::{Digest, Sha256};
 
@@ -298,7 +298,7 @@ impl Look {
     pub fn is_loose(&self) -> bool {
         match self.kind {
             Kind::Nft | Kind::Iptables => self.on && self.known && !self.start.same && self.start.wrong.is_empty(),
-            _ => self.rules.iter().any(|r| r.kept != Kept::Always),
+            _ => self.rules.iter().any(|r| r.kept != Kept::Always && !r.taken),
         }
     }
 }
@@ -421,7 +421,7 @@ pub fn read<S: AsRef<str>>(lines: &[S]) -> Look {
             "log" => look.log = body.first().map_or(String::new(), |line| printable(line, LONGEST)),
             "default" => look.zone = printable(&body.join(" "), LONGEST),
             "now" => {
-                (look.zones, look.rules) = zones::read(&words("default").join(" "), body, part("kept"));
+                (look.zones, look.rules) = zones::read(&words("default").join(" "), body, part("kept"), part("banned"));
                 look.known &= !look.zones.is_empty(); // it always has some
             }
             "services" => {

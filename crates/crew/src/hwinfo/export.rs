@@ -12,13 +12,15 @@ pub const HIDDEN: &str = "(hidden)";
 
 /// Patterns, and what is written instead: "$1" is what stays.
 static SECRETS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
-    const PATTERNS: [(&str, &str); 27] = [
+    const PATTERNS: [(&str, &str); 28] = [
         // UUID
         (r"\b[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}\b", "(hidden)"),
         // Network adapters that are named after their address
         (r"\b(?:wlx|enx)[0-9a-f]{12}\b", "(hidden)"),
         // USB sound names end in the serial number
         (r"([._]usb-)\S+?(-[0-9]{2}\b)", "${1}(hidden)${2}"),
+        // The battery of a wireless controller has its serial number in the name
+        (r"(?i)(\bsteam[-_]controller[-_])\S+?([-_]battery)", "${1}(hidden)${2}"),
         // Short UUIDs of FAT and old disks
         (r"(?i)(UUID=)[^\s,]+", "${1}(hidden)"),
         (r"\b[0-9A-F]{4}-[0-9A-F]{4}\b", "(hidden)"),
@@ -121,17 +123,27 @@ fn hide_home(text: &str, home: &str) -> String {
     out + rest
 }
 
+/// Of a line of /etc/passwd: the number of the account, the name to sign in with, and the real one.
+fn row(line: &str) -> Option<(u32, String, String)> {
+    let fields: Vec<&str> = line.split(':').collect();
+    let real = fields.get(4)?.split(',').next().unwrap_or_default().trim().to_string();
+    Some((fields[2].parse().ok()?, fields[0].to_string(), real))
+}
+
 /// The name that the user signs in with, and the real one.
 fn account(pc: &Pc) -> (String, String) {
-    let id = pc.uid.to_string();
-    let (code, out) = pc.run_for(10.0, ["getent", "passwd", &id]);
+    let (code, out) = pc.run_for(10.0, ["getent", "passwd", &pc.uid.to_string()]);
     let table = if code == 0 { out } else { pc.read("/etc/passwd").unwrap_or_default() };
-    let row = |line: &str| {
-        let fields: Vec<&str> = line.split(':').collect();
-        let real = fields.get(4)?.split(',').next().unwrap_or_default().trim().to_string();
-        (fields[2] == id).then(|| (fields[0].to_string(), real))
-    };
-    table.lines().find_map(row).filter(|_| pc.uid != 0).unwrap_or_default()
+    let mine = table.lines().filter_map(row).find(|(id, ..)| *id == pc.uid && *id != 0);
+    mine.map(|(_, login, real)| (login, real)).unwrap_or_default()
+}
+
+/// The same of the other people on this PC, as single words.
+fn others(pc: &Pc) -> Vec<String> {
+    let people = |(id, ..): &(u32, String, String)| (1000..60_000).contains(id) && *id != pc.uid;
+    let table = pc.read("/etc/passwd").unwrap_or_default();
+    let words = |(_, login, real): (u32, String, String)| [login].into_iter().chain(real.split_whitespace().map(String::from).collect::<Vec<_>>());
+    table.lines().filter_map(row).filter(people).flat_map(words).filter(|word| !PLAIN.contains(&word.to_lowercase().as_str())).collect()
 }
 
 /// In the place of a real name these say nothing about anybody.
@@ -146,6 +158,15 @@ pub struct Scrubber {
 
 impl Scrubber {
     pub fn new(pc: &Pc) -> Scrubber {
+        Scrubber::with(pc, vec![])
+    }
+
+    /// Hides the other people on this PC, too.
+    pub fn for_all(pc: &Pc) -> Scrubber {
+        Scrubber::with(pc, others(pc))
+    }
+
+    fn with(pc: &Pc, others: Vec<String>) -> Scrubber {
         let (login, real) = account(pc);
         let (home, whole) = (name_of(&pc.home), node(pc));
         let host = whole.split('.').next().unwrap_or_default();
@@ -154,7 +175,8 @@ impl Scrubber {
         let real: Vec<String> = real.split_whitespace().filter(|word| !PLAIN.contains(&word.to_lowercase().as_str())).map(String::from).collect();
         let words = [real.join(" "), login.clone(), home.clone(), whole.clone(), host.into(), host.replace('-', "--")]; // LVM writes every - in a name double
         let own = |word: &String| *word == home || *word == login;
-        let telling = words.into_iter().chain(real).filter(|word| word.chars().count() > 2 && (own(word) || !usual(&word.to_lowercase())));
+        let telling =
+            words.into_iter().chain(real).chain(others).filter(|word| word.chars().count() > 2 && (own(word) || !usual(&word.to_lowercase())));
         // also in "samuels-laptop"
         let names = telling.filter_map(|word| Regex::new(&format!("(?i){}(?:['’]?s)?", escape(&word))).ok()).collect();
         Scrubber { home, names }

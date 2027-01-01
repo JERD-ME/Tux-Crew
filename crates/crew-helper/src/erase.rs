@@ -44,11 +44,16 @@ pub fn why(no: &No) -> String {
 
 /// This one, if it is still the one that was chosen and nothing speaks against it.
 pub fn chosen(h: &Helper, name: &str, mark: &str) -> Result<Disk, i32> {
+    chosen_unless(h, name, mark, &|_| false)
+}
+
+/// fine: this doesn't speak against it.
+fn chosen_unless(h: &Helper, name: &str, mark: &str, fine: &dyn Fn(&No) -> bool) -> Result<Disk, i32> {
     let Some(disk) = disk::one(&h.pc, name) else { return h.end(WRONG, "Refused: there is no drive of that name.") };
     match &disk.no {
         _ if disk.mark != mark => h.end(CHANGED, OTHER),
-        Some(no) => h.end(WRONG, format!("Refused: {}.", why(no))),
-        None => Ok(disk),
+        Some(no) if !fine(no) => h.end(WRONG, format!("Refused: {}.", why(no))),
+        _ => Ok(disk),
     }
 }
 
@@ -102,10 +107,15 @@ fn take(h: &Helper, name: &str, number: &str, how: OFlag) -> Result<File, i32> {
 
 /// The one that was chosen, with nothing mounted on it any more and with nobody who uses it. What comes next has to take it by itself.
 pub fn emptied(h: &Helper, name: &str, mark: &str) -> Result<Disk, i32> {
-    let disk = chosen(h, name, mark)?;
+    emptied_unless(h, name, mark, &|_| false)
+}
+
+/// fine: this doesn't speak against it.
+pub fn emptied_unless(h: &Helper, name: &str, mark: &str, fine: &dyn Fn(&No) -> bool) -> Result<Disk, i32> {
+    let disk = chosen_unless(h, name, mark, fine)?;
     unmount(h, &disk.places, &disk.shut)?;
     drop(taken(h, name, &disk.number)?);
-    let disk = chosen(h, name, mark)?;
+    let disk = chosen_unless(h, name, mark, fine)?;
     if disk.places.is_empty() { Ok(disk) } else { h.end(ended::HELD, IN_USE) }
 }
 

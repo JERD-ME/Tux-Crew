@@ -17,11 +17,12 @@ use crate::cleanup::{self, Programs, Stat, blind, shown};
 use crate::copies::{self, Backup, Place};
 use crate::files;
 use crate::keep::{self, stays};
+use crate::launchers;
 use crate::loose::{self, THEIRS};
 use crate::pc::{Emit, Pc, in_folder};
-use crate::saves;
 use crate::step::{self, Fix, ended, job};
 use crate::text::{human, reason};
+use crate::{saves, sealed};
 use crate::{tr, trn};
 
 /// Smaller ones aren't worth the time.
@@ -29,7 +30,7 @@ pub const LEAST: u64 = 1 << 20;
 /// First only the start and the end of a file are compared. Most that differ do so there.
 const ENDS: u64 = 64 * 1024;
 /// Folders in which a program needs each file where it is.
-const GAMES: [&str; 5] = ["steamapps", "drive_c", "compatdata", "Program Files", "Program Files (x86)"];
+const GAMES: [&str; 4] = ["steamapps", "compatdata", "Program Files", "Program Files (x86)"];
 /// Here a copy can share its space with the first one.
 const SHARING: [&str; 4] = ["btrfs", "xfs", "bcachefs", "zfs"];
 
@@ -98,33 +99,45 @@ fn is_theirs(name: &OsStr) -> bool {
 /// Why nothing is looked for in this folder. None: it is.
 pub fn why_not(pc: &Pc, start: &Path) -> Option<String> {
     let inside = start.strip_prefix(&pc.home).or_else(|_| start.strip_prefix(pc.path("/"))).unwrap_or(start);
-    if inside.iter().any(is_theirs) {
+    let real = files::real_path(start);
+    let games = match of_games(pc) {
+        Ok(games) => games,
+        Err(why) => return Some(tr!("It isn't known which files belong to games, so nothing is looked for: {why}", why)),
+    };
+    if inside.iter().any(is_theirs) || games.iter().any(|folder| real.starts_with(folder)) {
         return Some(tr!("This folder belongs to a program, which needs each of its files where it is. Nothing to look for here."));
     }
-    let wanted = match copies::load(pc) {
-        Ok(all) => wanted(pc, &all),
+    let wanted = match copies::load(pc).and_then(|all| Ok((all, sealed::load(pc)?))) {
+        Ok((all, _)) => wanted(pc, &all),
         Err(why) => return Some(tr!("It isn't known which files are copies of your backups, so nothing is looked for: {why}", why)),
     };
-    let start = files::real_path(start);
     wanted
         .iter()
-        .any(|copy| start.starts_with(copy))
+        .any(|copy| real.starts_with(copy))
         .then(|| tr!("This is the copy of a backup. Each file in it is wanted, so nothing is looked for."))
 }
 
-/// The copies that the user's own backups make on this PC, and those of game saves, as real paths.
+/// The copies that the user's own backups make on this PC, the encrypted ones, and those of game saves, as real paths.
 fn wanted(pc: &Pc, all: &[Backup]) -> Vec<PathBuf> {
-    all.iter().flat_map(Backup::copies).chain(saves::place(pc)).map(|path| files::real_path(&path)).collect()
+    let shut = sealed::load(pc).unwrap_or_default();
+    let shut = shut.into_iter().filter_map(|b| if let Place::Folder(to) = b.to { Some(to) } else { None });
+    all.iter().flat_map(Backup::copies).chain(shut).chain(saves::place(pc)).map(|path| files::real_path(&path)).collect()
 }
 
-/// The folders below this one that aren't looked into because of the user's own backups. The place of a backup counts as a whole, unless the user has
+/// Where Lutris and Heroic have games, as real paths.
+fn of_games(pc: &Pc) -> Result<Vec<PathBuf>, String> {
+    Ok(launchers::folders(pc)?.iter().map(|path| files::real_path(path)).collect())
+}
+
+/// The folders below this one that aren't looked into, because of games or the user's own backups. The place of a backup counts as a whole, unless the user has
 /// chosen it, or a folder in it. Then the copies in it still do.
-fn backups(pc: &Pc, start: &Path) -> HashSet<PathBuf> {
-    let all = copies::load(pc).unwrap_or_default(); // when it can't be read, `why_not` has said so
+fn left_out(pc: &Pc, start: &Path) -> HashSet<PathBuf> {
+    // when one of these can't be read, `why_not` has said so
+    let (all, games) = (copies::load(pc).unwrap_or_default(), of_games(pc).unwrap_or_default());
     let places = all.iter().filter_map(|b| if let Place::Folder(to) = &b.to { Some(files::real_path(to)) } else { None });
     let whole = files::real_path(start);
     let here = |path: PathBuf| path.strip_prefix(&whole).ok().map(|rest| start.join(rest));
-    places.chain(wanted(pc, &all)).filter_map(here).collect()
+    places.chain(wanted(pc, &all)).chain(games).filter_map(here).collect()
 }
 
 fn shares(pc: &Pc, start: &Path) -> bool {
@@ -138,7 +151,7 @@ fn by_size(pc: &Pc, start: &Path, tell: &mut dyn FnMut(Now), stop: &dyn Fn() -> 
     let (mut all, mut count): (HashMap<u64, Vec<Copy>>, u64) = (HashMap::new(), 0);
     let Ok(disk) = start.metadata().map(|m| m.dev()) else { return Some((all, 0)) };
     let me = nix::unistd::geteuid().as_raw();
-    let (backups, mut mounted) = (backups(pc, start), cleanup::mounts(pc));
+    let (left_out, mut mounted) = (left_out(pc, start), cleanup::mounts(pc));
     mounted.extend(files::mount_points(pc)); // those elsewhere, too
     // nothing may be moved if the list can't be read, and then the step says so
     let never = keep::guard(pc).unwrap_or_default();
@@ -152,7 +165,7 @@ fn by_size(pc: &Pc, start: &Path, tell: &mut dyn FnMut(Now), stop: &dyn Fn() -> 
             let (Ok(m), Some(name)) = (path.symlink_metadata(), path.file_name()) else { continue };
             if m.is_dir() {
                 // another disk, a snapshot of this one, or a folder that is also there under another name
-                if m.dev() == disk && !mounted.contains(&path) && !is_theirs(name) && !backups.contains(&path) && !never.covers(&path) {
+                if m.dev() == disk && !mounted.contains(&path) && !is_theirs(name) && !left_out.contains(&path) && !never.covers(&path) {
                     todo.push(path);
                 }
                 continue;
@@ -329,7 +342,7 @@ pub fn fix(pc: &Pc, chosen: Vec<Chosen>) -> Option<Fix> {
     let title = trn!("Move {n} duplicate into the Trash", "Move {n} duplicates into the Trash", paths.len());
     let all = Arc::new(chosen);
     let work = job(move |pc, emit| move_all(pc, &all, emit));
-    Some(Fix { record: "tool".into(), group: String::new(), ..Fix::own("duplicates", title, note, work) })
+    Some(Fix { record: "tool".into(), group: String::new(), partly: step::in_part(), ..Fix::own("duplicates", title, note, work) })
 }
 
 #[cfg(test)]
@@ -412,6 +425,15 @@ mod tests {
         };
         copies::put(&home.pc, backup).unwrap();
         assert!(find(&home).all.is_empty());
+        // an encrypted one
+        home.put("Shut/data/one", big(1));
+        assert_eq!(names(&home, &find(&home)).len(), 1);
+        let row = format!(
+            r#"[{{"id": "1", "name": "Shut", "from": ["/x"], "kind": "folder", "folder": {:?}, "skip": [], "no caches": true, "keep": "all"}}]"#,
+            home.path("Shut")
+        );
+        home.put(".config/tux-crew/encrypted-backups.json", row);
+        assert!(find(&home).all.is_empty() && why_not(&home.pc, &home.path("Shut/data")).is_some());
         // and the copies of game saves
         home.put("Saves/one", big(1));
         assert_eq!(names(&home, &find(&home)).len(), 1);
@@ -467,6 +489,25 @@ mod tests {
     }
 
     /// Also when the search starts right at them.
+    #[test]
+    fn games_of_other_programs() {
+        let home = Home::new();
+        launchers::samples::heroic(&home.pc);
+        launchers::samples::lutris(&home.pc);
+        for file in ["Games/Heroic/Quail/data", "Games/Heroic/Saves_Backup/Quail/save", "Games/lake/data", "Downloads/one", "Games/gone/two"] {
+            home.put(file, big(1));
+        }
+        let found = find(&home);
+        assert_eq!(names(&home, &found), [["Downloads/one", "Games/gone/two"]]);
+        for (folder, yes) in [("Games/lake", true), ("Games/Heroic/Saves_Backup", true), ("Games", false), ("Downloads", false)] {
+            assert_eq!(why_not(&home.pc, &home.pc.home.join(folder)).is_some(), yes, "{folder}");
+        }
+        assert!(launchers::folders(&home.pc).unwrap().contains(&home.pc.path("/mnt/games/Quail")));
+        home.put(&format!("{}/pga.db", launchers::samples::LUTRIS), "no database");
+        let why = why_not(&home.pc, &home.pc.home).unwrap();
+        assert!(why.starts_with("It isn't known which files belong to games, so nothing is looked for: The list of games of Lutris"), "{why}");
+    }
+
     #[test]
     fn copies_of_a_backup_are_wanted() {
         let home = Home::new();

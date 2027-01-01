@@ -10,12 +10,12 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::files;
+use crate::files::{self, Hold};
 use crate::names;
 use crate::pc::Pc;
 
 /// Takes a lock that ends when it is dropped, or with the program. None when someone else has it.
-pub fn hold(pc: &Pc, name: &str) -> Option<File> {
+pub fn hold(pc: &Pc, name: &str) -> Option<Hold> {
     files::hold(&names::runtime(pc).join(name))
 }
 

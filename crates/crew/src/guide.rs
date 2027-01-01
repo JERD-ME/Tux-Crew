@@ -5,14 +5,17 @@
 use std::collections::BTreeSet;
 
 use crate::bluetooth::{self, Bluetooth};
+use crate::controllers::{self, Way};
 use crate::looks::{Look, Verdict};
 use crate::pc::Pc;
 use crate::report::Report;
 use crate::step::Mark;
 use crate::system::{Pm, System, own_battery};
 use crate::tasks::{self, Names, Reader};
-use crate::text::human;
-use crate::{checks, clock, codecs, confine, crashes, drivers, energy, live, netcheck, overview, power, sound, startup, tr};
+use crate::text::{date, human};
+use crate::{
+    checks, clock, codecs, confine, crashes, drivers, energy, live, netcheck, overview, power, restore, sleep, sound, startup, tr, trash, trn,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Trouble {
@@ -29,6 +32,9 @@ pub enum Trouble {
     Updates,
     Hot,
     Battery,
+    Deleted,
+    Controller,
+    Sleep,
 }
 
 /// Percent of the whole processor from which on a program is worth a word, and of the memory.
@@ -51,7 +57,10 @@ pub fn troubles(pc: &Pc) -> Vec<Trouble> {
         T::Crashes,
         T::DiskFull,
         T::Updates,
+        T::Deleted,
         T::Graphics,
+        T::Sleep,
+        T::Controller,
         T::Bluetooth,
         T::Hot,
         T::Battery,
@@ -77,10 +86,13 @@ impl Trouble {
             Trouble::DiskFull => tr!("The disk is full"),
             Trouble::Crashes => tr!("A program crashes or doesn't start"),
             Trouble::Videos => tr!("Videos don't play"),
-            Trouble::Graphics => tr!("The screen flickers, or games are slow"),
+            Trouble::Graphics => tr!("The screen flickers or has a low resolution, or games are slow"),
             Trouble::Updates => tr!("Updates don't work"),
             Trouble::Hot => tr!("It gets hot or loud"),
             Trouble::Battery => tr!("The battery doesn't last"),
+            Trouble::Deleted => tr!("Files were deleted by mistake, or are gone"),
+            Trouble::Controller => tr!("A game controller doesn't work"),
+            Trouble::Sleep => tr!("It doesn't sleep, or wakes up by itself"),
         }
     }
 
@@ -132,6 +144,20 @@ impl Trouble {
             ],
             Trouble::Hot => vec![heat(), busy(), profile()],
             Trouble::Battery => vec![busy(), profile(), Look::new(tr!("What keeps it awake"), |pc, _| awake(pc))],
+            Trouble::Deleted => vec![
+                one(tr!("Trash"), |pc, _| Some(in_trash(pc))),
+                one(tr!("Restore points"), |pc, _| earlier(pc)),
+                one(tr!("Backups"), |pc, _| Some(kept(pc))),
+            ],
+            Trouble::Controller => {
+                vec![Look::new(tr!("Game controllers"), |pc, _| pads(pc)), Look::new(tr!("Bluetooth"), |pc, _| radio_for_pads(pc))]
+            }
+            Trouble::Sleep => vec![
+                one(tr!("The last time"), |pc, _| Some(night(pc))),
+                Look::new(tr!("What keeps it awake"), |pc, _| awake(pc)),
+                one(tr!("Jobs that wake it"), |pc, _| Some(alarms(pc))),
+                one(tr!("NVIDIA graphics card"), |pc, _| card(pc)),
+            ],
         };
         (all, Box::new(move |found| verdict(self, found)))
     }
@@ -152,13 +178,40 @@ fn verdict(trouble: Trouble, found: &[Report]) -> Option<Report> {
                 Trouble::Videos if found.iter().all(|r| !r.unknown) => tr!(
                     "The codecs are here. If only one website doesn't play, load it again or try another browser. Films that you pay for often need copy protection (DRM), which Firefox asks about and has a switch for in its settings."
                 ),
+                Trouble::Deleted => {
+                    let next = tr!(
+                        "Look into these first: there, files still have their names. If it is in none of them, save nothing more on that drive, and look for it with “Recover files”."
+                    );
+                    return Some(Report::new(title, Mark::Info, next).go("RECOVER FILES"));
+                }
+                Trouble::Controller => {
+                    let next = tr!(
+                        "See under “Controllers” whether each button and stick answers. If they do and only one game doesn't react, look into the settings of that game, or turn Steam Input on or off for it in Steam."
+                    );
+                    return Some(Report::new(title, Mark::Info, next).go("CONTROLLERS"));
+                }
+                Trouble::Sleep => {
+                    let next = tr!(
+                        "“Sleep” shows what woke the PC and which devices may do it. If it wakes up by itself, keep one after the other from it there."
+                    );
+                    return Some(Report::new(title, Mark::Info, next).go("SLEEP"));
+                }
                 _ => tr!("Nothing here explains it. If you ask in a forum, the help report has what others need to know about your PC."),
             };
             Report::new(title, Mark::Info, next).go("HELP REPORT")
         }
-        [one] => Report::new(title, Mark::Warn, tr!("Most likely: {title}. {summary}", title = one.title, summary = one.summary)),
+        // several of one kind, such as controllers, have the same title
+        [one, more @ ..] if more.iter().all(|r| r.title == one.title) => {
+            Report::new(title, Mark::Warn, tr!("Most likely: {title}. {summary}", title = one.title, summary = one.summary))
+        }
         [first, ..] => {
-            let names = wrong.iter().map(|r| r.title.as_str()).collect::<Vec<_>>().join(", ");
+            let mut names: Vec<&str> = vec![];
+            for one in &wrong {
+                if !names.contains(&one.title.as_str()) {
+                    names.push(&one.title);
+                }
+            }
+            let names = names.join(", ");
             Report::new(
                 title,
                 Mark::Warn,
@@ -315,6 +368,15 @@ fn radio(pc: &Pc) -> Vec<Report> {
     }
 }
 
+/// Bluetooth that is off is no reason when a controller is there already.
+fn radio_for_pads(pc: &Pc) -> Vec<Report> {
+    let mut found = radio(pc);
+    if controllers::read(pc).controllers.iter().any(|one| one.pad.way != Way::Program) {
+        found.iter_mut().filter(|one| one.status == Mark::Warn).for_each(|one| one.status = Mark::Info);
+    }
+    found
+}
+
 fn crashed(pc: &Pc) -> Vec<Report> {
     let (found, about) = crashes::find(pc);
     if found.is_empty() {
@@ -357,14 +419,126 @@ fn time(pc: &Pc) -> Report {
     report.go("DATE & TIME")
 }
 
+/// What was only put into the trash is still there.
+fn in_trash(pc: &Pc) -> Report {
+    let title = tr!("Trash");
+    match trash::count(pc) {
+        0 => Report::new(title, Mark::Ok, tr!("Nothing is in it")),
+        n => Report::new(
+            title,
+            Mark::Info,
+            trn!("{n} thing is in it. Your file manager can put it back", "{n} things are in it. Your file manager can put them back", n),
+        ),
+    }
+}
+
+/// None: this system has no snapshots.
+fn earlier(pc: &Pc) -> Option<Report> {
+    let title = tr!("Restore points");
+    let n = restore::points(pc).len();
+    if n == 0 {
+        return None;
+    }
+    let words =
+        trn!("There is {n}. It has the files of the system, and maybe yours", "There are {n}. They have the files of the system, and maybe yours", n);
+    Some(Report::new(title, Mark::Info, words).go("RESTORE POINTS"))
+}
+
+fn kept(_: &Pc) -> Report {
+    Report::new(tr!("Backups"), Mark::Info, tr!("If you make any, look into the last one")).go("BACKUPS")
+}
+
 fn awake(pc: &Pc) -> Vec<Report> {
     let title = tr!("What keeps it awake");
-    let Some(all) = energy::awake(pc) else { return vec![Report::unknown(title, tr!("Not known")).go("POWER")] };
+    let Some(all) = energy::awake(pc) else { return vec![Report::unknown(title, tr!("Not known")).go("SLEEP")] };
     if all.is_empty() {
-        return vec![Report::new(title, Mark::Ok, tr!("No program has told the system to stay awake")).go("POWER")];
+        return vec![Report::new(title, Mark::Ok, tr!("No program has told the system to stay awake")).go("SLEEP")];
     }
     let names: Vec<String> = all.iter().map(|a| a.who.clone()).collect();
-    vec![Report::new(title, Mark::Info, tr!("These keep it from resting: {names}", names = names.join(", "))).go("POWER")]
+    vec![Report::new(title, Mark::Info, tr!("These keep it from resting: {names}", names = names.join(", "))).go("SLEEP")]
+}
+
+fn pads(pc: &Pc) -> Vec<Report> {
+    let title = tr!("Game controllers");
+    let say = |mark, words: String| Report::new(title.clone(), mark, words).go("CONTROLLERS");
+    let all = controllers::read(pc);
+    let mut found: Vec<Report> = all.idle.iter().map(|one| say(Mark::Warn, tr!("No driver works with this one: {name}", name = one.name))).collect();
+    for one in all.controllers.iter().filter(|one| one.pad.way != Way::Program) {
+        let name = &one.pad.name;
+        found.push(match () {
+            () if !one.usable => say(Mark::Warn, tr!("Your account may not use {name}", name)),
+            () if one.battery.as_ref().is_some_and(controllers::Battery::is_low) => {
+                say(Mark::Warn, tr!("The battery of {name} is almost empty", name))
+            }
+            () if one.raw == Some(false) => say(Mark::Info, tr!("{name} works, but Steam and some games can't use all of it", name)),
+            () => say(Mark::Ok, tr!("{name} is connected and may be used", name)),
+        });
+    }
+    if found.is_empty() {
+        return vec![say(Mark::Info, tr!("None is connected. Connect it with a cable or over Bluetooth, and switch it on"))];
+    }
+    if all.makes == Some(false) {
+        found.push(say(Mark::Info, tr!("Steam Input can't work, because your account may not make virtual controllers")));
+    }
+    found
+}
+
+/// How the last time went that it should sleep.
+fn night(pc: &Pc) -> Report {
+    let title = tr!("The last time");
+    let Some(all) = sleep::slept(pc) else { return Report::unknown(title, tr!("The log of the system can't be read")).go("SLEEP") };
+    let Some(one) = all.first() else {
+        return Report::new(title, Mark::Info, tr!("The PC didn't sleep in the last 30 days")).go("SLEEP");
+    };
+    let last = sleep::last(pc, one);
+    let by = last.woke.first().map(|one| one.name.clone());
+    let (mark, words) = match one.long() {
+        _ if one.failed => (Mark::Warn, tr!("It couldn't fall asleep")),
+        None => (Mark::Warn, tr!("It didn't come back from sleep, or its power was cut")),
+        Some(long) if long < sleep::SHORT => {
+            let time = live::minutes(long);
+            (
+                Mark::Warn,
+                by.map_or_else(
+                    || tr!("It was awake again after {time}", time),
+                    |name| tr!("It was awake again after {time}, woken by {name}", time, name),
+                ),
+            )
+        }
+        Some(long) => {
+            let time = live::minutes(long);
+            (Mark::Ok, by.map_or_else(|| tr!("It slept for {time}", time), |name| tr!("It slept for {time} and was woken by {name}", time, name)))
+        }
+    };
+    Report::new(title, mark, words).details(last.errors.join("\n")).go("SLEEP")
+}
+
+fn alarms(pc: &Pc) -> Report {
+    let title = tr!("Jobs that wake it");
+    let (all, clock) = sleep::alarms(pc);
+    let Some(all) = all else { return Report::unknown(title, tr!("Not known")).go("SLEEP") };
+    if let Some(at) = clock.filter(|_| all.is_empty()) {
+        let time = date(at, "%Y-%m-%d %H:%M");
+        return Report::new(title, Mark::Info, tr!("A program has set the clock of the mainboard, which wakes it at {time}", time)).go("SLEEP");
+    }
+    if all.is_empty() {
+        return Report::new(title, Mark::Ok, tr!("No job of the system is set to wake it")).go("SLEEP");
+    }
+    let names: Vec<&str> = all.iter().map(|one| one.unit.as_str()).collect();
+    Report::new(title, Mark::Info, tr!("These may wake it at a set time: {names}", names = names.join(", "))).go("TIMERS")
+}
+
+fn card(pc: &Pc) -> Option<Report> {
+    let title = tr!("NVIDIA graphics card");
+    Some(match sleep::graphics(pc)? {
+        sleep::Graphics::Ready => Report::new(title, Mark::Ok, tr!("Ready for sleep")).go("SLEEP"),
+        sleep::Graphics::ServicesOff(_) => Report::new(
+            title,
+            Mark::Warn,
+            tr!("The services that put the graphics card to sleep are off, so the PC may not fall asleep, or wake up with a black screen"),
+        )
+        .go("SLEEP"),
+    })
 }
 
 #[cfg(test)]
@@ -377,7 +551,7 @@ mod tests {
         let pc = Pc::pretend(top.path());
         (top, pc)
     }
-    const ALL: [Trouble; 13] = {
+    const ALL: [Trouble; 16] = {
         use Trouble as T;
         [
             T::Slow,
@@ -393,6 +567,9 @@ mod tests {
             T::Updates,
             T::Hot,
             T::Battery,
+            T::Deleted,
+            T::Controller,
+            T::Sleep,
         ]
     };
 
@@ -400,7 +577,7 @@ mod tests {
     fn only_troubles_that_this_pc_can_have() {
         let (_top, pc) = pc();
         let here = troubles(&pc);
-        assert!(!here.contains(&Trouble::Battery) && !here.contains(&Trouble::Bluetooth) && here.len() == 11);
+        assert!(!here.contains(&Trouble::Battery) && !here.contains(&Trouble::Bluetooth) && here.len() == 14);
         pc.put("/sys/class/power_supply/BAT0/type", "Battery\n");
         pc.put("/sys/class/power_supply/BAT0/present", "1\n");
         assert!(troubles(&pc).contains(&Trouble::Battery));
@@ -453,6 +630,38 @@ mod tests {
             time(&pc.clone().answers(move |cmd| (cmd[0] == "timedatectl").then(|| (0, said.clone())))).status
         };
         assert_eq!((say("yes"), say("no")), (Mark::Ok, Mark::Warn));
+    }
+
+    #[test]
+    fn controllers_and_sleep() {
+        let (_top, pc) = pc();
+        assert_eq!((pads(&pc).len(), pads(&pc)[0].status), (1, Mark::Info));
+        pc.put("/proc/bus/input/devices", controllers::made_up::DEVICES);
+        assert!(pads(&pc).iter().any(|r| r.status == Mark::Warn && r.summary.starts_with("Your account may not use ")), "{:?}", pads(&pc));
+        // two with something wrong are two lines, and the sum of it all has their title once
+        let two = ["One", "Two"].map(|name| Report::new(tr!("Game controllers"), Mark::Warn, format!("Not {name}")));
+        let sum = verdict(Trouble::Controller, &two).unwrap();
+        assert_eq!(sum.summary, "Most likely: Game controllers. Not One");
+        let three = [two[0].clone(), two[1].clone(), Report::new(tr!("Bluetooth"), Mark::Warn, "Off")];
+        let sum = verdict(Trouble::Controller, &three).unwrap();
+        assert!(sum.summary.starts_with("Several things can cause it: Game controllers, Bluetooth."), "{}", sum.summary);
+        assert!(night(&pc).unknown && card(&pc).is_none());
+        let row = |id: &str, at: u32, more: &str| {
+            format!(r#"{{"MESSAGE_ID":"{id}","_SOURCE_REALTIME_TIMESTAMP":"{at}000000","__MONOTONIC_TIMESTAMP":"{at}000","_BOOT_ID":"b"{more}}}"#)
+        };
+        let (before, after) = ("6bbd95ee977941e497c48be27c254128", "8811e6df2a8e40f58a94cea26f8ebf14");
+        let say = |rows: Vec<String>| night(&pc.clone().programs(&[("journalctl", 0, &rows.join("\n"))]));
+        let fine = say(vec![row(before, 100, ""), row(after, 4000, "")]);
+        assert_eq!((fine.status, &fine.summary[..]), (Mark::Ok, "It slept for 1 h 5 min"));
+        let short = say(vec![row(before, 100, ""), row(after, 104, "")]);
+        assert_eq!((short.status, &short.summary[..]), (Mark::Warn, "It was awake again after 4 s"));
+        assert_eq!(say(vec![row(before, 100, "")]).status, Mark::Warn);
+        assert_eq!(say(vec![row(before, 100, ""), row(after, 101, r#","PRIORITY":"3""#)]).summary, "It couldn't fall asleep");
+        assert_eq!(alarms(&pc).status, Mark::Ok);
+        pc.put("/sys/class/rtc/rtc0/wakealarm", "99999999999\n");
+        assert!(alarms(&pc).summary.starts_with("A program has set the clock of the mainboard"), "{:?}", alarms(&pc));
+        pc.put("/run/systemd/system/x", "");
+        assert!(alarms(&pc.clone().programs(&[("systemctl", 1, "")])).unknown);
     }
 
     #[test]

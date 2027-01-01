@@ -24,6 +24,7 @@ use crate::kit::{self, Edge, button};
 use crate::look::worn;
 use crate::output::Part;
 use crate::pages::{Page, Pages, around, head, nothing_fits, rescan};
+use crate::picker::Wanted;
 use crate::run::{self, Question};
 use crate::search;
 use crate::table::{Cell, Column, Line, Table};
@@ -64,6 +65,10 @@ pub trait Tool: Default + 'static {
     }
     /// What "Rescan" does, where it is more than reading the list again.
     fn again(&self) -> Option<Self::Act> {
+        None
+    }
+    /// Where its program can be had, for a button while it isn't there.
+    fn website(&self) -> Option<&'static str> {
         None
     }
     /// What the last step did can only be seen with the rest, so the admin helper is asked for that, too.
@@ -290,6 +295,11 @@ pub fn by_commands(id: &str, title: impl Into<String>, note: impl Into<Part>, co
     Fix { root: false, job: Some(work), stop: Some(stop), record: String::new(), ..by_admin(id, title, note) }
 }
 
+/// What a page says before the password was given.
+pub fn closed() -> String {
+    tr!("More can only be read with your password.")
+}
+
 /// How to get a tool, in the words of this system's package manager. names: the package. `Pm::None` is for all that aren't named.
 pub fn install_hint(pm: Pm, names: &[(Pm, &str)]) -> String {
     let of = |pm| names.iter().find(|(one, _)| *one == pm).map(|(_, name)| *name);
@@ -308,6 +318,8 @@ pub fn install_hint(pm: Pm, names: &[(Pm, &str)]) -> String {
 enum Kind {
     Text(String),
     Secret(String),
+    /// Paths of files, one on each line.
+    Files(String),
     /// Names, each with what it stands for, and which one is chosen.
     Choice(Vec<(String, String)>, usize),
     Tick(bool),
@@ -340,6 +352,10 @@ impl Field {
     pub fn secret(id: impl Into<Name>, title: String) -> Field {
         Field::new(id, title, Kind::Secret(String::new()))
     }
+    /// Files that can be chosen one after the other, or written down. They are gone when the fields are closed, like a password.
+    pub fn files(id: impl Into<Name>, title: String) -> Field {
+        Field { rows: 2, long: true, ..Field::new(id, title, Kind::Files(String::new())) }
+    }
     /// names: what is shown, and what it stands for.
     pub fn choice(id: impl Into<Name>, title: String, names: Vec<(String, String)>) -> Field {
         Field::new(id, title, Kind::Choice(names, 0))
@@ -353,7 +369,7 @@ impl Field {
     }
     pub fn value(mut self, value: &str) -> Field {
         match &mut self.kind {
-            Kind::Text(text) | Kind::Secret(text) => *text = value.into(),
+            Kind::Text(text) | Kind::Secret(text) | Kind::Files(text) => *text = value.into(),
             Kind::Choice(names, at) => *at = names.iter().position(|(_, one)| one == value).unwrap_or(0),
             Kind::Tick(on) => *on = !value.is_empty(),
         }
@@ -390,11 +406,13 @@ pub struct Form {
     fields: Vec<Field>,
     /// Why it isn't right yet.
     why: String,
+    /// The field that one more file is wanted for.
+    adds: Option<Name>,
 }
 impl Form {
     /// ok: the words of its button.
     pub fn new(title: String, ok: String, fields: Vec<Field>) -> Form {
-        Form { title, note: String::new(), ok, fields, why: String::new() }
+        Form { title, note: String::new(), ok, fields, why: String::new(), adds: None }
     }
     pub fn note(mut self, note: impl Into<String>) -> Form {
         self.note = note.into();
@@ -422,6 +440,21 @@ impl Form {
             _ => Secret::default(),
         }
     }
+    pub fn files(&self, id: &str) -> Vec<String> {
+        match self.field(id) {
+            Some(Kind::Files(text)) => text.lines().filter(|line| !line.trim().is_empty()).map(String::from).collect(),
+            _ => vec![],
+        }
+    }
+    fn add(&mut self, id: &str, file: &str) {
+        if let Some(Kind::Files(text)) = self.fields.iter_mut().find(|f| f.id == id).map(|f| &mut f.kind) {
+            *text = text.lines().filter(|line| !line.trim().is_empty() && *line != file).chain([file]).collect::<Vec<_>>().join("\n");
+        }
+    }
+    /// Does it ask for this?
+    pub fn asks(&self, id: &str) -> bool {
+        self.field(id).is_some()
+    }
     pub fn ticked(&self, id: &str) -> bool {
         matches!(self.field(id), Some(Kind::Tick(true)))
     }
@@ -447,7 +480,8 @@ impl Form {
                 let mut first = fresh;
                 for (field, _) in self.fields.iter_mut().zip(hidden).filter(|(_, hidden)| !hidden) {
                     let id = field.place();
-                    if field.below {
+                    let begun = |ui: &Ui| ui.cursor().left() > ui.max_rect().left() + 1.0;
+                    if field.below && begun(ui) {
                         ui.end_row();
                     }
                     let mut title = (!matches!(field.kind, Kind::Tick(_))).then(|| format!("{}:", field.title));
@@ -458,7 +492,7 @@ impl Form {
                         _ => 170.0,
                     });
                     if let Some(above) = title.take_if(|title| kit::wide(ui, title) + look.px(6.0) + wanted > ui.max_rect().width()) {
-                        if ui.cursor().left() > ui.max_rect().left() + 1.0 {
+                        if begun(ui) {
                             ui.end_row();
                         }
                         kit::text(ui, above);
@@ -474,6 +508,16 @@ impl Form {
                             Kind::Text(text) if field.rows > 0 => {
                                 let room = |ui: &mut Ui| kit::pad(ui, &field.title, text, &field.hint, field.rows);
                                 Some(ui.allocate_ui(egui::vec2(wide, 0.0), room).inner)
+                            }
+                            Kind::Files(text) => {
+                                ui.vertical(|ui| {
+                                    ui.set_width(wide);
+                                    kit::pad_of(ui, id, &field.title, text, &field.hint, field.rows);
+                                    if button(&tr!("Add a file…")).name(&tr!("Add a file: {name}", name = field.title)).small().show(ui).clicked() {
+                                        self.adds = Some(field.id.clone());
+                                    }
+                                });
+                                None
                             }
                             Kind::Text(text) => Some(kit::named_entry(ui, id, text, &field.title, &field.hint, wide)),
                             Kind::Secret(text) => Some(kit::secret(ui, id, text, &field.title, &field.hint, wide)),
@@ -513,9 +557,12 @@ impl Form {
     /// Nobody finds a password here later.
     fn wipe(&mut self, bridge: &Bridge) {
         for field in &mut self.fields {
-            if let Kind::Secret(text) = &mut field.kind {
-                text.clear();
-                kit::forget(bridge.hand.ctx(), field.place());
+            match &mut field.kind {
+                Kind::Secret(text) | Kind::Files(text) => {
+                    text.clear();
+                    kit::forget(bridge.hand.ctx(), field.place());
+                }
+                _ => {}
             }
         }
     }
@@ -840,6 +887,8 @@ impl<T: Tool> ListPage<T> {
             Ok(found) => {
                 (self.note, self.can, self.whole, self.missing) = (found.note, found.can, found.whole, found.missing);
                 self.list.fill(found.things);
+                // nobody asked for that, and somebody may be reading further down
+                self.list.reveal &= self.since.is_some();
                 self.tool.took(found.seen);
                 if let Some(missing) = &self.missing {
                     let how = Some(&missing.how).filter(|how| !how.is_empty()).map(|how| format!("\n    {how}")).unwrap_or_default();
@@ -870,7 +919,8 @@ impl<T: Tool> ListPage<T> {
                 let page = T::page(&mut app.pages);
                 match result {
                     Ok(lines) => page.secret = Some((action, Arc::new(lines))),
-                    Err(why) => page.said = why,
+                    // what was read before is old by now
+                    Err(why) => (page.secret, page.said) = (None, why),
                 }
                 page.reload(&mut app.bridge);
             },
@@ -929,6 +979,14 @@ impl<T: Tool> ListPage<T> {
         self.form = Some(Open { form, act, key: String::new(), item: None, fresh: true });
     }
 
+    /// The same for a button of a line.
+    pub fn fill_for(&mut self, bridge: &Bridge, act: T::Act, form: Form, (key, item): (&str, T::Item)) {
+        self.fill(bridge, act, form);
+        if let Some(open) = &mut self.form {
+            (open.key, open.item) = (key.into(), Some(item));
+        }
+    }
+
     fn pressed(&mut self, bridge: &mut Bridge, what: Pressed<T::Act>) {
         self.said.clear();
         let (act, of_line) = match what {
@@ -951,6 +1009,12 @@ impl<T: Tool> ListPage<T> {
             }
             next => self.go(bridge, next),
         }
+    }
+
+    /// What was filled in has been used.
+    pub fn close(&mut self, bridge: &Bridge) {
+        self.shut(bridge);
+        self.draft = None;
     }
 
     fn filled(&mut self, bridge: &mut Bridge) {
@@ -1124,7 +1188,7 @@ impl<T: Tool> Page for ListPage<T> {
         // the list keeps some lines in a low window
         let most = ((ui.available_height() - look.px(230.0)) / look.line).clamp(2.0, TALLEST) as usize;
         let (mut anew, mut end, mut pressed, mut other) = (false, None, None, false);
-        let mut again = false;
+        let (mut again, mut web, mut adds) = (false, None, None);
         // while a step runs, the admin helper can't be asked, and its old answer would look like a new one
         let may_look = !self.reading && (bridge.free() || self.secret.is_none());
         let calm = !bridge.prompt.is_open();
@@ -1145,11 +1209,17 @@ impl<T: Tool> Page for ListPage<T> {
                 again = head(ui, may_look, &rescan(), &lead);
                 kit::text(ui, &missing.what);
                 kit::text(ui, &missing.how);
+                if let Some(link) = page.tool.website() {
+                    web = button(&tr!("Open its website")).show(ui).clicked().then_some(link);
+                }
             } else if !lead.is_empty() {
                 again = head(ui, may_look, &rescan(), &lead);
             }
             if let Some(open) = page.form.as_mut().filter(|_| !hunting) {
                 end = open.form.show(ui, calm && !page.making, std::mem::take(&mut open.fresh));
+            }
+            if let Some(id) = page.form.as_mut().and_then(|open| open.form.adds.take()) {
+                adds = Some(id);
             }
             if page.missing.is_some() {
                 return;
@@ -1187,9 +1257,26 @@ impl<T: Tool> Page for ListPage<T> {
         if other {
             page.said.clear();
         }
+        if let Some(link) = web {
+            bridge.open(link);
+        }
+        if let Some(id) = adds {
+            let home = bridge.pc.home.clone();
+            bridge.pick(&tr!("Choose a file"), Wanted::File(&[]), &home, move |app, path| {
+                if let Some(open) = &mut T::page(&mut app.pages).form {
+                    match path.to_str().filter(|path| !path.contains(char::is_control)) {
+                        Some(path) => open.form.add(&id, path),
+                        // it would be another file in the field
+                        None => open
+                            .form
+                            .wrong(tr!("The name {name} has letters that can't be passed on.", name = crate::picker::plain(&path.to_string_lossy()))),
+                    }
+                }
+            });
+        }
         match end {
             Some(true) => page.filled(bridge),
-            Some(false) => page.shut(bridge),
+            Some(false) => page.close(bridge),
             None => {}
         }
         if anew {

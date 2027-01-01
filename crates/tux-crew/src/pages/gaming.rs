@@ -18,6 +18,7 @@ use crew::text::{human, printable};
 use crew::{tr, trn};
 use egui::{Color32, Id, Ui};
 
+use super::launchers::{self, Others};
 use super::{Page, nothing_fits, rescan, sections};
 use crate::appicons::AppIcons;
 use crate::bridge::{Bridge, How as Doing, Work};
@@ -95,6 +96,8 @@ pub struct Gaming {
     enough: Stopper,
     /// Why there are none.
     unheard: String,
+    /// The games of Lutris, Heroic and Bottles.
+    pub others: Others,
 }
 
 struct New {
@@ -126,6 +129,9 @@ struct Found {
 #[derive(Clone, Copy, PartialEq)]
 enum Act {
     Look,
+    /// The games of this program: 0 is Steam, then come the others.
+    Of(usize),
+    Other(launchers::Act),
     Place(usize),
     Account(usize),
     Tool(usize),
@@ -255,6 +261,8 @@ fn gamescope_form(scope: &Scope, games: &[&Title], pm: Pm) -> Form {
     )];
     if scope.state == State::Here && !scope.add_on.is_empty() {
         note.push(tr!("With Steam as a Flatpak, that only works together with compatibility tools from Flathub, say those who make its add-on."));
+    }
+    if scope.state == State::Here && scope.unsure() {
         note.push(tr!("The app can't ask that gamescope which options it knows."));
     }
     note.extend(absent);
@@ -337,6 +345,7 @@ impl Gaming {
     }
 
     pub fn look(&mut self, bridge: &mut Bridge) {
+        self.others.look(bridge);
         if self.looking {
             self.once_more = true;
             return;
@@ -503,34 +512,40 @@ impl Gaming {
     }
 
     fn top(&mut self, ui: &mut Ui, free: bool, shown: bool) -> Option<Act> {
-        let look = worn(ui);
+        let (look, other) = (worn(ui), self.others.at(self.shelf.is_some()));
         let mut act = None;
         kit::flow(ui, |ui| {
             if button(&rescan()).show_if(ui, free).clicked() {
                 act = Some(Act::Look);
             }
-            if let Some(shelf) = &self.shelf {
-                let mut pick = |ui: &mut Ui, title: String, names: Vec<String>, now: usize, make: fn(usize) -> Act| {
-                    if names.len() < 2 {
-                        return;
+            let mut pick = |ui: &mut Ui, title: String, names: Vec<String>, now: usize, make: fn(usize) -> Act| {
+                if names.len() < 2 {
+                    return;
+                }
+                kit::together(ui, ("which", &title), |ui| {
+                    kit::text(ui, format!("{title}:"));
+                    let mut at = now;
+                    if kit::choice_if(ui, free, &title, &mut at, &names) {
+                        act = Some(make(at));
                     }
-                    kit::together(ui, ("which", &title), |ui| {
-                        kit::text(ui, format!("{title}:"));
-                        let mut at = now;
-                        if kit::choice_if(ui, free, &title, &mut at, &names) {
-                            act = Some(make(at));
-                        }
-                    });
-                };
+                });
+            };
+            let names = std::iter::once("Steam".into()).chain(self.others.places.iter().map(|place| place.name())).collect();
+            pick(ui, tr!("Games of"), names, other.map_or(0, |at| at + 1), Act::Of);
+            if let Some(shelf) = self.shelf.as_ref().filter(|_| other.is_none()) {
                 let now = shelf.places.iter().position(|place| *place == shelf.place).unwrap_or(0);
                 pick(ui, tr!("Installed as"), shelf.place_names.clone(), now, Act::Place);
                 let now = shelf.accounts.iter().position(|one| Some(one.number) == shelf.account).unwrap_or(0);
                 pick(ui, tr!("Account"), shelf.accounts.iter().map(|one| one.name.clone()).collect(), now, Act::Account);
             }
-            if self.shelf.is_some() {
+            if if other.is_some() { self.others.has_games() } else { self.shelf.is_some() } {
                 kit::entry(ui, Id::unique("games to find"), &mut self.filter, &tr!("Find a game"), look.px(240.0));
             }
         });
+        if other.is_some() {
+            kit::dim(ui, self.others.status());
+            return act.or(self.fetching(ui, free));
+        }
         kit::dim(ui, self.status());
         let act = act.or(self.about_ratings(ui, shown)).or(self.fetching(ui, free));
         let Some(shelf) = &self.shelf else { return act };
@@ -552,7 +567,10 @@ impl Gaming {
     fn target(&self) -> Option<(usize, &Home, Option<&String>)> {
         let homes = &self.shop.0.get(self.tool)?.homes;
         let chosen = self.home.as_ref().and_then(|folder| homes.iter().position(|(home, _)| home.folder == *folder));
-        let own = || self.shelf.as_ref().and_then(|shelf| homes.iter().position(|(home, _)| home.steam.as_ref() == Some(&shelf.place)));
+        let own = || match self.others.place(self.shelf.is_some()) {
+            Some(place) => homes.iter().position(|(home, _)| home.user == place.user && home.boxed == place.boxed),
+            None => self.shelf.as_ref().and_then(|shelf| homes.iter().position(|(home, _)| home.steam.as_ref() == Some(&shelf.place))),
+        };
         let at = chosen.or_else(own).unwrap_or(0);
         homes.get(at).map(|(home, there)| (at, home, there.as_ref()))
     }
@@ -700,6 +718,12 @@ impl Gaming {
                 self.age = ratings::HOUR;
                 return self.look(bridge);
             }
+            Act::Of(at) => {
+                (self.home, self.form) = (None, None);
+                self.text.clear();
+                return self.others.choose(bridge, at.checked_sub(1));
+            }
+            Act::Other(act) => return self.others.act(bridge, act, &self.filter),
             Act::Tool(at) => {
                 self.tool = at;
                 return self.text.clear();
@@ -767,7 +791,7 @@ impl Gaming {
                     });
                 }
             }
-            Act::Look | Act::Tool(_) | Act::For(_) | Act::Fetch | Act::Web | Act::Page(_) | Act::Ratings(_) => {}
+            Act::Look | Act::Of(_) | Act::Other(_) | Act::Tool(_) | Act::For(_) | Act::Fetch | Act::Web | Act::Page(_) | Act::Ratings(_) => {}
             Act::Undo => {
                 if let Some(plan) = self.last.clone() {
                     self.form = None;
@@ -865,6 +889,38 @@ impl Gaming {
     }
 }
 
+impl Gaming {
+    fn show_others(&mut self, ui: &mut Ui, bridge: &mut Bridge, free: bool) {
+        let (mut above, mut below, mut done) = (None, None, None);
+        let listed = self.others.has_games();
+        let this = std::cell::RefCell::new(&mut *self);
+        let mut low = |ui: &mut Ui| {
+            let page = this.borrow();
+            below = page.others.low(ui, free, &page.filter);
+        };
+        sections(
+            ui,
+            "gaming",
+            |ui| {
+                let mut page = this.borrow_mut();
+                above = page.top(ui, free, false);
+                done = page.others.form(ui, free);
+            },
+            if listed { Some(&mut low) } else { None },
+            |ui| {
+                let page = &mut **this.borrow_mut();
+                page.others.list(ui, bridge, &page.filter);
+            },
+        );
+        if let Some(done) = done {
+            self.others.filled(bridge, done);
+        }
+        if let Some(act) = above.or(below.map(Act::Other)) {
+            self.act(bridge, act);
+        }
+    }
+}
+
 /// What there is to do for a tool.
 enum Next {
     Install(Box<Fix>),
@@ -874,8 +930,11 @@ enum Next {
 
 impl Page for Gaming {
     fn show(&mut self, ui: &mut Ui, bridge: &mut Bridge) {
-        let free = bridge.free() && !self.looking;
+        let free = bridge.free() && !self.looking && !self.others.looking();
         let look = worn(ui);
+        if self.others.at(self.shelf.is_some()).is_some() && self.looked {
+            return self.show_others(ui, bridge, free);
+        }
         if let Some(shelf) = &self.shelf {
             let names = shelf.games.iter().map(|game| game.icon.as_str());
             self.icons.read(ui.ctx(), bridge, look.px(ICON), names, |app| &mut app.pages.gaming.icons);

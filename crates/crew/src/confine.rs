@@ -4,8 +4,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::time::UNIX_EPOCH;
 
-use crew_base::confine::{ARMOR, CONFIG, ENFORCE, NAMESPACES, OURS, SILENT, SWITCHES, journal};
+use crew_base::confine::{ARMOR, CONFIG, ENFORCE, NAMESPACES, OURS, RULES, SILENT, SWITCHES, is_cut, journal};
 pub use crew_base::confine::{MAY_SWITCH, may_loosen};
 
 use crate::base64;
@@ -372,11 +373,25 @@ fn read_since(lines: &[impl AsRef<str>], since: f64) -> Vec<Block> {
 }
 
 /// As much as this account may see. None: the log didn't answer.
-pub fn blocks(pc: &Pc) -> Option<Vec<Block>> {
+pub fn blocks(pc: &Pc) -> Option<Blocked> {
     let said = pc.ask(60.0, &[], journal());
     // it can end with 1 when nothing fits
     let answered = said.code == 0 || said.code == 1 && said.out.trim().is_empty() && said.errors.trim().is_empty();
-    answered.then(|| read(&said.out.lines().collect::<Vec<_>>()))
+    let lines: Vec<&str> = said.out.lines().collect();
+    answered.then(|| Blocked { all: read(&lines), cut: is_cut(lines.len()) })
+}
+
+/// What was blocked in the last week.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Blocked {
+    pub all: Vec<Block>,
+    /// There was more than is read, so the oldest are missing.
+    pub cut: bool,
+}
+
+/// With the sentence about that, if it is so.
+pub fn older_are_missing() -> String {
+    tr!("The log has more than is read here, so older ones are missing.")
 }
 
 /// On some systems auditd keeps what SELinux blocks to itself, in a file that only root can read, and the journal knows nothing of it.
@@ -556,7 +571,9 @@ pub fn wrong_label(pc: &Pc, path: &str) -> Option<(String, String)> {
 pub fn cures(pc: &Pc, state: &State, blocks: &[Block]) -> Vec<Option<Cure>> {
     let mut compared: BTreeMap<&str, Option<(String, String)>> = BTreeMap::new();
     let cure = |block| match state.kind {
-        Kind::AppArmor => (state.namespaces && block_is_namespace(block)).then(|| Cure::Program(whole_program(pc, &block.file))),
+        Kind::AppArmor => {
+            (state.namespaces && block_is_namespace(block) && !has_helped(pc, block)).then(|| Cure::Program(whole_program(pc, &block.file)))
+        }
         Kind::SeLinux => {
             let path = &block.on[..];
             if path.starts_with('/') && !path.starts_with("/proc/") && !path.starts_with("/sys/") {
@@ -577,6 +594,28 @@ fn block_is_namespace(block: &Block) -> bool {
     block.wants.first() == Some(&Want::Namespace)
 }
 
+/// Was an exception made for this program since then? The log keeps what was before that for a week.
+fn has_helped(pc: &Pc, block: &Block) -> bool {
+    if !block_is_namespace(block) {
+        return false;
+    }
+    let plain = |name: &str| name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_lowercase();
+    pc.list(RULES).iter().filter(|file| file.file_name().is_some_and(|name| name.to_string_lossy().starts_with(OURS))).any(|file| {
+        let made = file.metadata().and_then(|about| about.modified()).ok().and_then(|at| at.duration_since(UNIX_EPOCH).ok());
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        let Some(program) = program_in(&text) else { return false };
+        // what is inside of an AppImage has another path, and mostly the same name
+        let name = plain(program.rsplit('/').next().unwrap_or_default());
+        let fits = block.file == program || whole_program(pc, &block.file).is_empty() && name.starts_with(&plain(&block.program));
+        fits && made.is_some_and(|made| made.as_secs_f64() >= block.last)
+    })
+}
+
+/// The program in a file with rules that this app has made.
+fn program_in(text: &str) -> Option<&str> {
+    text.lines().find(|line| line.starts_with("profile "))?.split('"').nth(1)
+}
+
 /// "" for what is inside of an AppImage: it lies in another place each time, and the exception has to be for the file itself.
 fn whole_program(pc: &Pc, file: &str) -> String {
     let lasts = !file.is_empty() && !file.contains("/.mount_") && !file.starts_with("/tmp/") && pc.exists(file);
@@ -591,6 +630,8 @@ fn whole_program(pc: &Pc, file: &str) -> String {
 pub struct Profile {
     pub name: String,
     pub logs: bool,
+    /// Not the ones that are only there to let a program do something.
+    pub blocks: bool,
     /// Its file. "": another program looks after it, such as Snap.
     pub file: String,
     /// It was made in this app, for one program.
@@ -612,7 +653,7 @@ pub struct Rest {
 }
 
 /// None: the log didn't answer.
-pub fn from_admin(lines: &[String], now: f64) -> (Option<Vec<Block>>, Rest) {
+pub fn from_admin(lines: &[String], now: f64) -> (Option<Blocked>, Rest) {
     let mut parts: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut part = "";
     for line in lines {
@@ -625,7 +666,8 @@ pub fn from_admin(lines: &[String], now: f64) -> (Option<Vec<Block>>, Rest) {
     let profile = |line: &str| {
         let cells: Vec<&str> = line.splitn(4, '\t').collect();
         let [mode, file, how, name] = cells[..] else { return None };
-        Some(Profile { name: name.into(), logs: mode == "complain", file: file.into(), ours: how == "ours", loose: how == "loose" })
+        let blocks = ["enforce", "kill"].contains(&mode);
+        Some(Profile { name: name.into(), logs: mode == "complain", blocks, file: file.into(), ours: how == "ours", loose: how == "loose" })
     };
     let switch = |line: &str| {
         let (name, rest) = line.split_once('(')?;
@@ -639,8 +681,8 @@ pub fn from_admin(lines: &[String], now: f64) -> (Option<Vec<Block>>, Rest) {
     };
     let log = get("log");
     let silent = log.contains(&SILENT);
-    let blocks = read_since(&log, now - WEEK);
-    ((!silent || !blocks.is_empty()).then_some(blocks), rest)
+    let blocks = Blocked { all: read_since(&log, now - WEEK), cut: lines.iter().any(|line| line == "@@ cut") };
+    ((!silent || !blocks.all.is_empty()).then_some(blocks), rest)
 }
 
 /// Can everything be seen without a password?
@@ -668,8 +710,8 @@ pub fn program_of(pc: &Pc, profile: &Profile) -> Option<String> {
     if !profile.ours || !profile.file.starts_with(OURS) {
         return None;
     }
-    let text = pc.read(format!("{}/{}", crew_base::confine::RULES, profile.file))?;
-    Some(text.lines().find(|line| line.starts_with("profile "))?.split('"').nth(1)?.to_string())
+    let text = pc.read(format!("{}/{}", RULES, profile.file))?;
+    program_in(&text).map(String::from)
 }
 
 // ---------- for other pages ----------
@@ -682,10 +724,10 @@ pub fn blocked(pc: &Pc) -> Option<Report> {
         let words = tr!("{name} is on. What it blocked can only be read with your password", name = state.kind.name());
         return Some(Report::unknown(title, words).go(PART));
     }
-    let Some(all) = blocks(pc) else {
+    let Some(Blocked { all, cut }) = blocks(pc) else {
         return Some(Report::unknown(title, tr!("Not checked: the system log didn't answer")).go(PART));
     };
-    let all: Vec<Block> = all.into_iter().filter(|b| !b.logged).collect();
+    let all: Vec<Block> = all.into_iter().filter(|b| !b.logged && !has_helped(pc, b)).collect();
     if all.is_empty() && kept_apart(pc) {
         let words = tr!("{name} is on. What it blocked can only be read with your password", name = state.kind.name());
         return Some(Report::unknown(title, words).go(PART));
@@ -700,7 +742,7 @@ pub fn blocked(pc: &Pc) -> Option<Report> {
         });
         names.into_iter().take(6).collect::<Vec<_>>().join(", ")
     };
-    let details = all.iter().take(20).map(Block::sentence).collect::<Vec<_>>().join("\n");
+    let details = all.iter().take(20).map(Block::sentence).chain(cut.then(older_are_missing)).collect::<Vec<_>>().join("\n");
     let report = match () {
         () if !hard.is_empty() => {
             let words = tr!(
@@ -767,11 +809,15 @@ mod tests {
     fn no_answer_is_not_nothing_blocked() {
         let (_top, pc) = pc();
         pc.put(ARMOR, "Y\n");
-        let with = |code: i32, out: &'static str| pc.clone().answers(move |_| Some((code, out.into())));
-        assert_eq!(blocks(&with(0, "")), Some(vec![]));
-        assert_eq!(blocks(&with(1, "")), Some(vec![])); // nothing fits
+        let with = |code: i32, out: &str| {
+            let out = out.to_string();
+            pc.clone().answers(move |_| Some((code, out.clone())))
+        };
+        assert_eq!(blocks(&with(0, "")), Some(Blocked::default()));
+        assert_eq!(blocks(&with(1, "")), Some(Blocked::default())); // nothing fits
         assert_eq!(blocks(&with(124, HEAP)), None); // broken off
-        assert_eq!(blocks(&with(0, HEAP)).map(|all| all.len()), Some(1));
+        assert_eq!(blocks(&with(0, HEAP)).map(|found| (found.all.len(), found.cut)), Some((1, false)));
+        assert!(blocks(&with(0, &"x\n".repeat(4000))).unwrap().cut);
         pc.put("/var/log/journal/abc/system.journal", "");
         let known = |code: i32| blocked(&with(code, "")).map(|report| !report.unknown);
         assert_eq!((known(0), known(124)), (Some(true), Some(false)));
@@ -835,6 +881,12 @@ nothing";
         let state = state(&pc).unwrap();
         assert_eq!(cures(&pc, &state, &found), [Some(Cure::Program(String::new())), Some(Cure::Program("/opt/notes/notes".into()))]);
         assert_eq!(cures(&pc, &State { namespaces: false, ..state }, &found), [None, None]);
+        // an exception that was made later, and one for an app that has another name inside
+        let all = read(&lines(&text.replace("podman", "chat")));
+        pc.put("/etc/apparmor.d/tux-crew.notes.1", "profile tux-crew.notes.1 \"/opt/notes/notes\" flags=(unconfined) {\n");
+        assert_eq!(cures(&pc, &state, &all), [Some(Cure::Program(String::new())), None]);
+        pc.put("/etc/apparmor.d/tux-crew.chat.1", "profile tux-crew.chat.1 \"/home/alex/Chat-1.2.AppImage\" flags=(unconfined) {\n");
+        assert_eq!(cures(&pc, &state, &all), [None, None]);
         for file in ["/tmp/.mount_Notesx/notes", "/opt/gone", "/usr/bin/bwrap", ""] {
             assert_eq!(whole_program(&pc, file), "", "{file}");
         }
@@ -882,7 +934,8 @@ nothing";
                     @@ loose\nCustomized Permissive Types\n\ncupsd_t\n@@ switches\nselinuxuser_execheap           (on   ,   on)  Allow selinuxuser to execheap\nx (off  ,  off)  y\n";
         let all: Vec<String> = text.lines().map(String::from).collect();
         let (blocks, rest) = from_admin(&all, 1700100000.0);
-        let blocks = blocks.unwrap();
+        let blocks = blocks.unwrap().all;
+        assert_eq!(rest.profiles.iter().map(|p| p.blocks).collect::<Vec<_>>(), [true, false, false, true]);
         assert_eq!((blocks.len(), blocks[0].sentence()), (1, "cupsd wanted to send a signal to another program: unconfined.".into()));
         assert_eq!(
             rest.profiles.iter().map(|p| (&p.name[..], p.logs, p.loose, p.ours)).collect::<Vec<_>>(),
@@ -912,7 +965,7 @@ nothing";
         let (same, later, old) = (file("1703854700.123", 7), file("1703854900.5", 8), file("1690000000.5", 1));
         let count = |all: &[&str]| {
             let (blocks, _) = from_admin(&lines(all), 1703855000.0);
-            blocks.map(|all| all.iter().map(|b| b.count).sum::<usize>())
+            blocks.map(|found| found.all.iter().map(|b| b.count).sum::<usize>())
         };
         assert_eq!(count(&["@@ log", &journal, &same]), Some(1));
         assert_eq!(count(&["@@ log", &journal, &same, &later, &later.replace("type=AVC msg=", "Dec 29 host kernel: audit: type=1400 ")]), Some(2));

@@ -12,7 +12,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 
 use sha2::{Digest, Sha256};
 
@@ -331,7 +331,16 @@ impl Admin for Helper {
 
     /// Before the action, the helper hears about the never-touch list if that is new. It deletes nothing without it.
     fn act(&self, pc: &Pc, action: &str, emit: &mut dyn Emit, news: News) -> Result<i32, Trouble> {
-        let mut guard = lock(&self.talk);
+        let mut guard = match self.talk.try_lock() {
+            Ok(free) => free,
+            Err(TryLockError::Poisoned(broken)) => broken.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                if emit.shown() {
+                    emit.line(&tr!("Waiting until the admin helper is done with what it was asked before…"));
+                }
+                lock(&self.talk)
+            }
+        };
         let Some(talk) = guard.as_mut() else { return Err(Trouble::Other(tr!("The admin helper stopped."))) };
         let result = (|| {
             let words = keep::for_admin(pc);
@@ -449,6 +458,39 @@ done
         }
     }
 
+    /// Somebody sees these lines.
+    #[derive(Default)]
+    struct Seen(Vec<String>);
+    impl Emit for Seen {
+        fn line(&mut self, text: &str) {
+            self.0.push(text.into());
+        }
+    }
+
+    #[test]
+    fn a_step_says_that_it_has_to_wait() {
+        let (_folder, pc) = pc(&redirected());
+        let helper = Helper::new(SAMPLE);
+        helper.start(&pc).unwrap();
+        std::thread::scope(|scope| {
+            let first = lock(&helper.talk);
+            let step = scope.spawn(|| {
+                let mut seen = Seen::default();
+                (helper.act(&pc, "count", &mut seen, &mut |_, _| {}).unwrap(), seen.0)
+            });
+            let quiet = scope.spawn(|| helper.ask(&pc, "letters").unwrap().1);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(first);
+            let (code, seen) = step.join().unwrap();
+            assert_eq!((code, seen.len()), (5, 4), "{seen:?}");
+            assert!(seen[0].starts_with("Waiting until the admin helper"));
+            assert_eq!(quiet.join().unwrap(), ["aé"]);
+        });
+        let mut seen = Seen::default();
+        helper.act(&pc, "count", &mut seen, &mut |_, _| {}).unwrap();
+        assert_eq!(seen.0.len(), 3);
+    }
+
     #[test]
     fn what_the_helper_types() {
         #[derive(Default)]
@@ -460,14 +502,6 @@ done
             }
             fn end(&self, number: u64, answer: Option<crate::typed::Answer>) {
                 lock(&self.0).push(format!("{number} {:?}", answer.map(|a| (a.lines, a.left))));
-            }
-        }
-        /// Somebody sees these lines.
-        #[derive(Default)]
-        struct Seen(Vec<String>);
-        impl Emit for Seen {
-            fn line(&mut self, text: &str) {
-                self.0.push(text.into());
             }
         }
         let (_folder, pc) = pc(&redirected());

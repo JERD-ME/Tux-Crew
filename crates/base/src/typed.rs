@@ -21,7 +21,7 @@ pub const MARK: u8 = 0x1d;
 const WHOLE: usize = 4000;
 
 /// Their answers can hold passwords, or what somebody has copied. Only the command is shown. A word stands anywhere in the command.
-const PRIVATE: [&[&str]; 19] = [
+const PRIVATE: [&[&str]; 24] = [
     &["cliphist"],
     &["gpaste-client"],
     &["copyq"],
@@ -40,8 +40,17 @@ const PRIVATE: [&[&str]; 19] = [
     &["podman", "system", "df"],
     &["docker", "system", "df"],
     &["lastlog2"],
+    // who is signed in, and from where
+    &["loginctl", "show-session"],
     // the numbers of a modem and its SIM, and text messages
     &["mmcli", "-J"],
+    // the keys of what CrowdSec talks to
+    &["cscli", "bouncers"],
+    &["cscli", "machines"],
+    // the names that somebody tried to sign in with, which at times is a password in the wrong field
+    &["cscli", "decisions", "json"],
+    // who did what on this PC
+    &["ausearch"],
     // the name that signs in to a server
     &["iscsiadm", "show"],
 ];
@@ -153,6 +162,15 @@ fn secret_part(after: &str) -> Option<(usize, usize)> {
         .then_some((colon + 1, to))
 }
 
+/// Where the next address begins, which can be a part of this one: "https://proxy/https://host/x".
+fn next_address(after: &str) -> usize {
+    let name = |c: &char| c.is_ascii_alphanumeric() || "+.-".contains(*c);
+    after.find("://").map_or(after.len(), |at| at - after[..at].chars().rev().take_while(name).count())
+}
+
+/// How far behind "://" a password can end. Others can send lines of any length, with one address after the other.
+const FARTHEST: usize = 2000;
+
 /// Addresses can have a password in them.
 pub fn without_passwords(line: &str) -> Cow<'_, str> {
     if !line.contains("://") {
@@ -162,13 +180,17 @@ pub fn without_passwords(line: &str) -> Cow<'_, str> {
     while let Some(at) = rest.find("://") {
         let (before, mut after) = rest.split_at(at + 3);
         found += before;
-        if let Some((from, to)) = secret_part(after) {
+        let near = &after[..after.floor_char_boundary(FARTHEST)];
+        let has_one = near.as_bytes().contains(&b'@');
+        // a password can have a "://" in it as well
+        if let Some((from, to)) = has_one.then(|| secret_part(&near[..next_address(near)]).or_else(|| secret_part(near))).flatten() {
             found += &after[..from];
             found.push('…');
             after = &after[to..];
         }
         // name=value behind a "?"
-        let end = after.find(|c: char| c.is_whitespace() || "'\"<>".contains(c)).unwrap_or(after.len());
+        let next = next_address(after);
+        let end = after[..next].find(|c: char| c.is_whitespace() || "'\"<>".contains(c)).unwrap_or(next);
         let (address, others) = after.split_at(end);
         for (n, part) in address.split_inclusive(['?', '&', ';', '#']).enumerate() {
             match part.split_once('=') {
@@ -207,7 +229,7 @@ pub fn line<S: AsRef<OsStr>>(command: &[S], admin: bool) -> String {
 }
 
 /// A word for a shell.
-fn quoted(word: &str) -> String {
+pub fn quoted(word: &str) -> String {
     let plain = |c: char| c.is_alphanumeric() || "_@%+=:,./-".contains(c);
     if !word.is_empty() && word.chars().all(plain) {
         return word.into();
@@ -470,10 +492,30 @@ mod tests {
             ("get https://host/x?a=1&token=abc&b=2 (404)", "get https://host/x?a=1&token=…&b=2 (404)"),
             ("https://host/x?Signature=ab%2F&key=1#top", "https://host/x?Signature=…&key=…#top"),
             ("mail@example.org: ok", "mail@example.org: ok"),
+            // in another one, or right behind it
+            ("https://proxy.example/https://alex:secret@host/x", "https://proxy.example/https://alex:…@host/x"),
+            ("http://proxy:3142/https://alex:secret@host/x", "http://proxy:3142/https://alex:…@host/x"),
+            ("https://a/x?url=https://alex:secret@b/&key=1", "https://a/x?url=https://alex:…@b/&key=…"),
+            ("https://u:p@a/x,https://alex:secret@b/x", "https://u:…@a/x,https://alex:…@b/x"),
+            ("https://alex:a://b@host/x", "https://alex:…@host/x"),
+            ("a://b://c", "a://b://c"),
         ] {
             assert_eq!(without_passwords(line), safe);
         }
         assert_eq!(line(&["rclone", "copy", "x", "https://a:b@c/"], false), "$ rclone copy x https://a:…@c/");
+    }
+
+    #[test]
+    fn a_line_of_many_addresses_takes_no_time() {
+        let began = std::time::Instant::now();
+        for (part, secret) in [("://", false), ("a://b,", false), ("a://b:c@d/", true)] {
+            let long = part.repeat((1 << 18) / part.len());
+            let safe = without_passwords(&long);
+            assert_eq!(safe == long, !secret, "{part}");
+        }
+        let token = "x".repeat(1500);
+        assert_eq!(without_passwords(&format!("https://alex:{token}@host/x")), "https://alex:…@host/x");
+        assert!(began.elapsed().as_secs() < 20, "{:?}", began.elapsed());
     }
 
     #[test]

@@ -176,6 +176,23 @@ impl Rig {
         stage
     }
 
+    /// Chooses a folder of the home folder in the picker.
+    pub fn pick(&mut self, folder: &str) {
+        self.until("the picker is there", |app| !app.sheets.is_empty());
+        let path = self.pc.home.join(folder).display().to_string();
+        self.frames(20);
+        self.write("Folder", &path);
+        self.key(Key::Enter);
+        for _ in 0..200 {
+            if self.sees("There is nothing to choose in this folder.") || self.sees("Documents/") && self.can_use("Choose") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            self.frames(1);
+        }
+        self.press("Choose");
+    }
+
     /// Draws the window as it is now: wide, narrow, and with big letters. No line of text may stand on top of another one.
     /// If TUX_CREW_PICTURES names a folder, the pictures are kept there, to look at.
     pub fn picture(&mut self, name: &str) {
@@ -287,7 +304,9 @@ impl Rig {
     pub fn asks(&mut self, question: &str) {
         let wanted = question.to_string();
         self.until(&format!("asks {question}"), move |app| app.bridge.prompt.question() == Some(wanted.as_str()));
-        self.frames(8); // until it takes an answer
+        // until it takes an answer; a question that nobody here has started waits longer
+        let count = if self.app().bridge.prompt.lapse().is_some() { 24 } else { 10 };
+        self.frames(count);
     }
     pub fn answer(&mut self, text: &str) {
         self.window.input_mut().events.push(Event::Text(text.into()));

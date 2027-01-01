@@ -163,6 +163,8 @@ fn zypper_plan(text: &str) -> Option<Plan> {
 struct Wish<'a> {
     from: Option<&'a str>,
     names: Vec<&'a str>,
+    /// One of the sources couldn't be read just now, and the package can be in there.
+    unread: bool,
 }
 
 impl<'a> Wish<'a> {
@@ -176,7 +178,7 @@ impl<'a> Wish<'a> {
         if !fine || !from.is_none_or(|from| is_remote(from) && h.pm == Pm::Zypper) {
             return h.end(WRONG, "Refused: that isn't a package.");
         }
-        Ok(Wish { from, names: names.to_vec() })
+        Ok(Wish { from, names: names.to_vec(), unread: false })
     }
 
     fn key(&self) -> String {
@@ -184,7 +186,7 @@ impl<'a> Wish<'a> {
     }
 
     fn with(&self, names: &[&'a str]) -> Wish<'a> {
-        Wish { from: self.from, names: names.to_vec() }
+        Wish { from: self.from, names: names.to_vec(), unread: self.unread }
     }
 
     fn zypper<'b>(&'b self, how: &[&'b str]) -> Vec<&'b str> {
@@ -254,8 +256,7 @@ impl<'a> Wish<'a> {
         // most package managers name all those at once that they don't know. The search below is for the others
         let text = String::from_utf8_lossy(&no.text);
         let unknown: BTreeSet<&str> = text.lines().filter_map(unknown_in).flatten().collect();
-        // the package can be in a source that couldn't be read just now
-        let nowhere = if is_offline(&text) { "No source that could be read has it." } else { "No source has it." };
+        let nowhere = if self.unread || is_offline(&text) { "No source that could be read has it." } else { "No source has it." };
         // apt takes a plus at the end for the wish to install it, when there is no such package
         let short = |name: &'a str| name.strip_suffix('+').filter(|_| h.pm == Pm::Apt);
         let reason = |name: &'a str| {
@@ -374,11 +375,14 @@ fn clashes(h: &Helper, new: &[Package]) -> Vec<(String, String)> {
     found
 }
 
-/// apt and pacman don't look for newer lists by themselves.
-fn lists(h: &Helper) -> Step {
+/// apt and pacman don't look for newer lists by themselves. Says whether all could be loaded.
+fn lists(h: &Helper) -> Result<bool, i32> {
     match h.pm {
         // an old list names versions that can't be loaded any more. If this fails, those that are there have to do
-        Pm::Apt => drop(h.ask_how(&["apt-get", "update"], How { join: true, limit: LISTS, ends_with_pc: true, ..How::default() })),
+        Pm::Apt => {
+            let how = How { join: true, limit: LISTS, ends_with_pc: true, ..How::default() };
+            return Ok(h.ask_how(&["apt-get", "update", "-o", "APT::Update::Error-Mode=any"], how).worked());
+        }
         Pm::Pacman => {
             let there = h.pc.list("/var/lib/pacman/sync").iter().any(|file| file.extension().is_some_and(|end| end == "db"));
             if !there {
@@ -387,7 +391,7 @@ fn lists(h: &Helper) -> Step {
         }
         _ => {}
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The packages of a line that says that no source has them. dnf 5, dnf 4, apt, pacman, zypper.
@@ -438,14 +442,14 @@ fn sentences(text: &[u8]) -> Vec<String> {
 /// preview-install [from=SOURCE] <package>... Lines with "# " are remarks for the user.
 pub fn preview_install(h: &mut Helper, words: &[&str]) -> Step {
     h.alone()?;
-    let wish = Wish::read(h, words)?;
+    let mut wish = Wish::read(h, words)?;
     if h.pm == Pm::None {
         return h.unsupported();
     }
     h.known_list()?;
     let key = wish.key();
     h.shown.take(&key);
-    lists(h)?;
+    wish.unread = !lists(h)?;
     let (mut names, mut bad) = (wish.names.clone(), vec![]);
     let plan = match wish.checked(h)? {
         Ok(plan) => plan,
@@ -493,7 +497,7 @@ pub fn install(h: &mut Helper, words: &[&str]) -> Step {
     let wish = Wish::read(h, words)?;
     let List::Packages { list, more } = h.approved(&wish.key())? else { return Err(ended::FAILED) };
     let names: Vec<&str> = list.iter().map(|p| p.name.as_str()).collect();
-    let wish = Wish { from: wish.from, names };
+    let wish = Wish { from: wish.from, names, unread: false };
     let plan = match wish.checked(h)? {
         Ok(plan) => plan,
         Err(no) => {
@@ -688,7 +692,7 @@ mod tests {
         b.program(
             "apt-get",
             &format!(
-                "case \"$*\" in update) echo x >> {} ;; *Pattern-Only=true*libsigc++*) echo 'E: Unable to locate package libsigc+' >&2; exit 100 ;; \
+                "case \"$*\" in update*) echo x >> {} ;; *Pattern-Only=true*libsigc++*) echo 'E: Unable to locate package libsigc+' >&2; exit 100 ;; \
                  -s*Pattern-Only=true*) echo 'Inst htop (3.0-1 Debian:13/stable [amd64])' ;; *) echo \"RAN $*\" ;; esac",
                 b.pc.path("/renewed").display()
             ),
@@ -857,6 +861,50 @@ mod tests {
         );
         assert_eq!(h.act("preview-install gone1 gone2"), Err(ended::FAILED));
         let why = "No source that could be read has it.";
-        assert_eq!(b.said(), format!("These packages can't be installed:\ngone1: {why}\ngone2: {why}\n"));
+        let both = format!("These packages can't be installed:\ngone1: {why}\ngone2: {why}\n");
+        assert_eq!(b.said(), both);
+        // apt loads the lists in a step of its own, and says nothing about it in the trial run
+        b.program(
+            "apt-get",
+            "case \"$*\" in update*) exit 100 ;; esac; echo 'E: Unable to locate package gone1'; echo 'E: Unable to locate package gone2'; exit 100",
+        );
+        h.pm = Pm::Apt;
+        assert_eq!((h.act("preview-install gone1 gone2"), b.said()), (Err(ended::FAILED), both.clone()));
+        b.program(
+            "apt-get",
+            "case \"$*\" in update*) exit 0 ;; esac; echo 'E: Unable to locate package gone1'; echo 'E: Unable to locate package gone2'; exit 100",
+        );
+        assert_eq!(h.act("preview-install gone1 gone2"), Err(ended::FAILED));
+        assert_eq!(b.said(), both.replace("No source that could be read has it.", "No source has it."));
+        // zypper, in its own words
+        const ERROR: &str = "<message type=\"error\">Repository &apos;repo-oss (16.0)&apos; is invalid.\n[repo-oss|http://cdn.opensuse.org/x] Failed to \
+                             retrieve new repository metadata.\nHistory:\n - Download (curl) error for &apos;http://cdn.opensuse.org/x/content&apos;:\n   \
+                             Error code: Connection failed Curl error (6)\n   Error message: Could not resolve host: cdn.opensuse.org\n</message>\n\
+                             <message type=\"warning\">Skipping repository &apos;repo-oss (16.0)&apos; because of the above error.</message>\n";
+        let gone = |name: &str| {
+            format!(
+                "<message type=\"info\">&apos;{name}&apos; not found in package names. Trying capabilities.</message>\n\
+                 <message type=\"error\">No provider of &apos;{name}&apos; found.</message>\n"
+            )
+        };
+        let summary =
+            "<install-summary>\n<to-install>\n<solvable type=\"package\" name=\"htop\" edition=\"3.4\"/>\n</to-install>\n</install-summary>\n";
+        for (name, text) in [("bad", gone("gone1") + &gone("gone2")), ("good", summary.into()), ("error", ERROR.into())] {
+            b.pc.put(&format!("/z/{name}"), format!("<stream>\n{text}</stream>\n"));
+        }
+        let z = b.pc.path("/z").display().to_string();
+        let zypper =
+            |start: &str| format!("cd {z}; echo \"$*\" >>asked; {start} case \"$*\" in *gone*) /bin/cat bad; exit 104 ;; *) /bin/cat good ;; esac");
+        b.program("zypper", &zypper(""));
+        h.pm = Pm::Zypper;
+        assert_eq!(h.act("preview-install gone1 htop gone2"), Ok(()));
+        assert_eq!(b.said(), "htop  3.4\n# gone1 can't be installed: No source has it.\n# gone2 can't be installed: No source has it.\n");
+        let asked = b.pc.read("/z/asked").unwrap();
+        assert!(asked.lines().all(|line| line.ends_with("-- gone1 htop gone2") || line.ends_with("-- htop")), "it names both at once: {asked}"); // both at once
+        b.program("zypper", &zypper("/bin/cat error;"));
+        assert_eq!((h.act("preview-install gone1 gone2"), b.said()), (Err(ended::FAILED), both));
+        assert_eq!(h.act("preview-install gone1"), Err(ended::FAILED));
+        let said = b.said();
+        assert!(said.contains("Could not resolve host: cdn.opensuse.org\n") && said.contains("No provider of 'gone1' found."), "{said}");
     }
 }

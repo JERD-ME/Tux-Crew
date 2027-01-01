@@ -91,6 +91,33 @@ fn a_tick_starts_the_part_that_watches() {
     assert!(!alerts::entry_file(&pc).exists() && !alerts::load(&pc).on());
 }
 
+/// Turning on that ClamAV looks at opened files asks for the alert as well.
+#[test]
+fn viruses_in_opened_files() {
+    let mut rig = rig_with(
+        |pc| {
+            pc.put("/run/systemd/system/x", "");
+            pc.put("/home/alex/Downloads/a", "a");
+            app(pc).answers(|cmd| matches!(cmd, ["clamscan" | "clamonacc", ..]).then(|| (0, String::new())))
+        },
+        1120.0,
+        1000.0,
+    );
+    rig.app().go_to("VIRUS SCAN");
+    rig.until_usable("Look at files as they are opened…");
+    rig.press("Look at files as they are opened…");
+    assert!(rig.can_use("Show me a notification when it finds something"));
+    rig.press("Go on…");
+    rig.asks("Look at files as they are opened?");
+    rig.answer("y");
+    rig.until("the alert is on", |app| alerts::load(&app.bridge.pc).viruses);
+    rig.idle();
+    rig.app().go_to("ALERTS");
+    seen(&mut rig, "Warn me when ClamAV finds a virus in a file that is opened");
+    rig.press("Warn me when ClamAV finds a virus in a file that is opened");
+    rig.until("it is off", |app| !alerts::load(&app.bridge.pc).viruses);
+}
+
 #[test]
 fn several_quick_changes_all_count() {
     let mut rig = open(|pc| sensors(app(pc)));

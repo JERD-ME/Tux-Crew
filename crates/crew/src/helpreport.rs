@@ -155,13 +155,18 @@ static COMMAND: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\b(?:PWD|CWD|COMMA
 static MOUNT: LazyLock<Regex> = LazyLock::new(|| pattern(r"(\b(?:run-media|media|mnt|srv|home)-).+?(\.(?:mount|automount|swap)\b)"));
 static DEVICE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"(\bby-(?:label|partlabel|id|uuid|partuuid|path)-).+?(\.(?:device|swap|service|mount)\b|: |$)"));
+/// What stands behind the "@" is often named after settings: a VPN after the company, a network after its people.
+static INSTANCE: LazyLock<Regex> = LazyLock::new(|| pattern(r#"([\w.:-]+@)([^@'"\n]+?)(\.(?:service|socket|timer|path|target|slice|scope)\b)"#));
+/// Parts of systemd that are never named after people.
+const OF_SYSTEMD: [&str; 3] = ["modprobe@", "systemd-backlight@", "systemd-pcrlock@"];
 /// The home folder of anybody.
 static HOME: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(/home/)[^/\s"'():,]+"#));
 /// "Anna's phone". Not at the start of ordinary sentences.
 static OWNER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(\p{Lu}[\p{L}-]+)(['’]s\b)"));
 const NOBODY: &str = " It That What There Here Let He She Who Where How Today When Everything Something Nothing One ";
-/// Where the user's own files are. Names begin behind it.
-const MINE: &str = r"/home/\(hidden\)/|/root/|(?:^|[^\w/])~/|/(?:mnt|srv|(?:run/)?media)/(?:\(hidden\)/)?|\.local/share/Trash/(?:(?:files|info)/)?";
+/// Where the user's own files are. Names begin behind it. Programs put them into /tmp, a file that a Flatpak app may open is in doc, and what
+/// a file manager shows of a server is in the two behind it.
+const MINE: &str = r"/home/\(hidden\)/|/root/|(?:^|[^\w/])~/|/(?:mnt|srv|(?:run/)?media)/(?:\(hidden\)/)?|\.local/share/Trash/(?:(?:files|info)/)?|/(?:var/)?tmp/|/run/user/[0-9]+/(?:doc|gvfs|kio-fuse[^/]*)/";
 /// What is mounted in these belongs to the system.
 const SYSTEM: [&str; 24] = [
     "/", "/afs", "/bin", "/boot", "/dev", "/efi", "/etc", "/gnu", "/lib", "/lib64", "/nix", "/opt", "/ostree", "/proc", "/run", "/sbin", "/snap",
@@ -180,6 +185,8 @@ struct Private {
     drives: Vec<String>,
     /// Finds where the user's own files are.
     mine: Regex,
+    /// Network cards and disks, by the names that the kernel gives them.
+    devices: Vec<String>,
 }
 
 impl Private {
@@ -197,8 +204,15 @@ impl Private {
         let top = |place: &str| place.split('/').nth(1).map(|name| format!("/{name}")).unwrap_or_default();
         let others = places.iter().filter(|place| !named(place) && !SYSTEM.contains(&&top(place)[..]) && !SYSTEM.contains(&&place[..]));
         let others = others.map(|place| format!("|(?:^|[^\\w/.~]){}/", regex::escape(place))).collect::<String>();
-        let mine = pattern(&format!("(?m)(?:{MINE}{others})"));
-        Private { scrubber: Scrubber::new(pc), drives: places.into_iter().filter(|place| named(place)).collect(), mine }
+        // a home folder can be somewhere else, too. Its own name is hidden by then
+        let home = pc.shown(&pc.home).parent().map(|folder| folder.to_string_lossy().trim_end_matches('/').to_string());
+        let home = home.filter(|folder| folder != "/home").map(|folder| format!(r"|{}/\(hidden\)/", regex::escape(&folder))).unwrap_or_default();
+        let mine = pattern(&format!("(?m)(?:{MINE}{others}{home})"));
+        // a tunnel is a network card too, and has the name of its settings
+        let real = |path: &std::path::PathBuf| path.starts_with(pc.path("/sys/class/block")) || path.join("device").exists();
+        let devices = ["/sys/class/net", "/sys/class/block"].into_iter().flat_map(|folder| pc.list(folder)).filter(real);
+        let devices = devices.filter_map(|path| Some(path.file_name()?.to_str()?.to_string())).collect();
+        Private { scrubber: Scrubber::for_all(pc), drives: places.into_iter().filter(|place| named(place)).collect(), mine, devices }
     }
 
     fn hide(&self, text: &str) -> String {
@@ -235,6 +249,14 @@ impl Private {
         const UNITS: [&str; 9] = [".service", ".socket", ".slice", ".scope", ".timer", ".target", ".mount", ".path", ".device"];
         text = MAIL
             .replace_all(&text, |c: &Captures| if UNITS.iter().any(|end| c[0].ends_with(end)) { c[0].to_string() } else { HIDDEN.into() })
+            .into_owned();
+        text = INSTANCE
+            .replace_all(&text, |c: &Captures| {
+                let plain = c[2].chars().all(|c| c.is_ascii_digit() || ":-".contains(c)) || c[2].starts_with("tty") || OF_SYSTEMD.contains(&&c[1]);
+                let of_kernel = || self.devices.iter().any(|name| c[2] == **name || c[2].strip_prefix("dev-") == Some(name));
+                let is_out = c[2] == format!("luks-{HIDDEN}"); // its number was taken out above
+                if plain || is_out || of_kernel() || DEVICE.is_match(&c[0]) { c[0].to_string() } else { format!("{}{HIDDEN}{}", &c[1], &c[3]) }
+            })
             .into_owned();
         for pattern in [&MOUNT, &DEVICE] {
             text = pattern.replace_all(&text, |c: &Captures| format!("{}{HIDDEN}{}", &c[1], &c[2])).into_owned();
@@ -289,9 +311,27 @@ mod tests {
     }
 
     #[test]
+    fn a_home_folder_somewhere_else() {
+        let (_top, mut pc) = pc();
+        for (home, text, left) in [
+            ("/users/samuel", "no /users/samuel/Divorce/Letter.odt", "no /users/(hidden)/(hidden)"),
+            ("/data/all/samuel/", "no '/data/all/samuel/Divorce/Letter.odt', /data/x", "no '/data/all/(hidden)/(hidden)', /data/x"),
+            ("/samuel", "no /samuel/Divorce/Letter.odt: no", "no /(hidden)/(hidden): no"),
+        ] {
+            pc.home = home.into();
+            assert_eq!(Private::new(&pc).hide(text), left, "{home}");
+        }
+    }
+
+    #[test]
     fn who_you_are_is_taken_out() {
         let (_top, pc) = pc();
-        pc.put("/etc/passwd", "root:x:0:0:root:/root:/bin/sh\nsam.harris:x:1000:1000:Samuel Harris,,,:/home/samuel:/bin/sh\n");
+        for file in ["net/enp5s0/device/x", "net/kanzlei/mtu", "block/sda1/size"] {
+            pc.put(&format!("/sys/class/{file}"), "");
+        }
+        let people = "ben:x:1001:1001:Benjamin User:/home/ben:/bin/sh\nmail:x:8:8:mail:/:/bin/false\nnobody:x:65534:65534:Kernel:/:/bin/false\n";
+        let me = "root:x:0:0:root:/root:/bin/sh\nsam.harris:x:1000:1000:Samuel Harris,,,:/home/samuel:/bin/sh\n";
+        pc.put("/etc/passwd", format!("{me}{people}"));
         pc.put(
             "/proc/self/mountinfo",
             "50 1 8:17 / /mnt/Family\\040Photos rw - ext4 /dev/sdb1 rw\n51 1 8:18 / /data rw - ext4 /dev/sdb2 rw\n\
@@ -313,6 +353,26 @@ mod tests {
             ("can't open '/home/samuel/Letter to Anna.odt' now", "can't open '/home/(hidden)/(hidden)' now"),
             ("lost ~/Documents/letter.odt: gone", "lost ~/(hidden): gone"),
             ("/home/anna/private/list.txt", "/home/(hidden)/(hidden)"),
+            (
+                "PAM: Authentication failure for ben from 1.2.3.4, a mail to nobody",
+                "PAM: Authentication failure for (hidden) from (hidden), a mail to nobody",
+            ),
+            ("bend it, Benjamin and the User of the Kernel", "bend it, (hidden) and the User of the Kernel"),
+            ("can't open /run/user/1000/doc/1a2b3c4d/Letter to Anna.odt: no", "can't open /run/user/1000/doc/(hidden): no"),
+            ("/run/user/1000/gvfs/smb-share:server=annas-nas,share=family/Divorce/Letter.odt", "/run/user/1000/gvfs/(hidden)"),
+            ("'/run/user/1000/kio-fuse-AbCdEf/smb/anna@annas-nas/family/Divorce.odt' no", "'/run/user/1000/kio-fuse-AbCdEf/(hidden)' no"),
+            ("can't open '/tmp/mozilla_samuel0/Payslip March.pdf'", "can't open '/tmp/(hidden)'"),
+            ("/var/tmp/a b: no, /tmp/.X11-unix/X0, /run/user/1000/bus", "/var/tmp/(hidden): no, /tmp/.X11-unix/X0, /run/user/1000/bus"),
+            ("1 failed: openvpn-client@kanzlei-meyer.service", "1 failed: openvpn-client@(hidden).service"),
+            ("wg-quick@kanzlei.service: Failed with result 'exit-code'.", "wg-quick@(hidden).service: Failed with result 'exit-code'."),
+            (r"netctl@wlp3s0\x2dMeyers\x20Wifi.service failed", "netctl@(hidden).service failed"),
+            ("autossh@nas.meyer.example.service, rclone@onedrive-anna.timer", "autossh@(hidden).service, rclone@(hidden).timer"),
+            (
+                "getty@tty1.service user@1000.service systemd-coredump@3-41-0.service",
+                "getty@tty1.service user@1000.service systemd-coredump@3-41-0.service",
+            ),
+            ("wg-quick@enp5s0.service x@vpn.meyer.socket", "wg-quick@enp5s0.service x@(hidden).socket"),
+            ("modprobe@loop.service netctl@enp5s0.service x@dev-sda1.service", "modprobe@loop.service netctl@enp5s0.service x@dev-sda1.service"),
             ("/mnt/Family Photos is 97% full, /data 3%", "/mnt/(hidden) is 97% full, /data 3%"),
             ("read /mnt/Family Photos/Kids 1.jpg: no", "read /mnt/(hidden)/(hidden): no"),
             ("read /mnt/Family Photos1/Divorce/Letter.odt: no", "read /mnt/(hidden)/(hidden): no"),

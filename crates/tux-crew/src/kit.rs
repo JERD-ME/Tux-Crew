@@ -217,14 +217,24 @@ pub fn mark_width(ui: &Ui, look: &Look) -> f32 {
 /// A boxed word such as OK or LOOK. None: an empty place, until there is something to say.
 pub fn mark(ui: &mut Ui, mark: Option<Mark>) -> Response {
     let look = worn(ui);
-    let s = &look.shades;
-    let least = mark_width(ui, &look);
     let word = mark.map(mark_word).unwrap_or_default();
-    let font = egui::FontId::new((look.letters * 0.85).round(), look.strong().family);
-    let text = ui.painter().layout_no_wrap(word.clone(), font, Color32::PLACEHOLDER);
-    let (rect, response) = ui.allocate_exact_size(vec2(least.max(text.size().x + 10.0), look.line + 4.0).round(), Sense::hover());
+    let (text, size) = mark_text(ui, &look, &word);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     let Some(mark) = mark else { return response };
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, word.trim()));
+    draw_mark(ui, &look, rect, mark, text);
+    response
+}
+
+fn mark_text(ui: &Ui, look: &Look, word: &str) -> (Arc<Galley>, Vec2) {
+    let font = egui::FontId::new((look.letters * 0.85).round(), look.strong().family);
+    let text = ui.painter().layout_no_wrap(word.into(), font, Color32::PLACEHOLDER);
+    let size = vec2(mark_width(ui, look).max(text.size().x + 10.0), look.line + 4.0).round();
+    (text, size)
+}
+
+fn draw_mark(ui: &Ui, look: &Look, rect: Rect, mark: Mark, text: Arc<Galley>) {
+    let s = &look.shades;
     let (fill, edge, ink) = match mark {
         Mark::Ok | Mark::Done => (Color32::TRANSPARENT, s.ok, s.ok),
         Mark::Info | Mark::Skip => (Color32::TRANSPARENT, s.line, s.dim),
@@ -233,7 +243,6 @@ pub fn mark(ui: &mut Ui, mark: Option<Mark>) -> Response {
     };
     ui.painter().rect(rect, look.round().min(4.0), fill, Stroke::new(1.0, edge), StrokeKind::Inside);
     ui.painter().galley_with_override_text_color((rect.center() - text.size() / 2.0).round(), text, ink);
-    response
 }
 
 /// A boxed word that says what something is, such as FOLDER. among: all that can stand there, so that they are equally wide.
@@ -425,14 +434,21 @@ pub fn named_entry(ui: &mut Ui, id: Id, text: &mut String, name: &str, hint: &st
 
 /// Several lines to write in, as high as the room is for them. It scrolls when there is more.
 pub fn pad(ui: &mut Ui, name: &str, text: &mut String, hint: &str, rows: usize) -> Response {
+    let id = ui.make_persistent_id(name);
+    pad_of(ui, id, name, text, hint, rows)
+}
+
+/// The same with an id of its own, for `forget`.
+pub fn pad_of(ui: &mut Ui, id: Id, name: &str, text: &mut String, hint: &str, rows: usize) -> Response {
     let look = worn(ui);
     let line = ui.fonts_mut(|f| f.row_height(&look.fixed()));
     let frame = egui::Frame::new().fill(look.shades.raised).stroke(Stroke::new(1.0, look.shades.line)).corner_radius(look.round());
     let inside = |ui: &mut Ui| {
-        ScrollArea::vertical().id_salt(name).auto_shrink([false, true]).max_height(rows as f32 * line + 4.0).show(ui, |ui| {
+        ScrollArea::vertical().id_salt(id).auto_shrink([false, true]).max_height(rows as f32 * line + 4.0).show(ui, |ui| {
             let hint = RichText::new(hint).color(look.shades.dim);
-            let field = TextEdit::multiline(text).id_salt(name).font(look.fixed()).hint_text(hint).frame(egui::Frame::NONE);
-            let response = ui.add(field.desired_width(f32::INFINITY).desired_rows(rows).margin(egui::Margin::ZERO));
+            let field = TextEdit::multiline(text).id(id).font(look.fixed()).hint_text(hint).frame(egui::Frame::NONE);
+            let field = field.desired_width(f32::INFINITY).desired_rows(rows).margin(egui::Margin::ZERO);
+            let response = ui.vertical(|ui| ui.add(field)).inner; // in a row of its own, it would sit in the middle
             response.widget_info(|| {
                 let mut info = WidgetInfo::labeled(Role::MultilineTextInput, ui.is_enabled(), name);
                 info.current_text_value = Some(text.clone());
@@ -642,6 +658,51 @@ pub fn found(ui: &mut Ui, title: &str, place: &str, chosen: bool) -> Response {
     let at = rect.min + padding;
     ui.painter().galley(at + vec2(look.px(10.0), title_text.size().y), place_text, dim);
     ui.painter().galley(at, title_text, ink);
+    response
+}
+
+// ---------- tiles ----------
+
+fn tile_texts(ui: &Ui, title: &str, words: &str, wide: f32) -> (Arc<Galley>, Arc<Galley>, Vec2) {
+    let look = worn(ui);
+    let padding = vec2(look.px(10.0), look.px(7.0));
+    let room = wide - 2.0 * padding.x;
+    let mut job = LayoutJob::single_section(title.into(), TextFormat::simple(look.strong(), Color32::PLACEHOLDER));
+    job.wrap.max_width = room;
+    (ui.painter().layout_job(job), laid(ui, &look, words, Color32::PLACEHOLDER, room), padding)
+}
+
+/// So much room a tile of this width needs, so that all in a row can be equally high.
+pub fn tile_height(ui: &Ui, title: &str, words: &str, wide: f32) -> f32 {
+    let look = worn(ui);
+    let (title, words, padding) = tile_texts(ui, title, words, wide);
+    (title.size().y + look.line + 4.0 + words.size().y.max(look.line) + 2.0 * padding.y + 2.0 * look.px(4.0)).ceil()
+}
+
+/// Something large to press that says how a part of the whole stands: its name, a mark, and some words.
+pub fn tile(ui: &mut Ui, title: &str, state: Option<Mark>, words: &str, chosen: bool, size: Vec2) -> Response {
+    let look = worn(ui);
+    let s = &look.shades;
+    let (title_text, words_text, padding) = tile_texts(ui, title, words, size.x);
+    let (rect, response) = ui.allocate_exact_size(size.round(), Sense::click());
+    let mark_words = state.map(mark_word).unwrap_or_default();
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, chosen, format!("{title}: {} {words}", mark_words.trim())));
+    if ui.is_rect_visible(rect) {
+        let now = touch(&response);
+        let fill = if now.pressed || now.near { s.raised.lerp_to_gamma(s.fg, if now.pressed { 0.18 } else { 0.07 }) } else { s.raised };
+        let edge = if chosen || now.chosen { Stroke::new(2.0, s.bar) } else { Stroke::new(1.0, s.line) };
+        ui.painter().rect(rect, look.round(), fill, edge, StrokeKind::Inside);
+        let mut at = rect.min + padding;
+        let high = title_text.size().y;
+        ui.painter().galley_with_override_text_color(at.round(), title_text, s.fg);
+        at.y += high + look.px(4.0);
+        if let Some(mark) = state {
+            let (text, size) = mark_text(ui, &look, &mark_word(mark));
+            draw_mark(ui, &look, Rect::from_min_size(at.round(), size), mark, text);
+        }
+        at.y += look.line + 4.0 + look.px(4.0);
+        ui.painter().galley_with_override_text_color(at.round(), words_text, s.dim);
+    }
     response
 }
 

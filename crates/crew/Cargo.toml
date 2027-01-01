@@ -14,6 +14,7 @@ testing = []
 crew-base.workspace = true
 flate2.workspace = true
 lzma-rust2.workspace = true
+yaml-rust2.workspace = true
 ruzstd.workspace = true
 libc.workspace = true
 libsqlite3-sys.workspace = true

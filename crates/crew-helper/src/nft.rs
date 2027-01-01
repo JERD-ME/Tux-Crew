@@ -4,6 +4,7 @@
 //! others belong to firewalld, ufw, Docker, virtual machines and the like.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::fmt::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -449,7 +450,13 @@ fn wish(h: &Helper, own: &[Table], wish: &Wish) -> Result<(String, Vec<String>),
             // one that blocks too many tries is no rule that lets something in
             let is_let = |text: &str| lets && text.ends_with("accept");
             let who = wish.who.map(|(network, _)| network);
-            let new: Vec<&New> = texts.iter().filter(|new| !nft::has(table, chain, &new.text, is_let(&new.text), who)).collect();
+            // what may come in as often as it likes is asked before one that counts it
+            let limit = |text: &str| chain.rules.iter().position(|r| wish.how == "allow" && nft::is_limit_for(&r.text, text));
+            let has = |text: &str| {
+                let there = limit(text).is_none_or(|at| chain.rules[..at].iter().any(|r| r.text == text));
+                there && nft::has(table, chain, text, is_let(text), who)
+            };
+            let new: Vec<&New> = texts.iter().filter(|new| !has(&new.text)).collect();
             if !new.is_empty() {
                 lines.push(place(table, &chain.name));
             }
@@ -457,6 +464,8 @@ fn wish(h: &Helper, own: &[Table], wish: &Wish) -> Result<(String, Vec<String>),
                 let text = &new.text;
                 // behind others that let the same in, it would never count
                 let before = if is_let(text) { nft::before_the_end(table, chain, who) } else { nft::after_the_basics(chain) };
+                let sooner = |at: &usize| before.is_none_or(|end| chain.rules[..*at].iter().all(|r| r.handle != end));
+                let before = limit(text).filter(sooner).map(|at| chain.rules[at].handle).or(before);
                 put_set(&mut script, table, new);
                 put(&mut script, table, &chain.name, before, text);
                 lines.push(format!("+ {text}"));
@@ -489,81 +498,134 @@ fn wish(h: &Helper, own: &[Table], wish: &Wish) -> Result<(String, Vec<String>),
 
 /// What happens to all that no rule is about. shared: tables that stay as they are.
 fn usual(h: &Helper, own: &[Table], shared: &[&Table], words: &[&str]) -> Result<(String, Vec<String>), i32> {
-    let (mut script, mut lines, mut needs) = (String::new(), vec![], false);
+    let mut change = Usual::default();
     for word in words {
-        let (hook, drops) = match *word {
-            "in=allow" => ("input", false),
-            "in=deny" => ("input", true),
-            "out=allow" => ("output", false),
-            "out=deny" => ("output", true),
+        match *word {
+            "in=allow" => change.open(own, "input"),
+            "out=allow" => change.open(own, "output"),
+            "in=deny" => change.shut(own, shared, "input"),
+            "out=deny" => change.shut(own, shared, "output"),
             _ => return h.end(WRONG, "Unknown action."),
-        };
-        let policy = if drops { "drop" } else { "accept" };
-        let mut sees = vec![]; // for which kind of address something decides here
-        for table in shared.iter().filter(|_| drops) {
-            for chain in table.filters(hook) {
-                let kinds = ["ip", "ip6"].into_iter().filter(|kind| table.family == *kind || table.family == "inet");
-                sees.extend(kinds.clone());
-                if !nft::shuts(table, chain) {
-                    lines.extend(kinds.map(|kind| format!("! {kind}")));
-                }
-            }
-        }
-        for table in own.iter().filter(|t| IP.contains(&t.family.as_str())) {
-            for chain in table.filters(hook) {
-                sees.push(table.family.as_str());
-                if chain.base.as_ref().is_some_and(|b| b.drops == drops) {
-                    continue;
-                }
-                let _ = writeln!(script, "chain {} {} {} {{ policy {policy}; }}", table.family, table.name, chain.name);
-                lines.extend([
-                    place(table, &chain.name),
-                    format!("- policy {}", if drops { "accept" } else { "drop" }),
-                    format!("+ policy {policy}"),
-                ]);
-                for text in nft::basics(table, chain, hook == "output").into_iter().filter(|_| drops) {
-                    put(&mut script, table, &chain.name, nft::after_the_basics(chain), text);
-                    lines.push(format!("+ {text}"));
-                    needs = true;
-                }
-            }
-        }
-        for family in ["ip", "ip6"].into_iter().filter(|_| drops) {
-            if sees.contains(&"inet") || sees.contains(&family) {
-                continue;
-            }
-            let Some(table) = [family, "inet"].into_iter().find_map(|kind| own.iter().find(|t| t.family == kind)) else {
-                lines.push(format!("! {family}")); // it stays open there
-                continue;
-            };
-            sees.push(&table.family);
-            let (chain, name) = new_chain(table, hook, drops);
-            script += &chain;
-            lines.extend([place(table, &name), format!("+ policy {policy}")]);
-            // it sees both kinds of address, and another chain decides about one of them already
-            let other = if family == "ip" { ("ip6", "meta nfproto ipv6 accept") } else { ("ip", "meta nfproto ipv4 accept") };
-            let passes = (table.family == "inet" && sees.contains(&other.0)).then_some(other.1);
-            for text in passes.into_iter().chain(nft::basics(table, &Chain::default(), hook == "output")) {
-                put(&mut script, table, &name, None, text);
-                lines.push(format!("+ {text}"));
-                needs = true;
-            }
         }
     }
+    let Usual { script, mut lines, needs, others, none, lost } = change;
     if own.iter().all(|t| !IP.contains(&t.family.as_str())) {
         return h.end(ended::FAILED, "None of your tables is about the connections of this PC.");
     }
     if script.is_empty() {
-        let open: Vec<&str> =
-            [("ip", "IPv4"), ("ip6", "IPv6")].iter().filter(|(kind, _)| lines.contains(&format!("! {kind}"))).map(|(_, name)| *name).collect();
-        let why = match open.is_empty() {
-            true => "That is so already.".into(),
-            false => format!("None of your tables is for {}, so nothing can be blocked there from here.", open.join(" or ")),
+        let names = |kinds: &BTreeSet<&str>| kinds.iter().map(|kind| if *kind == "ip" { "IPv4" } else { "IPv6" }).collect::<Vec<_>>().join(" or ");
+        let why = match () {
+            () if !lost.is_empty() => format!(
+                "A table that iptables or another program uses lets something in or out over {}, and that would be blocked, too. So nothing is changed.",
+                names(&lost)
+            ),
+            () if !none.is_empty() => format!("None of your tables is for {}, so nothing can be blocked there from here.", names(&none)),
+            () => "That is so already.".into(),
         };
         return h.end(ended::FAILED, why);
     }
+    lines.extend(none.iter().map(|kind| format!("! {kind}")).chain(lost.iter().map(|kind| format!("! lost {kind}"))));
+    lines.extend((!others.is_empty()).then(|| format!("! others {}", others.into_iter().collect::<Vec<_>>().join(", "))));
     lines.extend(needs.then(|| "! needs".into()));
     Ok((script, lines))
+}
+
+#[derive(Default)]
+struct Usual {
+    script: String,
+    lines: Vec<String>,
+    /// Some rules come along without which hardly anything would work.
+    needs: bool,
+    /// Chains of the user that let something in which the one that blocks all else doesn't know.
+    others: BTreeSet<String>,
+    /// The kinds of address for which the user has no table.
+    none: BTreeSet<&'static str>,
+    /// Those for which a program lets something in, in a table that stays as it is.
+    lost: BTreeSet<&'static str>,
+}
+
+impl Usual {
+    fn policy(&mut self, table: &Table, chain: &str, drops: bool) {
+        let (new, old) = if drops { ("drop", "accept") } else { ("accept", "drop") };
+        let _ = writeln!(self.script, "chain {} {} {chain} {{ policy {new}; }}", table.family, table.name);
+        self.lines.extend([place(table, chain), format!("- policy {old}"), format!("+ policy {new}")]);
+    }
+
+    fn rule(&mut self, table: &Table, chain: &str, before: Option<u64>, text: &str) {
+        put(&mut self.script, table, chain, before, text);
+        self.lines.push(format!("+ {text}"));
+        self.needs = true;
+    }
+
+    /// What isn't blocked by a rule gets through all chains.
+    fn open(&mut self, own: &[Table], hook: &str) {
+        for table in own.iter().filter(|t| IP.contains(&t.family.as_str())) {
+            for chain in table.filters(hook).filter(|c| c.base.as_ref().is_some_and(|b| b.drops)) {
+                self.policy(table, &chain.name, false);
+            }
+        }
+    }
+
+    /// All has to get through each chain at this place, so one of them is enough. In a second one, what the first one lets in would end.
+    fn shut(&mut self, own: &[Table], shared: &[&Table], hook: &str) {
+        type Place<'a> = (&'a Table, &'a Chain);
+        fn at<'a>(all: impl Iterator<Item = &'a Table>, kind: &str, hook: &'a str) -> Vec<Place<'a>> {
+            all.filter(|t| t.family == kind || t.family == "inet").flat_map(|t| t.filters(hook).map(move |c| (t, c))).collect()
+        }
+        let mine = |kind: &str| at(own.iter(), kind, hook);
+        let theirs = |kind: &str| at(shared.iter().copied(), kind, hook);
+        let lets = |one: &Place| nft::lets_in(one.0, one.1);
+        let drops = |one: &Place| one.1.base.as_ref().is_some_and(|b| b.drops);
+        let shuts = |one: &Place| nft::shuts(one.0, one.1);
+        let covers = |table: &Table, kind: &'static str| if table.family == "inet" { KINDS.to_vec() } else { vec![kind] };
+        // the kinds of address for which it is decided what happens to all else
+        let mut done: BTreeSet<&str> = KINDS.into_iter().filter(|kind| mine(kind).iter().any(drops) || theirs(kind).iter().any(shuts)).collect();
+        for kind in KINDS {
+            // one that blocks all else by a rule loses nothing. Of the others, the one that lets the most in knows best what has to get through
+            let best = mine(kind).into_iter().rev().max_by_key(|one| (shuts(one), lets(one)));
+            let Some((table, chain)) = best.filter(|_| !done.contains(kind)) else { continue };
+            self.policy(table, &chain.name, true);
+            for text in nft::basics(table, chain, hook == "output") {
+                self.rule(table, &chain.name, nft::after_the_basics(chain), text);
+            }
+            if let Some(text) = passes(table, kind, &done) {
+                self.rule(table, &chain.name, None, text);
+            }
+            let sees: Vec<&str> = covers(table, kind).into_iter().filter(|kind| !done.contains(kind)).collect();
+            let others = sees.iter().flat_map(|kind| mine(kind).into_iter().chain(theirs(kind)));
+            let others = others.filter(|one| !std::ptr::eq(one.1, chain) && lets(one) > 0);
+            self.others.extend(others.map(|(table, chain)| format!("{} {} {}", table.family, table.name, chain.name)));
+            done.extend(sees);
+        }
+        // a new chain would also block what a program lets in
+        let lost: Vec<&str> = KINDS.into_iter().filter(|kind| !done.contains(kind) && theirs(kind).iter().any(|one| lets(one) > 0)).collect();
+        self.lost.extend(&lost);
+        done.extend(lost);
+        for kind in KINDS {
+            if done.contains(kind) {
+                continue;
+            }
+            let Some(table) = [kind, "inet"].into_iter().find_map(|family| own.iter().find(|t| t.family == family)) else {
+                self.none.insert(kind); // it stays open there
+                continue;
+            };
+            let (chain, name) = new_chain(table, hook, true);
+            self.script += &chain;
+            self.lines.extend([place(table, &name), "+ policy drop".into()]);
+            for text in passes(table, kind, &done).into_iter().chain(nft::basics(table, &Chain::default(), hook == "output")) {
+                self.rule(table, &name, None, text);
+            }
+            done.extend(covers(table, kind));
+        }
+    }
+}
+
+const KINDS: [&str; 2] = ["ip", "ip6"];
+
+/// A chain in a table for both kinds of address sees the other kind, too. If something else decides about that one, it lets it through.
+fn passes(table: &Table, kind: &str, done: &BTreeSet<&str>) -> Option<&'static str> {
+    let (other, text) = if kind == "ip" { ("ip6", "meta nfproto ipv6 accept") } else { ("ip", "meta nfproto ipv4 accept") };
+    (table.family == "inet" && done.contains(other)).then_some(text)
 }
 
 /// The parts of a table by the words with which they begin, such as "chain input" or "set blocked", and the lines in each. "" is for what stands in
@@ -728,7 +790,13 @@ fn cards<'a>(text: impl Iterator<Item = &'a str>) -> Cards {
             _ => {
                 let bares: Vec<&str> = words.iter().map(|word| bare(word).unwrap_or("\"")).collect();
                 let looks = (0..words.len()).filter(|at| ["iif", "oif"].contains(&bares[*at]) && !is_of_fib(&bares[..*at], &bares[at + 1..]));
-                named.extend(looks.flat_map(|at| at_place(words.get(wanted_from(&words, at)..).unwrap_or_default(), place_of(&words, at), false)));
+                let wanted = |at: usize| {
+                    let wanted = words.get(wanted_from(&words, at)..).unwrap_or_default();
+                    // the only one that it can be. The next list in the rule is about something else
+                    let alone = wanted.iter().position(|word| bare(word) == Some(",")).filter(|_| wanted.first().and_then(bare) != Some("{"));
+                    &wanted[..alone.unwrap_or(wanted.len())]
+                };
+                named.extend(looks.flat_map(|at| at_place(wanted(at), place_of(&words, at), false)));
             }
         }
         for (word, quoted) in named {
@@ -1499,13 +1567,13 @@ mod tests {
             ("drop", "", "@ ip6 filter input\n"),
             // the new chain would see IPv4, too, and what the other table lets in would be lost
             ("drop", nat, "@ ip6 filter input\n"),
-            ("accept", "", "! ip\n@ ip6 filter input\n"),
+            ("accept", "", "@ ip6 filter input\n"),
         ] {
             let b = bench(&(of("ip", policy) + theirs + "}\n" + &of("ip6", "accept") + "}\n" + more));
             b.pc.put("/t/file", of("ip", policy) + "}\n" + &of("ip6", "accept") + "}\n" + more);
             let list = tries(&b, "usual in=deny now", "").0;
             assert!(list.starts_with(wanted) && !list.contains("inet nat"), "{list}");
-            assert_eq!(list.contains("! left ip filter"), policy == "drop", "{list}");
+            assert_eq!((list.contains("! left ip filter"), list.contains("! ip\n")), (policy == "drop", policy == "accept"), "{list}");
         }
         // it can't be done, and it isn't so already
         for (there, name) in [("ip6", "IPv4"), ("ip", "IPv6")] {
@@ -1516,6 +1584,52 @@ mod tests {
         }
     }
 
+    /// A packet has to get through each chain. So only one of them blocks all else, and the rules of the others go on to count.
+    #[test]
+    fn all_else_with_two_chains_at_the_same_place() {
+        let second = |rule: &str| {
+            format!(
+                "\tchain other {{ # handle 20\n\t\ttype filter hook input priority filter - 5; policy accept;\n\t\t{rule} # handle 21\n\t}}\n}}\n"
+            )
+        };
+        let open = RULES.replace("\t\treject # handle 9\n", "");
+        let see = |first: &str, rule: &str| {
+            let live = first.strip_suffix("}\n").unwrap().to_string() + &second(rule);
+            let b = bench(&live);
+            b.pc.put("/t/file", &live);
+            tries(&b, "usual in=deny now", "").0
+        };
+        let bad = "ip saddr @bad drop";
+        let list = see(&open, bad);
+        assert!(list.starts_with(&format!("{PLACE}- policy accept\n+ policy drop\n")) && !list.contains(" other"), "{list}");
+        assert_eq!(see(&open.replace("policy accept", "policy drop"), bad), "That is so already.\n");
+        let list = see(&open, "tcp dport 80 accept");
+        assert!(list.starts_with(PLACE) && list.contains("! others inet filter other\n"), "{list}");
+        // in a table of a program that only blocks a few addresses, nothing is lost by a chain that comes along
+        let theirs = "table inet f2b-table { # handle 7\n\tchain f2b-chain { # handle 1\n\t\ttype filter hook input priority filter - 1; policy accept;\n\t\ttcp dport 22 ip saddr @addr-set-sshd reject with icmp port-unreachable # handle 2\n\t}\n}\n";
+        for (own, wanted) in [
+            (open.clone(), "@ inet filter input\n- policy accept\n+ policy drop\n"),
+            ("table inet mine { # handle 9\n}\n".into(), "@ inet mine input\n+ policy drop\n"),
+        ] {
+            let b = bench(&(own.clone() + theirs));
+            b.pc.put("/t/file", own + theirs);
+            let list = tries(&b, "usual in=deny now", "").0;
+            assert!(list.starts_with(wanted) && !list.contains("! ip") && !list.contains("! lost"), "{list}");
+        }
+        // but what another program lets in would be
+        let theirs = "table ip filter { # handle 7\n\tchain INPUT { # handle 1\n\t\ttype filter hook input priority filter; policy accept;\n\t\ttcp dport 22 counter packets 1 bytes 2 xt match conntrack accept # handle 2\n\t}\n}\ntable inet mine { # handle 9\n}\n";
+        let b = bench(theirs);
+        b.pc.put("/t/file", theirs);
+        let list = tries(&b, "usual in=deny now", "").0;
+        assert!(list.starts_with("@ inet mine input\n+ policy drop\n+ meta nfproto ipv4 accept\n") && list.contains("! lost ip\n"), "{list}");
+        let theirs = theirs.replace("inet mine", "ip mine");
+        let b = bench(&theirs);
+        b.pc.put("/t/file", &theirs);
+        assert!(
+            tries(&b, "usual in=deny now", "stay").0.starts_with("A table that iptables or another program uses lets something in or out over IPv4")
+        );
+    }
+
     /// The file is loaded before the network is there.
     #[test]
     fn a_card_that_can_be_missing() {
@@ -1524,6 +1638,16 @@ mod tests {
         assert!(tries(&b, &rule("iif \"wg0\" accept", "kept"), "no").0.ends_with("+ iif \"wg0\" accept\n! cards wg0\n"));
         for (text, time) in [("iif \"wg0\" accept", "now"), ("iifname \"wg0\" accept", "kept"), ("oif \"lo\" accept", "kept")] {
             assert!(!tries(&b, &rule(text, time), "no").0.contains("! cards"), "{text}");
+        }
+        // a list behind it is about something else
+        for rule in [
+            "iif \"lo\" tcp dport { 22, 80 } accept",
+            "iif \"lo\" udp dport { 67, 68 } accept",
+            "iif \"lo\" ip6 saddr { fe80::/10, 2001:db8::/32 } accept",
+            "iif \"lo\" ct state established,related accept",
+        ] {
+            let list = tries(&b, &format!("nft write inet filter input last {} kept", base64::encode(rule.as_bytes())), "no").0;
+            assert!(list.contains(rule) && !list.contains("! cards"), "{list}");
         }
         // the way most people write it, which nft takes as well
         for (text, names) in [
@@ -1710,6 +1834,24 @@ mod tests {
         let b = bench(RULES);
         let list = tries(&b, "rule limit in tcp:23 192.0.2.0/24 any now", "").0;
         assert!(list.contains("+ ip saddr 192.0.2.0/24 tcp dport 23 ct state new add @crew-4-") && !list.contains("crew-6"), "{list}");
+    }
+
+    /// Behind the rule that counts, letting in would change nothing.
+    #[test]
+    fn as_often_as_it_likes_goes_in_front_of_a_limit() {
+        let limit = "tcp dport 22 ct state new add @crew-4-92b5062b { ip saddr limit rate over 6/minute burst 6 packets } drop";
+        let b = bench(&RULES.replace("\t\ttcp", &format!("\t\t{limit} # handle 7\n\t\ttcp")));
+        for (words, rule) in [("any", "tcp dport 22 accept"), ("192.0.2.5", "ip saddr 192.0.2.5 tcp dport 22 accept")] {
+            let (list, _, _, loaded) = tries(&b, &format!("rule allow in tcp:22 {words} any now"), "back");
+            assert_eq!(list, format!("{PLACE}+ {rule}\n"));
+            assert!(loaded.iter().any(|script| script.contains(&format!("insert rule inet filter input handle 7 {rule}\n"))), "{loaded:?}");
+        }
+        // where it is in front already, and for another port
+        let b = bench(&RULES.replace("\t\treject", &format!("\t\t{limit} # handle 10\n\t\treject")));
+        assert_eq!(tries(&b, "rule allow in tcp:22 any any now", "back").0, "This rule is there already.\n");
+        let (list, _, _, loaded) = tries(&b, "rule allow in tcp:443 any any now", "back");
+        assert_eq!(list, format!("{PLACE}+ tcp dport 443 accept\n"));
+        assert!(loaded.iter().any(|script| script.contains("handle 9 tcp dport 443 accept\n")), "{loaded:?}");
     }
 
     /// What the file has or lacks besides the change itself isn't changed in silence.

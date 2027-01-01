@@ -8,7 +8,7 @@ use crew::logs::moment;
 use crew::pc::Pc;
 use crew::system::Pm;
 use crew::text::capital;
-use crew::{repairs, tr};
+use crew::{repairs, services, tr};
 use egui::Ui;
 
 use super::Pages;
@@ -63,6 +63,8 @@ pub struct Near {
     cards: Vec<String>,
     /// Who is signed in from another computer.
     guests: String,
+    /// What systemd stops together with firewalld.
+    parts: Vec<String>,
 }
 
 #[derive(Default)]
@@ -920,6 +922,7 @@ impl Tool for Rules {
                 network: firewall::own_network(&work.pc).unwrap_or_default(),
                 cards: firewall::cards(&work.pc),
                 guests: repairs::guests(&work.pc).into_iter().collect::<Vec<_>>().join(", "),
+                parts: if look.kind == Kind::Firewalld { services::parts_at_work(&work.pc, "firewalld.service") } else { vec![] },
             };
             let hint = match work.system.pm {
                 pm @ Pm::Dnf => install_hint(pm, &[(pm, "iptables-services")]),
@@ -1015,6 +1018,12 @@ impl Tool for Rules {
                         wait: tr!("Looking what this changes. Nothing happens yet."),
                         note: Box::new(move |lines| Part::Warn(format!("{}\n\n{note}", firewall::changes(kind, &lines).0))),
                     }));
+                }
+                if self.near.parts.iter().any(|name| name == "fail2ban.service") {
+                    note += &format!(
+                        "\n{}",
+                        tr!("fail2ban is stopped with it. If it blocks with the help of firewalld, nobody is blocked until firewalld runs again.")
+                    );
                 }
                 by_admin(firewall::OFF, tr!("Turn off the firewall"), Part::Warn(note)).into()
             }

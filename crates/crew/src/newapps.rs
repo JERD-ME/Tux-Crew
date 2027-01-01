@@ -724,13 +724,15 @@ pub fn known_snap(name: &str, channel: &str, classic: bool) -> Fix {
 
 /// The store can have replaced the app since the user was asked. before: the question to the store.
 fn still_there(before: Vec<String>, work: Job) -> Job {
-    Arc::new(move |pc, emit| match replaced_by(&pc.ask(ONLINE, &[], &before).out) {
-        Some(other) => {
-            let words = tr!("Nothing was installed: this store has {other} instead by now.", other = printable(&other, NAME));
-            emit.line(&words);
-            ended::FAILED.into()
-        }
-        None => work(pc, emit),
+    Arc::new(move |pc, emit| {
+        let said = pc.ask(ONLINE, &[], &before);
+        let why = match replaced_by(&said.out) {
+            _ if said.code != 0 => tr!("Nothing was installed: the store doesn't say anything about it."),
+            Some(other) => tr!("Nothing was installed: this store has {other} instead by now.", other = printable(&other, NAME)),
+            None => return work(pc, emit),
+        };
+        emit.line(&why);
+        ended::FAILED.into()
     })
 }
 
@@ -1194,6 +1196,12 @@ mod tests {
         let mut said: Vec<String> = vec![];
         assert_eq!(fix.job.unwrap()(&pc, &mut said).code, ended::FAILED);
         assert_eq!(said, ["Nothing was installed: this store has org.example.New instead by now."]);
+        // or it doesn't answer any more
+        let (silent, ..) = bench(&[("flatpak remote-info", 1, "")], "");
+        let fix = draw(Maker::Unknown).install(&before, true).unwrap();
+        said.clear();
+        assert_eq!(fix.job.unwrap()(&silent, &mut said).code, ended::FAILED);
+        assert_eq!(said, ["Nothing was installed: the store doesn't say anything about it."]);
     }
 
     #[test]

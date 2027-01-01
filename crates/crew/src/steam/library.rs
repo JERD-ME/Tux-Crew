@@ -427,7 +427,7 @@ fn valve_tools(all: &[Installed], known: &Known) -> Vec<Tool> {
 // ---------- is it open? ----------
 
 /// The programs of the user: their numbers, and what they are called.
-fn own_programs(pc: &Pc) -> Vec<(i32, String)> {
+pub(crate) fn own_programs(pc: &Pc) -> Vec<(i32, String)> {
     let of = |pid: i32| {
         let status = pc.read(format!("/proc/{pid}/status"))?;
         let field = |name: &str| status.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);

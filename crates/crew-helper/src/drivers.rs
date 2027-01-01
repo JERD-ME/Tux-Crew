@@ -155,7 +155,7 @@ impl Helper {
     }
 
     /// The running kernel, and the newest one: after an update that is the one that needs the driver.
-    fn kernels_in_use(&self) -> Vec<String> {
+    pub fn kernels_in_use(&self) -> Vec<String> {
         let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let all = ["/usr/lib/modules", "/lib/modules"].iter().flat_map(|top| self.pc.list(top));
         let newest = all.filter(|p| p.join("modules.dep").exists()).map(|p| name(&p)).max_by_key(|v| Version::of(v));

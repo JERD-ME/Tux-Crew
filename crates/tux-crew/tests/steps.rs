@@ -483,6 +483,8 @@ fn stopping_skips_what_comes_after() {
     rig.helper.go_on();
     rig.idle();
     assert!(rig.output().contains("== Step next: skipped, you pressed Stop") && !rig.output().contains("never\n"), "{}", rig.output());
+    let run = &history::runs(&rig.pc)[0];
+    assert!(run.headline.starts_with("1 done, 1 skipped") && run.attention == [run.headline.clone()], "{run:?}"); // so it isn't called done
 }
 
 #[test]

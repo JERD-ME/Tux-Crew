@@ -78,6 +78,10 @@ fn a_command_of_plasma_stays_until_something_else_is_taken() {
     assert_eq!(std::fs::read_to_string(rig.pc.path("/home/alex/.config/kdeglobals")).unwrap(), set);
     rig.take("Open with", "Bird");
     rig.press("Save");
+    // the page can't bring the command back, so it asks first
+    rig.asks("Open with Bird: Web links and pages?");
+    assert_eq!(std::fs::read_to_string(rig.pc.path("/home/alex/.config/kdeglobals")).unwrap(), set);
+    rig.answer("y");
     rig.idle();
     rig.read("the new one", |lines| lines.iter().any(|l| l.contains("Web links and pages, Bird, You")));
 }

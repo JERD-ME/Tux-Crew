@@ -183,6 +183,8 @@ pub struct SchedulePage {
     /// Why there are none.
     trouble: String,
     filling: bool,
+    /// "Save schedule…" was pressed, and its question is still being put together.
+    asking: bool,
     open: BTreeSet<(String, bool)>,
     times: Vec<String>,
     time: usize,
@@ -207,6 +209,7 @@ impl SchedulePage {
             saved: None,
             trouble: String::new(),
             filling: false,
+            asking: false,
             open: BTreeSet::new(),
             time: times.iter().position(|t| *t == plan.time()).unwrap_or(0),
             times,
@@ -534,9 +537,15 @@ impl SchedulePage {
         let (wanted, alone) = (plan.clone(), self.alone);
         // it can have to ask some programs whether there are restore points
         let work = move |work: &Work| schedule::request(&work.pc, &wanted, &root, &work.system, &Settings::of(&work.pc));
-        bridge.aside(work, move |app, action| match action {
-            Ok(action) => SchedulePage::ask_to_save(&mut app.bridge, plan, &chosen, action, alone),
-            Err(why) => app.pages.schedule.outcome = why,
+        (self.asking, self.outcome) = (true, tr!("Looking at what this needs…"));
+        bridge.aside(work, move |app, action| {
+            let page = &mut app.pages.schedule;
+            page.asking = false;
+            page.outcome.clear();
+            match action {
+                Ok(action) => SchedulePage::ask_to_save(&mut app.bridge, plan, &chosen, action, alone),
+                Err(why) => page.outcome = why,
+            }
         });
     }
 
@@ -600,6 +609,14 @@ impl SchedulePage {
         if !lost.is_empty() {
             ask = ask.warn(tr!("These can't be brought back:")).part(titles(&lost));
         }
+        let unknown = plan.often.len() - chosen.len();
+        if unknown > 0 {
+            ask = ask.warn(trn!(
+                "{n} of these steps can't be named now. What it does was in the question when the schedule was saved.",
+                "{n} of these steps can't be named now. What they do was in the question when the schedule was saved.",
+                unknown
+            ));
+        }
         bridge.ask(ask, move |app, yes| {
             if yes {
                 app.pages.schedule.go(&mut app.bridge, action, tr!("Started."), false, |pc| {
@@ -632,6 +649,7 @@ impl SchedulePage {
         own: impl FnOnce(&Pc) -> Result<(), String> + Send + 'static,
     ) {
         if bridge.job.is_some() {
+            self.outcome = tr!("Nothing was done, because something else is at work. Try it again after that.");
             return;
         }
         self.outcome.clear();
@@ -744,7 +762,9 @@ impl Page for SchedulePage {
                 (now.why_not.is_none() && bridge.free(), !now.plan.often.is_empty(), now.busy, now.waiting.as_ref().map(|w| w.asking), now.runs.len())
             }
         };
+        let can = can && !self.asking;
         let ready = can && !self.rows.is_empty();
+        let filling = self.filling;
         let old_copy = bridge.admin.old_copy();
         let (mut turn, mut pressed) = (false, None);
         sections(
@@ -770,7 +790,7 @@ impl Page for SchedulePage {
                         if button(&tr!("Save schedule…")).main().show_if(ui, ready).clicked() {
                             pressed = Some(Press::Save);
                         }
-                        if button(&tr!("Run now…")).show_if(ui, can && saved && !busy).clicked() {
+                        if button(&tr!("Run now…")).show_if(ui, can && saved && !busy && !filling).clicked() {
                             pressed = Some(Press::Now);
                         }
                         if button(&tr!("Turn off…")).show_if(ui, can && saved).clicked() {

@@ -6,6 +6,8 @@ mod common;
 use common::{Rig, rig_with};
 use crew::pc::Pc;
 use crew::step::Mark;
+use egui::accesskit::Role;
+use egui_kittest::kittest::Queryable;
 
 const INFO: &str = "Server Name: PulseAudio (on PipeWire 1.4.9)\nDefault Sink: alsa_output.pci.analog\nDefault Source: x\n";
 const SINKS: &str = "Sink #1\n\tState: RUNNING\n\tName: alsa_output.pci.analog\n\tDescription: Loudspeakers\n\tSample Specification: s32le 2ch 48000Hz\n\tMute: yes\n\tVolume: front-left: 1 / 70% / 0 dB\n";
@@ -51,6 +53,33 @@ fn the_guide_finds_the_reason_and_offers_what_helps() {
     assert!(!rig.app().bridge.prompt.is_open()); // as harmless as the volume control
     rig.press("Something else");
     assert!(rig.can_use("The disk is full"));
+}
+
+/// Each has a line of its own under the same title, and each line its own button.
+#[test]
+fn two_controllers_with_something_wrong() {
+    let mut rig = guide(|pc| {
+        pc.put("/proc/bus/input/devices", crew::controllers::made_up::DEVICES);
+        for (place, product) in [("1-7", "XBOX ACC"), ("1-8", "Another")] {
+            for (file, text) in [("idVendor", "045e"), ("idProduct", "02e6"), ("product", product)] {
+                pc.put(&format!("/sys/bus/usb/devices/{place}/{file}"), text);
+            }
+            pc.put(&format!("/sys/bus/usb/devices/{place}:1.0/bInterfaceClass"), "ff");
+        }
+        pc
+    });
+    rig.press("A game controller doesn't work");
+    rig.until("it has looked", |app| app.pages.guide.checks.ran && app.bridge.job.is_none());
+    let found = rig.app().pages.guide.checks.found.clone();
+    let wrong = found.iter().filter(|r| r.title == "Game controllers" && r.status == Mark::Warn).count();
+    assert!(wrong > 1, "{found:?}");
+    assert_eq!(found[0].summary.matches("Game controllers").count(), 1, "{}", found[0].summary);
+    rig.picture("two-controllers");
+    let all = rig.window.query_all_by(|n| n.label().is_some_and(|l| l.starts_with("Open Controllers")) && n.role() == Role::Button);
+    let last = all.last().unwrap_or_else(|| panic!("{:?}", rig.buttons()));
+    last.click();
+    rig.frames(4);
+    assert_eq!(rig.app().pages.in_view("GAMING"), "CONTROLLERS");
 }
 
 #[test]
@@ -148,7 +177,7 @@ fn a_line_of_the_checkup_leads_to_the_page_that_knows_more() {
     assert!(!start.is_empty(), "{:?}", rig.buttons());
     rig.press(&start);
     rig.idle();
-    let button = rig.buttons().into_iter().find(|b| b.contains("Security check")).unwrap_or_else(|| panic!("{:?}", rig.buttons()));
+    let button = rig.buttons().into_iter().find(|b| b.contains("Security dashboard")).unwrap_or_else(|| panic!("{:?}", rig.buttons()));
     rig.picture("checkup-found");
     rig.press(&button);
     assert_eq!((rig.app().menu.page(), rig.app().pages.in_view("SECURITY")), ("SECURITY", "SECURITY CHECK"));

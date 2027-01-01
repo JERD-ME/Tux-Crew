@@ -199,6 +199,9 @@ fn each_part_is_on_one_page_of_the_menu() {
         let page = rig.page();
         assert_eq!((rig.app().pages.page_of(part), rig.app().pages.in_view(page)), (page, part));
     }
+    let every = tux_crew::pages::every_part();
+    let lost: Vec<&str> = crew::tools::TOOLS.iter().map(|tool| tool.part).filter(|part| !part.is_empty() && !every.contains(part)).collect();
+    assert!(lost.is_empty(), "{lost:?}");
 }
 
 #[test]
@@ -488,7 +491,7 @@ fn the_security_check_offers_its_repairs() {
     let mut rig = rig();
     rig.app().go_to("SECURITY");
     rig.frames(2);
-    rig.press("Run security check");
+    rig.press("Check everything");
     rig.idle();
     let page = &rig.app().pages.security;
     assert!(page.found().iter().any(|r| r.status != Mark::Info), "{:?}", page.found());
@@ -515,6 +518,28 @@ fn the_look_changes_at_once_and_stays() {
     rig.key(Key::Escape);
     rig.frames(2);
     assert!(rig.can_use("Licenses and bundled components"));
+}
+
+#[test]
+fn each_tool_leads_to_its_makers() {
+    let mut rig = rig();
+    rig.app().go_to("SETTINGS");
+    rig.frames(2);
+    rig.press("Tools that Tux Crew uses");
+    rig.frames(2);
+    assert!(rig.sees("Nearly every page is a window for programs of others"));
+    rig.picture("tools");
+    rig.write("Find a tool", "backups");
+    rig.frames(2);
+    assert!(!rig.buttons().iter().any(|name| name.starts_with("USBGuard")));
+    rig.press("restic, Encrypted backups · https://restic.net/");
+    assert_eq!(rig.app().bridge.opened.last().map(String::as_str), Some("https://restic.net/"));
+    rig.write("Find a tool", "no such tool");
+    rig.frames(2);
+    assert!(rig.sees("Nothing found."));
+    rig.press("Close");
+    rig.frames(2);
+    assert!(rig.can_use("Tools that Tux Crew uses"));
 }
 
 /// The buttons of the picker come once the disk has answered.

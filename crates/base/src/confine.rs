@@ -54,9 +54,17 @@ pub fn runs_anything(program: &str) -> bool {
 /// The admin helper says this in place of the log when that doesn't answer.
 pub const SILENT: &str = "the log didn't answer";
 
+/// So many lines are read.
+const MOST: &str = "4000";
+
+/// Are there older ones that aren't in this answer?
+pub fn is_cut(lines: usize) -> bool {
+    lines >= MOST.parse().expect("a number")
+}
+
 /// What asks the journal for all that was blocked in the last week, the newest first.
 pub fn journal() -> Vec<&'static str> {
-    let mut cmd = vec!["journalctl", "--since=-7d", "-r", "-n", "4000", "-o", "short-unix", "-q", "--no-hostname", "--no-pager", "--all"];
+    let mut cmd = vec!["journalctl", "--since=-7d", "-r", "-n", MOST, "-o", "short-unix", "-q", "--no-hostname", "--no-pager", "--all"];
     cmd.extend([
         "--case-sensitive=yes",
         "--grep=avc: +denied|apparmor=\"(DENIED|ALLOWED)\"|operation=\"userns_create\"",

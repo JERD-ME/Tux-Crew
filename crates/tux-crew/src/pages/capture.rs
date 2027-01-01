@@ -29,8 +29,10 @@ fn lasted(start: i64, end: i64, open: bool) -> String {
     let same = |form: &str| date(from, form) == date(to, form);
     let (start, end) = (Moment(from), Moment(to));
     match () {
-        () if !same("%z") => tr!("{start:%Y-%m-%d, %H:%M %Z} to {end:%H:%M %Z}", start, end), // summer time began or ended
         () if open => tr!("{start:%Y-%m-%d}, since {start:%H:%M}", start),
+        // summer time began or ended
+        () if !same("%z") && same("%Y-%m-%d") => tr!("{start:%Y-%m-%d, %H:%M %Z} to {end:%H:%M %Z}", start, end),
+        () if !same("%z") => tr!("{start:%Y-%m-%d, %H:%M %Z} to {end:%Y-%m-%d, %H:%M %Z}", start, end),
         () if same("%Y-%m-%d %H:%M") => date(from, "%Y-%m-%d, %H:%M"),
         () if same("%Y-%m-%d") => tr!("{start:%Y-%m-%d, %H:%M} to {end:%H:%M}", start, end),
         () => tr!("{start:%Y-%m-%d, %H:%M} to {end:%Y-%m-%d, %H:%M}", start, end),
@@ -299,5 +301,29 @@ impl Page for Capture {
     fn left(&mut self, _bridge: &mut Bridge) {
         self.again = None;
         self.now.clear(); // it isn't "now" any more when somebody comes back
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Runs in a process of its own: the time zone counts for all of it.
+    #[test]
+    fn when_summer_time_ends_meanwhile() {
+        const CHILD: &str = "TUX_CREW_TEST_OF_SUMMER_TIME";
+        if std::env::var_os(CHILD).is_none() {
+            let name = "pages::capture::tests::when_summer_time_ends_meanwhile";
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            let ended = child.args(["--exact", name]).env(CHILD, "1").env("TZ", "CET-1CEST,M3.5.0,M10.5.0/3").output().unwrap();
+            assert!(ended.status.success(), "{}", String::from_utf8_lossy(&ended.stdout));
+            return;
+        }
+        let evening = 1_792_875_600; // 2026-10-24, 23:00 in summer time, which ends that night
+        let hours = |n: i64| evening + n * 3600;
+        assert_eq!(lasted(evening, hours(1), false), "2026-10-24, 23:00 to 2026-10-25, 00:00");
+        assert_eq!(lasted(hours(1), hours(5), false), "2026-10-25, 00:00 CEST to 03:00 CET");
+        assert_eq!(lasted(evening, hours(34), false), "2026-10-24, 23:00 CEST to 2026-10-26, 08:00 CET");
+        assert_eq!(lasted(evening, hours(5), true), "2026-10-24, since 23:00");
     }
 }

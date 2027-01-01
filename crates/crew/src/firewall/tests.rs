@@ -239,6 +239,20 @@ fn what_a_rich_rule_does() {
     assert_eq!(rich("rule masquerade"), (None, None));
 }
 
+/// fail2ban takes its blocks back by itself, so they are nothing that the user hasn't kept yet.
+#[test]
+fn blocks_of_fail2ban_are_only_shown() {
+    let rule = |address: &str| format!("rule family=\"ipv4\" source address=\"{address}\" port port=\"22\" protocol=\"tcp\" reject");
+    let text = |own: &str| {
+        let now = format!("home (default, active)\n  rich rules: \n\t{}\n{own}", rule("203.0.113.9"));
+        of_text(&format!("@@ kind firewalld on\n@@ default\nhome\n@@ now\n{now}@@ kept\nhome\n@@ banned\nhome\t{}\n", rule("203.0.113.9")))
+    };
+    let look = text("");
+    assert!(look.rules.len() == 1 && look.rules[0].taken && look.rules[0].remove.is_none() && !look.is_loose(), "{:?}", look.rules);
+    let look = text(&format!("\t{}\n", rule("203.0.113.5")));
+    assert!(look.rules.len() == 2 && !look.rules[1].taken && look.rules[1].remove.is_some() && look.is_loose());
+}
+
 #[test]
 fn a_name_never_becomes_a_second_word() {
     let look =
@@ -270,6 +284,12 @@ fn nftables_without_a_real_rule() {
     assert!(!of_text(&text("\t\ttcp dport 22 drop # handle 4\n")).is_open());
     assert!(!of_text(&text("").replacen("policy accept", "policy drop", 1)).is_open());
     assert!(!of_text(NFT).is_open() && !of_text(FIREWALLD).is_open());
+    // the table of a program makes it no safer, unless it blocks all else
+    let program = |policy: &str| {
+        let chain = format!("\tchain filter_input {{\n\t\ttype filter hook input priority filter; policy {policy};\n\t}}\n");
+        format!("{}table inet opensnitch {{\n{chain}}}\n", text(""))
+    };
+    assert!(of_text(&program("accept")).is_open() && !of_text(&program("drop")).is_open());
 }
 
 #[test]
@@ -325,6 +345,7 @@ fn what_changes_in_words() {
     assert!(careful && text.contains("can't go online"));
     for (line, words) in [
         ("! strangers inet mine, ip filter", "keep things out: inet mine, ip filter. A firewall that you turn on here comes on top"),
+        ("! others inet filter other, inet mine input", "What inet filter other, inet mine input lets in has to stand here, too"),
         ("! left ip filter", "The table ip filter is in your file, but iptables or another program uses it, too."),
     ] {
         let (text, careful) = lines(&[line]);
@@ -447,7 +468,7 @@ fn the_rest_of_iptables() {
     );
     let others: Vec<_> = look.others.iter().map(|o| (o.name.as_str(), o.counts)).collect();
     let programs = [("filter: f2b-sshd", false), ("nat: DOCKER", false)];
-    assert_eq!(others, [programs[0], programs[1], ("ip docker-bridges", true), ("iptables-legacy, IPv4", true)]);
+    assert_eq!(others, [programs[0], programs[1], ("ip docker-bridges", false), ("iptables-legacy, IPv4", true)]);
     assert_eq!(look.others[0].text, "IPv4:\n-N f2b-sshd");
     // the two differ, so there is something to change
     assert_eq!(super::usual(&look, &[(Way::Out, Verdict::Allow)], "").unwrap(), "firewall usual out=allow");

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use crate::appnames::{self, Names};
 use crate::checks::{NEWEST, Tally};
 use crate::cleanup::quoted;
-use crate::files::write_whole;
+use crate::files::keep_whole;
 use crate::logs;
 use crate::names;
 use crate::odd;
@@ -467,10 +467,11 @@ fn the_pc_itself(broad: usize, hardware: &[f64]) -> Option<Report> {
 struct Deleted {
     /// Times after this one say nothing: the clock is behind now, or it was ahead then.
     latest: f64,
+    /// All until then are gone, or all of one program. Only read: the clock can be wrong for a while, and then such a time hides others.
     all: f64,
     programs: BTreeMap<String, f64>,
-    /// Those from a time when the clock was ahead, with their program. Only these: "until then" would hide all that come before the clock is there.
-    ahead: Vec<(String, f64)>,
+    /// Each one that is gone, with its program.
+    each: Vec<(String, f64)>,
 }
 
 fn deleted_file(pc: &Pc) -> PathBuf {
@@ -481,20 +482,16 @@ impl Deleted {
     fn load(pc: &Pc) -> Deleted {
         let file: Value = std::fs::read(deleted_file(pc)).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
         let programs = file["programs"].as_object().into_iter().flatten().filter_map(|(name, at)| Some((name.clone(), at.as_f64()?))).collect();
-        let ahead = file["ahead"].as_array().into_iter().flatten();
-        let ahead = ahead.filter_map(|one| Some((one[0].as_str()?.to_string(), one[1].as_f64()?))).collect();
-        Deleted { latest: pc.now() + 1.0, all: file["all"].as_f64().unwrap_or(0.0), programs, ahead }
+        let each = ["ahead", "each"].iter().filter_map(|key| file[key].as_array()).flatten();
+        let each = each.filter_map(|one| Some((one[0].as_str()?.to_string(), one[1].as_f64()?))).collect();
+        Deleted { latest: pc.now() + 1.0, all: file["all"].as_f64().unwrap_or(0.0), programs, each }
     }
     /// Until when the crashes of this program are gone.
     fn until(&self, name: &str) -> f64 {
         [self.all, self.programs.get(name).copied().unwrap_or(0.0)].into_iter().filter(|at| *at <= self.latest).fold(0.0, f64::max)
     }
-    /// Is there a time that says nothing yet? It stays as it is until then.
-    fn waits(&self, name: &str) -> bool {
-        self.all.max(self.programs.get(name).copied().unwrap_or(0.0)) > self.latest
-    }
     fn has(&self, crash: &Crash) -> bool {
-        crash.time <= self.until(&crash.name) || self.ahead.iter().any(|(name, at)| *name == crash.name && (at - crash.time).abs() < 0.001)
+        crash.time <= self.until(&crash.name) || self.each.iter().any(|(name, at)| *name == crash.name && (at - crash.time).abs() < 0.001)
     }
 }
 
@@ -711,26 +708,12 @@ pub fn deleted(pc: &Pc, crashes: &[Crash], programs: Option<&BTreeSet<String>>, 
     let left: BTreeSet<&str> = crashes.iter().filter(stays).map(|c| &c.name[..]).collect();
     let mine = |name: &str| programs.is_none_or(|names| names.contains(name));
     let all_gone = !left.iter().any(|name| mine(name));
-    // one that nobody has seen yet is newer than these. A thousandth of a second: numbers in a file can be rounded
-    let mut newest: BTreeMap<String, f64> = BTreeMap::new();
-    for c in crashes.iter().filter(|c| mine(&c.name) && !left.contains(&c.name[..])) {
-        if c.time > now || deleted.waits(&c.name) {
-            deleted.ahead.push((c.name.clone(), c.time));
-            continue;
-        }
-        let at = newest.entry(c.name.clone()).or_default();
-        *at = at.max(c.time + 0.001);
-    }
-    if programs.is_none() && all_gone {
-        deleted.all = newest.into_values().fold(deleted.all, f64::max);
-    } else {
-        deleted.programs.extend(newest);
-    }
+    let gone = crashes.iter().filter(|c| mine(&c.name) && !left.contains(&c.name[..]));
+    deleted.each.extend(gone.map(|c| (c.name.clone(), c.time)));
     let is_looked_at = |at: f64| now - at < f64::from(DAYS) * DAY; // older ones aren't any more
     deleted.programs.retain(|_, at| is_looked_at(*at));
-    deleted.ahead.retain(|(_, at)| is_looked_at(*at));
-    std::fs::create_dir_all(names::data(pc))?;
-    write_whole(&deleted_file(pc), json!({"all": deleted.all, "programs": deleted.programs, "ahead": deleted.ahead}).to_string())?;
+    deleted.each.retain(|(_, at)| is_looked_at(*at));
+    keep_whole(&deleted_file(pc), json!({"all": deleted.all, "programs": deleted.programs, "each": deleted.each}).to_string())?;
     Ok(all_gone)
 }
 
@@ -1097,7 +1080,10 @@ Stack trace of thread 4243:
         assert!(deleted(&pc, &all[1..], None, true, &there).unwrap());
         assert!(all.iter().all(hidden));
         assert!(!hidden(&crash("a", NOW + 10.0)) && !hidden(&crash("ahead", NOW + 20.0)) && !hidden(&crash("c", NOW + 9001.0)));
-        // a note with such a time in it says nothing before that time has come
+        // the clock was ahead by two hours for a while. When that time comes, what crashed meanwhile isn't hidden
+        let later = Pc::pretend(folder.path()).at(NOW + 9010.0);
+        assert!(Deleted::load(&later).has(&all[2]) && !Deleted::load(&later).has(&crash("b", NOW + 5000.0)));
+        // a file with one time for all: it says nothing before that time has come
         std::fs::write(deleted_file(&pc), format!(r#"{{"all": {}, "programs": {{"a": {}}}}}"#, NOW + 9e6, NOW + 9e6)).unwrap();
         assert!(!hidden(&crash("a", NOW - 1.0)) && !hidden(&crash("b", NOW - 1.0)));
     }
@@ -1112,9 +1098,9 @@ Stack trace of thread 4243:
         let there = BTreeSet::new();
         assert!(deleted(&pc, &[&all[..], &[newest]].concat(), None, true, &there).unwrap());
         let hidden = |pc: &Pc| all.iter().filter(|c| Deleted::load(pc).has(c)).count();
-        assert_eq!((hidden(&pc), hidden(&behind)), (2, 0));
+        assert_eq!((hidden(&pc), hidden(&behind)), (2, 2));
         assert!(deleted(&behind, &all, Some(&["a".to_string()].into()), true, &there).unwrap());
-        assert_eq!((hidden(&behind), hidden(&pc)), (1, 2));
+        assert_eq!((hidden(&behind), hidden(&pc)), (2, 2));
     }
 
     /// The window for the password was closed, or the helper left something where it is.

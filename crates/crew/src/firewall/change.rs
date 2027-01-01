@@ -453,6 +453,21 @@ pub fn changes(kind: Kind, lines: &[String]) -> (String, bool) {
                 let name = if rest == "ip" { "IPv4" } else { "IPv6" };
                 text.push(tr!("Your tables aren't for {name}, so with that everything still gets through.", name));
             }
+            "!" if ["lost ip", "lost ip6"].contains(&rest.as_str()) => {
+                careful = true;
+                let name = if rest == "lost ip" { "IPv4" } else { "IPv6" };
+                text.push(tr!(
+                    "A table that iptables or another program uses lets something in or out over {name}, and that would be blocked, too. So with that everything still gets through there.",
+                    name
+                ));
+            }
+            "!" if rest.starts_with("others ") => {
+                careful = true;
+                text.push(tr!(
+                    "Everything has to get through more than one chain, and this one blocks all else now. What {name} lets in has to stand here, too, or it is blocked.",
+                    name = &rest[7..]
+                ));
+            }
             "!" if rest == "file" => {
                 text.push(tr!("So that all that is at work is kept, this also changes in what is loaded at the start of the PC:"));
             }

@@ -52,30 +52,30 @@ fn change_here(h: &mut Helper, words: &[&str]) -> Step {
             let Some(new) = decoded(line).and_then(|line| fstab::read(&line).pop()) else { return h.unsupported() };
             fits(h, &new, None)?;
             is_on(h, name, mark, &new)?;
-            let freed = clear(h, &new)? | free(h, name)?;
+            let first = clear(h, &new)?;
+            let freed = tells(h, first, free(h, name))? | first;
             tells(h, freed, put(h, &text, &fstab::with(&text, &new), &new))?;
             if mine == "mine" { own(h, &new.place) } else { Ok(()) }
         }
         ["change", old, line] => {
-            let (Some(old), Some(new)) = (decoded(old).and_then(|old| known(&text, &old)), decoded(line).and_then(|line| fstab::read(&line).pop()))
+            let (Some(old), Some(new)) =
+                (decoded(old).and_then(|old| known(h, &text, &old)), decoded(line).and_then(|line| fstab::read(&line).pop()))
             else {
                 return h.end(CHANGED, GONE);
             };
             fits(h, &new, Some(&old))?;
             let Some(next) = fstab::changed(&text, &old.text, &Change::Into(&new)) else { return h.end(CHANGED, GONE) };
-            if Path::new(&new.place) != Path::new(&old.place) {
-                clear(h, &new)?;
-            }
+            let freed = Path::new(&new.place) != Path::new(&old.place) && clear(h, &new)?;
             let was_there = is_mounted(h, &old.place);
-            let_go(h, &old.place)?;
+            clear(h, &old)?;
             let done = put(h, &text, &next, &new);
             if done.is_err() && old.on && was_there && !is_mounted(h, &old.place) {
                 h.run(&["mount", &old.place]);
             }
-            done
+            tells(h, freed || was_there && !is_mounted(h, &old.place), done)
         }
         ["on", line] => {
-            let Some(old) = decoded(line).and_then(|line| known(&text, &line)) else { return h.end(CHANGED, GONE) };
+            let Some(old) = decoded(line).and_then(|line| known(h, &text, &line)) else { return h.end(CHANGED, GONE) };
             let Some(next) = fstab::changed(&text, &old.text, &Change::On) else { return h.end(CHANGED, GONE) };
             if fstab::read(&text).iter().any(|line| line.on && line.place == old.place) {
                 return h.end(WRONG, "Refused: another line has the same folder.");
@@ -84,7 +84,7 @@ fn change_here(h: &mut Helper, words: &[&str]) -> Step {
             tells(h, freed, put(h, &text, &next, &old))
         }
         [how @ ("off" | "remove"), line] => {
-            let Some(old) = decoded(line).and_then(|line| known(&text, &line)) else { return h.end(CHANGED, GONE) };
+            let Some(old) = decoded(line).and_then(|line| known(h, &text, &line)) else { return h.end(CHANGED, GONE) };
             let change = if how == "off" { Change::Off } else { Change::Remove };
             let Some(next) = fstab::changed(&text, &old.text, &change) else { return h.end(CHANGED, GONE) };
             write(h, &next)?;
@@ -99,7 +99,7 @@ fn change_here(h: &mut Helper, words: &[&str]) -> Step {
 }
 
 /// Says that a drive isn't mounted any more, if nothing came of the step for which it had to go.
-fn tells(h: &Helper, freed: bool, done: Step) -> Step {
+fn tells<T>(h: &Helper, freed: bool, done: Result<T, i32>) -> Result<T, i32> {
     if freed && done.is_err() {
         h.say("The drive isn't mounted any more. Mount it again on the page “Drives”.");
     }
@@ -107,9 +107,9 @@ fn tells(h: &Helper, freed: bool, done: Step) -> Step {
 }
 
 /// This line of the file, if it can be changed.
-fn known(text: &str, line: &str) -> Option<Line> {
+fn known(h: &Helper, text: &str, line: &str) -> Option<Line> {
     let all = fstab::read(text);
-    all.iter().find(|one| one.text == line && fstab::is_extra(one, &all)).cloned()
+    all.iter().find(|one| one.text == line && fstab::is_extra(one, &all) && !fstab::has_a_key(&h.pc, one)).cloned()
 }
 
 fn fits(h: &Helper, new: &Line, old: Option<&Line>) -> Step {
@@ -141,6 +141,9 @@ fn is_on(h: &Helper, name: &str, mark: &str, new: &Line) -> Step {
     let link = fs::read_link(h.pc.path("/dev/disk/by-uuid").join(id)).unwrap_or_default();
     // it only leads to one of several disks with the same file system. For all others it says which one gets mounted: a copy has the same id
     let is_on_several = || ["btrfs", "bcachefs"].contains(&new.kind.as_str()) && disk::id_of(&h.pc, name).eq_ignore_ascii_case(id);
+    if there.is_some() && is_on_several() && disk::has_a_twin(&h.pc, name) {
+        return h.end(WRONG, "Refused: another drive has the very same ids, as after a copy of all of it. Take one of the two out first.");
+    }
     if there.is_some() && !id.is_empty() && (link.file_name().is_some_and(|one| one == name) || is_on_several()) {
         return Ok(());
     }
@@ -490,6 +493,14 @@ mod tests {
         made_up::mounts(&b.pc, &[]);
         assert_eq!(h.act(&format!("fstab on {}", word(&off.text))), Ok(()));
         b.said();
+        // it is said that the drive isn't mounted any more, also when another folder is wanted and can't be had
+        made_up::mounts(&b.pc, &[("8:17", "/dev/sdb1", "/mnt/old")]);
+        b.pc.put("/mnt/full/x", "");
+        let full = "UUID=2 /mnt/full ext4 nofail 0 2";
+        assert_eq!(h.act(&format!("fstab change {} {}", word(line), word(full))), Err(WRONG));
+        let said = b.said();
+        assert!(said.contains("which nobody could see any more"), "{said}");
+        made_up::mounts(&b.pc, &[]);
         // another folder, and more options
         let next = "UUID=2 /mnt/new ext4 nofail,ro 0 2";
         assert_eq!(h.act(&format!("fstab change {} {}", word(line), word(next))), Ok(()));
@@ -586,6 +597,16 @@ mod tests {
         // any other one is a copy, and the drive with the link would be mounted in its place
         assert_eq!(h.act(&on_sdc(NEW)), Err(CHANGED));
         assert_eq!(h.act(&on_sdc(&btrfs)), Ok(()), "{}", b.said());
+        // they differ in the second id. In a copy of the whole drive, that one is the same, too
+        b.pc.put(FILE, TEXT);
+        for (sub, said) in [("a", Ok(())), ("b", Err(WRONG))] {
+            b.pc.put("/run/udev/data/b8:17", format!("E:ID_FS_UUID=12-ab\nE:ID_FS_UUID_SUB={sub}\n"));
+            b.pc.put("/run/udev/data/b8:33", "E:ID_FS_UUID=12-ab\nE:ID_FS_UUID_SUB=b\n");
+            b.said();
+            assert_eq!(h.act(&on_sdc(&btrfs)), said, "{}", b.said());
+            b.pc.put(FILE, TEXT);
+        }
+        assert!(b.said().contains("another drive has the very same ids"));
     }
 
     /// As installers name what LVM and LUKS have made.

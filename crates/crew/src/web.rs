@@ -46,6 +46,10 @@ fn proxy(pc: &Pc, host: &str) -> Result<Option<ureq::Proxy>, ureq::Error> {
     named("https_proxy").or_else(|| named("all_proxy")).map(|address| ureq::Proxy::new(address.trim())).transpose()
 }
 
+pub fn has_proxy(pc: &Pc, host: &str) -> bool {
+    !matches!(proxy(pc, host), Ok(None))
+}
+
 /// The name of the server in an address.
 pub fn host_of(address: &str) -> &str {
     address.split("://").nth(1).and_then(|rest| rest.split(['/', ':']).next()).unwrap_or_default()

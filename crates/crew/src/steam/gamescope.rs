@@ -184,7 +184,12 @@ pub struct Scope {
 impl Scope {
     /// Has it this option, with its dashes?
     pub fn knows(&self, option: &str) -> bool {
-        self.known.is_empty() || self.known.contains(option)
+        self.unsure() || self.known.contains(option)
+    }
+
+    /// Is it unknown which options it has?
+    pub fn unsure(&self) -> bool {
+        self.known.is_empty()
     }
 
     /// What Flatpak has to install for this Steam, so that there are numbers of MangoHud.

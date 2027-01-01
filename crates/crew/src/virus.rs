@@ -98,6 +98,13 @@ pub struct Scan {
     unclear: Vec<(Vec<PathBuf>, String)>,
 }
 
+impl Finding {
+    /// What lies there now, if anything does.
+    pub fn at(path: PathBuf, name: String) -> Finding {
+        Finding { id: Stat::of(&path).ok().map(|st| st.id()), path, name }
+    }
+}
+
 /// Is the file that was found still there, and not another one with its name?
 pub fn is_there(f: &Finding) -> bool {
     f.id.is_some() && Stat::of(&f.path).ok().map(|st| st.id()) == f.id
@@ -275,7 +282,7 @@ impl Scan {
         }
         clear(emit);
         emit.line(&tr!("FOUND {name} in {path}", name, path = printable(&shown(pc, &path), LONGEST)));
-        self.found.push(Finding { id: Stat::of(&path).ok().map(|st| st.id()), path, name });
+        self.found.push(Finding::at(path, name));
     }
 
     /// Looks at each of the files alone that a line can mean. Then the number that the scanner ends with says which one it is.

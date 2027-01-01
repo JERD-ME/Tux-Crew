@@ -16,7 +16,7 @@ use crate::hwinfo::{self, Facts, Page, Row, Screen, folder, joined, meminfo, nam
 use crate::pc::{Pc, TOO_SLOW};
 use crate::text::{human, without_escapes};
 use crate::words::thousands;
-use crate::{system, tasks, word};
+use crate::{managers, system, tasks, word};
 
 /// The programs of all window managers.
 pub(crate) fn window_managers() -> impl Iterator<Item = &'static str> {
@@ -309,7 +309,7 @@ pub fn running(pc: &Pc) -> Vec<String> {
 }
 
 pub fn window_manager(pc: &Pc, programs: &[String]) -> String {
-    let name = MANAGERS.iter().find(|(program, ..)| programs.iter().any(|p| tasks::one_of(&[program], p))).map(|(program, name, askable)| {
+    let name = MANAGERS.iter().find(|(program, ..)| programs.iter().any(|p| managers::one_of(&[program], p))).map(|(program, name, askable)| {
         let version = if *askable { version_of(pc, &[program, "--version"]) } else { String::new() };
         joined([(*name).into(), version], " ")
     });

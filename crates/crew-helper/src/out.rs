@@ -53,6 +53,11 @@ impl Out {
         Err(code)
     }
 
+    /// For a thread that passes something on.
+    pub fn again(&self) -> Option<File> {
+        self.0.try_clone().ok()
+    }
+
     /// For a program that prints right into it.
     pub fn stdio(&self) -> Stdio {
         self.0.try_clone().map_or_else(|_| Stdio::null(), Stdio::from)

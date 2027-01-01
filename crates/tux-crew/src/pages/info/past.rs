@@ -113,6 +113,9 @@ fn graphs(lines: &[Line], today: &str, span: i64) -> Vec<Graph> {
 impl Past {
     /// Comes into view.
     pub fn opened(&mut self, bridge: &mut Bridge) {
+        if self.busy {
+            return; // that brings all there is
+        }
         // today's values belong to it, but writing them down happens only once a day
         let today = health::day_of(bridge.pc.now());
         let first = std::mem::replace(&mut self.noted, today.clone()) != today;
@@ -230,7 +233,9 @@ impl Past {
             );
         }
         if delete {
-            let ask = Ask::new(tr!("Delete the values of health over time?")).warn(tr!("All days so far are lost, and this can't be undone."));
+            let ask = Ask::new(tr!("Delete the values of health over time?")).warn(tr!(
+                "All days so far are lost, and this can't be undone. Only the times to start up come back, as far as the system log still has them."
+            ));
             bridge.ask(ask, |app, yes| {
                 if yes {
                     let App { pages, bridge, .. } = app;

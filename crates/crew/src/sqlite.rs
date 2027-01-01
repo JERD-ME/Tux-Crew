@@ -155,7 +155,7 @@ impl Drop for Database {
 }
 
 /// Makes a database for a test.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(crate) fn make(path: &Path, statements: &str) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, "").unwrap();

@@ -19,10 +19,11 @@ use regex::{Captures, Regex};
 use serde_json::{Map, Value as Json};
 
 use crate::cleanup::normal;
-use crate::copies;
+use crate::copies::{self, Place};
 use crate::files::{Mount, mounts_of};
 use crate::pc::{Pc, TOO_SLOW, in_folder};
 use crate::report::Report;
+use crate::sealed;
 use crate::sqlite::Database;
 use crate::step::Mark;
 use crate::system::{Pm, System, os_release};
@@ -139,6 +140,8 @@ struct Tool {
     last: Last,
     /// The newest run ended with an error.
     failed: bool,
+    /// It has found out itself that what it saved is damaged.
+    broken: bool,
     /// The date only says when it was started, not how it went.
     begun: bool,
     /// Does it start by itself?
@@ -161,6 +164,7 @@ impl Tool {
             kind,
             last: Last::Unknown,
             failed: false,
+            broken: false,
             begun: false,
             itself: None,
             near: false,
@@ -1503,16 +1507,32 @@ impl Look<'_> {
         found
     }
 
-    /// Those of this app's own page.
+    /// Those of this app's own pages, plain and encrypted ones.
     fn own(&self) -> Option<Tool> {
-        let all = match copies::load(self.pc) {
-            Ok(all) if all.is_empty() => return None,
-            Ok(all) => all,
-            Err(why) => return Some(Tool::new(crate::names::NAME, Kind::Unsure).note(capital(&why) + ".")),
+        struct Own {
+            name: String,
+            from: Vec<PathBuf>,
+            to: Place,
+            last: Option<copies::Last>,
+            good: Option<f64>,
+            /// Its own trial has found it damaged.
+            broken: bool,
+        }
+        let plain = copies::load(self.pc).map(|all| {
+            let own = |b: copies::Backup| Own { name: b.name, from: vec![b.from], to: b.to, last: b.last, good: b.good, broken: false };
+            all.into_iter().map(own).collect::<Vec<_>>()
+        });
+        let shut = sealed::load(self.pc).map(|all| {
+            let own = |b: sealed::Sealed| Own { broken: b.is_broken(), name: b.name, from: b.from, to: b.to, last: b.last, good: b.good };
+            all.into_iter().map(own).collect::<Vec<_>>()
+        });
+        let all: Vec<Own> = match (plain, shut) {
+            (Ok(plain), Ok(shut)) => [plain, shut].into_iter().flatten().collect(),
+            (Err(why), _) | (_, Err(why)) => return Some(Tool::new(crate::names::NAME, Kind::Unsure).note(capital(&why) + ".")),
         };
         // one that goes well every day says nothing about the others
         let worst = all.iter().min_by(|a, b| a.good.unwrap_or(0.0).total_cmp(&b.good.unwrap_or(0.0)))?;
-        let place = |b: &copies::Backup| if let copies::Place::Folder(to) = &b.to { to.to_str().map(String::from) } else { None };
+        let place = |b: &Own| if let Place::Folder(to) = &b.to { to.to_str().map(String::from) } else { None };
         let home = Path::new(&self.home);
         let mut tool = Tool::new(crate::names::NAME, Kind::Files);
         if all.len() > 1 {
@@ -1522,11 +1542,16 @@ impl Look<'_> {
         if ended(|last| last.partly) {
             tool = tool.note(tr!("Some files couldn't be saved in its last run. Run the backup on the page Backups to see which."));
         }
+        if let Some(b) = all.iter().find(|b| b.broken) {
+            tool = tool.note(tr!("The last trial of {name} found that it is damaged. Make a new one at another place.", name = b.name));
+        }
+        let holds = |from: &PathBuf| home.starts_with(self.pc.shown(from)) || self.pc.shown(from).starts_with(home);
         Some(Tool {
             last: worst.good.map_or(Last::Never, Last::At),
             failed: ended(|last| !last.worked && !last.partly),
+            broken: all.iter().any(|b| b.broken),
             near: self.all_near(all.iter().map(place)),
-            home: Some(all.iter().any(|b| home.starts_with(self.pc.shown(&b.from)) || self.pc.shown(&b.from).starts_with(home))),
+            home: Some(all.iter().any(|b| b.from.iter().any(holds))),
             ..tool
         })
     }
@@ -1547,6 +1572,7 @@ impl Look<'_> {
     fn verdict(&self, tool: &Tool) -> (Mark, String) {
         let name = tool.name;
         let words = match tool.last {
+            _ if tool.broken => tr!("A backup of {name} is damaged", name),
             _ if tool.failed => tr!("The last run of {name} ended with an error", name),
             Last::Never => tr!("{name} is set up, but has never finished a backup", name),
             Last::At(at) if self.now - at > LONG_AGO => tr!("{name} is set up, but last ran {look}", name, look = self.ago(at)),
@@ -1623,7 +1649,7 @@ fn advice(system: &System) -> Vec<String> {
         vec![back_in_time(), deja_dup(), vorta()]
     };
     let mut lines = vec![
-        tr!("The page Backups of this app copies folders to another drive, another computer or a cloud storage."),
+        tr!("The page Backups of this app copies folders to another drive, another computer or a cloud storage, also encrypted."),
         tr!("Good free tools for this desktop:"),
     ];
     lines.extend(tools.iter().map(|tool| format!("  {tool}")));
@@ -2719,6 +2745,28 @@ mod tests {
         put(&pc, done).unwrap();
         put(&pc, Backup { id: "2".into(), name: "All".into(), from: pc.home.clone(), ..one }).unwrap();
         made.expect(Mark::Info, &["Tux Crew is set up, but has never finished a backup", "needs it most: All."]);
+    }
+
+    #[test]
+    fn encrypted_backups_of_this_app() {
+        let made = Made::new(&["restic"]);
+        made.mounts(&["/ / ext4 /dev/sda2", "/ /mnt/drive ext4 /dev/sdb1"]);
+        let pc = made.pc();
+        let list = crate::names::config(&pc).join("encrypted-backups.json");
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        let put = |good: &str| {
+            let (from, to) = (pc.home.join("Documents"), pc.path("/mnt/drive/Encrypted backup"));
+            let row = format!(
+                r#"[{{"id": "1", "name": "Papers", "from": [{from:?}], "kind": "folder", "folder": {to:?}, "skip": [], "no caches": true, "keep": "long", "good": {good}}}]"#
+            );
+            std::fs::write(&list, row).unwrap();
+        };
+        put("null");
+        made.expect(Mark::Info, &["Tux Crew is set up, but has never finished a backup"]);
+        put(&pc.now().to_string());
+        made.expect(Mark::Ok, &["Tux Crew is set up, last run today"]);
+        std::fs::write(&list, "[{").unwrap();
+        made.expect(Mark::Info, &["Tux Crew", "The list of backups is damaged"]);
     }
 
     fn unfriendly() -> Made {

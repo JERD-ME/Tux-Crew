@@ -30,6 +30,22 @@ pub fn of_apps(pc: &Pc) -> Vec<PathBuf> {
     all.filter(|t| !t.is_symlink() && !disks.lead_away(&t.join("files"))).collect()
 }
 
+/// Those at the top of other drives of this PC, such as a stick, for what was deleted there.
+fn of_drives(pc: &Pc) -> Vec<PathBuf> {
+    let drives = crate::files::mount_table(pc).into_iter().filter(|mount| mount.source.starts_with("/dev"));
+    let places = drives.flat_map(|mount| [format!(".Trash-{}", pc.uid), format!(".Trash/{}", pc.uid)].map(|name| pc.path(mount.place.join(name))));
+    let mut all: Vec<PathBuf> = places.collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+/// How many things are in all that a file manager would show.
+pub fn count(pc: &Pc) -> usize {
+    let all: Vec<PathBuf> = own(pc).into_iter().chain(of_apps(pc)).chain(of_drives(pc)).collect();
+    all.iter().map(|trash| inside(trash, "files").len()).sum()
+}
+
 /// The Trash of the user, which the file manager shows.
 fn own(pc: &Pc) -> Vec<PathBuf> {
     vec![pc.data_home().join("Trash")]
@@ -302,6 +318,19 @@ mod tests {
         assert!(!first.exists() && !note.exists() && later.exists() && later_note.exists() && sizes.exists());
         assert_eq!(act(&home.pc, &fix).0, 0); // one approval is good for one time
         assert!(later.exists());
+    }
+
+    #[test]
+    fn what_was_deleted_on_a_stick_counts_too() {
+        let home = Home::new();
+        assert_eq!(count(&home.pc), 0);
+        home.put(&format!("{FILES}/a"), "x");
+        home.put(".var/app/org.example.see/data/Trash/files/b", "x");
+        home.pc.put("/proc/self/mountinfo", "20 1 8:1 / / rw - ext4 /dev/sda1 rw\n31 20 8:17 / /run/media/alex/A\\040stick rw - vfat /dev/sdb1 rw\n32 20 0:50 / /mnt/nas rw - nfs4 nas:/x rw\n");
+        for place in ["/run/media/alex/A stick", "/mnt/nas"] {
+            home.pc.put(&format!("{place}/.Trash-{}/files/c", home.pc.uid), "x");
+        }
+        assert_eq!(count(&home.pc), 3);
     }
 
     #[test]

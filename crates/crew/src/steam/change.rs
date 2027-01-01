@@ -449,13 +449,13 @@ impl Work<'_> {
 }
 
 /// The file as it was before the last change.
-fn beside(file: &Path) -> PathBuf {
+pub(crate) fn beside(file: &Path) -> PathBuf {
     let mut name = file.file_name().unwrap_or_default().to_owned();
     name.push(".before-tux-crew");
     file.with_file_name(name)
 }
 
-fn put(file: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn put(file: &Path, bytes: &[u8]) -> io::Result<()> {
     let mode = file.metadata()?.mode() & 0o777;
     let old = beside(file);
     keep_private(&old, fs::read(file)?)?;
@@ -588,7 +588,7 @@ fn forget_last(pc: &Pc, plan: &Plan, undone: &[&Row]) -> io::Result<()> {
     keep_private(&record(pc), Json::Array(all).to_string())
 }
 
-fn is_gone(file: &Path) -> bool {
+pub(crate) fn is_gone(file: &Path) -> bool {
     file.symlink_metadata().is_err_and(|e| matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory))
 }
 

@@ -350,6 +350,17 @@ pub enum User {
     Bottles,
 }
 
+impl User {
+    pub fn program(self) -> &'static str {
+        match self {
+            User::Steam => "Steam",
+            User::Lutris => "Lutris",
+            User::Heroic => "Heroic",
+            User::Bottles => "Bottles",
+        }
+    }
+}
+
 /// One program on this PC, and the folder where it looks for this kind of thing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Home {
@@ -363,7 +374,12 @@ pub struct Home {
 }
 
 /// A folder that the user has given to Lutris instead of the usual one.
-fn of_lutris(pc: &Pc, data: &Path, config: &Path, key: &str) -> Option<PathBuf> {
+pub(crate) fn of_lutris(pc: &Pc, data: &Path, config: &Path, key: &str) -> Option<PathBuf> {
+    said_of_lutris(pc, data, config, key).filter(|value| value.starts_with('/')).map(|value| pc.path(value))
+}
+
+/// What Lutris has in its own settings under this name.
+pub(crate) fn said_of_lutris(_pc: &Pc, data: &Path, config: &Path, key: &str) -> Option<String> {
     let read = |file: PathBuf| fs::read_to_string(file).ok();
     let text = read(config.join("lutris/lutris.conf")).or_else(|| read(data.join("lutris.conf")))?;
     let mut ours = false;
@@ -372,12 +388,12 @@ fn of_lutris(pc: &Pc, data: &Path, config: &Path, key: &str) -> Option<PathBuf> 
             ours = line == "[lutris]";
         }
         let (name, value) = line.split_once('=').filter(|_| ours)?;
-        (name.trim() == key && value.trim().starts_with('/')).then(|| pc.path(value.trim()))
+        (name.trim() == key).then(|| value.trim().to_string())
     })
 }
 
 /// The launchers for other shops than Steam: the program, whether it is a Flatpak, and its folders for data and for settings.
-fn launchers(pc: &Pc) -> Vec<(User, bool, PathBuf, PathBuf)> {
+pub(crate) fn launchers(pc: &Pc) -> Vec<(User, bool, PathBuf, PathBuf)> {
     let usual = |name: &str, rest: &str| pc.env_path(name).unwrap_or_else(|| pc.home.join(rest));
     let (data, config) = (usual("XDG_DATA_HOME", ".local/share"), usual("XDG_CONFIG_HOME", ".config"));
     let inside = |app: &str| (pc.home.join(format!(".var/app/{app}/data")), pc.home.join(format!(".var/app/{app}/config")));
@@ -425,19 +441,20 @@ pub fn homes(pc: &Pc, item: &Item) -> Vec<Home> {
             (User::Bottles, Kind::Vkd3d) => data.join("bottles/vkd3d"),
             _ => continue,
         };
-        let name = match user {
-            User::Lutris => "Lutris",
-            User::Heroic => "Heroic",
-            _ => "Bottles",
-        };
+        let name = user.program();
         all.push(Home { user, name: if boxed { format!("{name} (Flatpak)") } else { name.into() }, folder, boxed, steam: None });
     }
     all
 }
 
+/// Is there one of the programs that start games from other stores?
+pub fn has_launcher(pc: &Pc) -> bool {
+    !launchers(pc).is_empty()
+}
+
 /// Is there anything on this PC that one of them is for?
 pub fn any(pc: &Pc) -> bool {
-    library::any(pc) || !launchers(pc).is_empty()
+    library::any(pc) || has_launcher(pc)
 }
 
 /// The add-on of Flathub that takes the place of a download here.

@@ -102,7 +102,9 @@ impl Target {
             Target::Six(one, _) => one.is_loopback() || one.is_unicast_link_local() || one.is_unique_local(),
             Target::Name(name) => {
                 let name = name.trim_end_matches('.').to_ascii_lowercase();
-                !name.contains('.') || [".local", ".lan", ".home", ".internal", ".home.arpa", ".fritz.box"].iter().any(|end| name.ends_with(end))
+                !name.contains('.')
+                    || name == "fritz.box"
+                    || [".local", ".lan", ".home", ".internal", ".home.arpa", ".fritz.box"].iter().any(|end| name.ends_with(end))
             }
         }
     }
@@ -339,12 +341,21 @@ mod tests {
             "nas",
             "NAS.Local",
             "tv.fritz.box.",
+            "fritz.box",
         ] {
             assert!(near(text), "{text}");
         }
-        for text in
-            ["1.1.1.1", "192.168.0.0/15", "172.32.0.1", "9.255.255.0/8", "2606:4700::1111", "example.org", "local.example.org", "notlocal.example"]
-        {
+        for text in [
+            "1.1.1.1",
+            "192.168.0.0/15",
+            "172.32.0.1",
+            "9.255.255.0/8",
+            "2606:4700::1111",
+            "example.org",
+            "local.example.org",
+            "notlocal.example",
+            "notfritz.box",
+        ] {
             assert!(!near(text), "{text}");
         }
         let net = Target::read("192.168.1.0/24").unwrap();

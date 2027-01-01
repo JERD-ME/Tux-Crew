@@ -4,7 +4,7 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 
-use crew::confine::{self, Block, Cure, Kind, Mode, Profile, Rest, State, Want};
+use crew::confine::{self, Block, Blocked, Cure, Kind, Mode, Profile, Rest, State, Want};
 use crew::pc::Pc;
 use crew::step::Fix;
 use crew::system::Pm;
@@ -145,7 +145,9 @@ fn exceptions(pc: &Pc, rest: &Rest) -> Vec<Thing<Walls>> {
         let state = if *on { tr!("switched on") } else { tr!("switched off") };
         let weaker = confine::MAY_SWITCH.iter().any(|known| known == &(&name[..], *on));
         let item = switched(name, *on);
-        let thing = line(name.clone(), name.clone(), if what == *name { state } else { what }).more(cost);
+        // that is only so while the switch stands the way that lets something through
+        let thing =
+            line(name.clone(), name.clone(), if weaker && what != *name { what } else { state }).more(if weaker { cost } else { String::new() });
         all.push(if weaker && item.cure.is_some() { thing.can(item, [Act::Tighten]) } else { thing.shade(Shade::Dim) });
     }
     all
@@ -338,7 +340,7 @@ impl Tool for Walls {
                 return Ok(Found { note: tr!("This system has neither SELinux nor AppArmor."), ..Found::default() });
             };
             let (blocks, rest) = secret.map_or_else(|| (confine::blocks(pc), Rest::default()), |said| confine::from_admin(said, pc.now()));
-            let (silent, blocks) = (blocks.is_none(), blocks.unwrap_or_default());
+            let (silent, Blocked { all: blocks, cut }) = (blocks.is_none(), blocks.unwrap_or_default());
             let cures = confine::cures(pc, &state, &blocks);
             let mut things = vec![standing(&state)];
             let (logged, stopped): (Vec<_>, Vec<_>) = blocks.iter().zip(cures).partition(|(b, _)| b.logged);
@@ -356,7 +358,10 @@ impl Tool for Walls {
                 () if count > 0 => trn!("{n} thing was blocked in the last week.", "{n} things were blocked in the last week.", count),
                 () => String::new(),
             };
-            let rules = rest.profiles.iter().filter(|p| !p.logs && !p.loose && !p.ours).count();
+            if cut {
+                note = note + " " + &confine::older_are_missing();
+            }
+            let rules = rest.profiles.iter().filter(|p| p.blocks && !p.loose).count();
             if rules > 0 {
                 note = note + " " + &trn!("{n} program has rules that block.", "{n} programs have rules that block.", rules);
             }

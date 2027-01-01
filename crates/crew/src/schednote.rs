@@ -66,7 +66,7 @@ pub(crate) fn end_words(summary: &Summary, private: &HashSet<String>) -> (String
         lines.push(tr!("Done: {names}.", names = some_of(&named(&done, private), 4)));
     }
     if needs.is_empty() {
-        lines.push(tr!("Nothing needs your attention."));
+        lines.push(tr!("Nothing was found that needs your attention."));
         return (tr!("Scheduled run finished"), lines.join("\n"));
     }
     let short = |text: &String| if text.chars().count() <= 140 { text.clone() } else { text.chars().take(139).chain(['…']).collect() };

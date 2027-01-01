@@ -23,6 +23,12 @@ Triggers=tux-crew-1000.service
 Description=Tux Crew, scheduled
 ActiveState=active
 FragmentPath=/etc/systemd/system/tux-crew-1000.timer
+
+Id=systemd-tmpfiles-clean.timer
+Triggers=systemd-tmpfiles-clean.service
+Description=Tidy the temporary folders
+ActiveState=active
+FragmentPath=/usr/lib/systemd/system/systemd-tmpfiles-clean.timer
 ";
 
 fn page() -> (Rig, Arc<Mutex<Vec<String>>>) {
@@ -82,6 +88,9 @@ fn what_runs_by_itself() {
     rig.asks("Run Discard unused blocks now?");
     rig.answer("y");
     rig.until("and asked again", |_| helper.asked().last().unwrap() == "service start fstrim.service");
+    rig.idle();
+    rig.choose("Tidy the temporary folders");
+    assert!(!rig.can_use("Run it now…"), "the helper refuses that");
 }
 
 #[test]

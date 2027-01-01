@@ -2,7 +2,7 @@
 //! The page Loose ends: old installers, and links and menu entries that lead nowhere. They go into the Trash, never away for good.
 
 use crew::cleanup::shown;
-use crew::loose::{self, Loose, What};
+use crew::loose::{self, Loose, Use, What};
 use crew::pc::Pc;
 use crew::step::{self, Fix, job};
 use crew::text::human;
@@ -43,10 +43,12 @@ fn thing(pc: &Pc, one: &Loose) -> Thing<Ends> {
     if one.what == What::Installer {
         let name = one.path.file_name().map(|name| shown(pc, name.as_ref())).unwrap_or_default();
         let thing = Thing::new(key, [name, one.says.clone(), format!("{}, {}", human(one.size), age(days))]).group(tr!("Installers in Downloads"));
-        if one.used.is_empty() {
-            return thing.more(&place).can(one.clone(), [Act::Away]);
-        }
-        let more = tr!("{place}\nThe menu entry {name} starts this file, so it is in use.", place, name = one.used);
+        let more = match &one.used {
+            None => return thing.more(&place).can(one.clone(), [Act::Away]),
+            Some(Use::Entry(name)) => tr!("{place}\nThe menu entry {name} starts this file, so it is in use.", place, name),
+            Some(Use::Sandbox(name)) => tr!("{place}\nThe sandbox {name} starts this file, so it is in use.", place, name),
+            Some(Use::Unknown(why)) => tr!("{place}\nIt isn't known whether a sandbox needs this file, so it stays: {why}", place, why),
+        };
         return thing.shade(Shade::Dim).more(more);
     }
     let link = one.what == What::Link;
@@ -62,7 +64,7 @@ fn thing(pc: &Pc, one: &Loose) -> Thing<Ends> {
 }
 
 fn is_old(one: &Loose, now: i64) -> bool {
-    one.what == What::Installer && one.used.is_empty() && one.at < now - DAYS * 86400
+    one.what == What::Installer && one.used.is_none() && one.at < now - DAYS * 86400
 }
 
 fn is_broken(one: &Loose) -> bool {

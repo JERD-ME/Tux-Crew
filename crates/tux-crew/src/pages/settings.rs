@@ -575,10 +575,15 @@ impl Page for SettingsPage {
                 ),
             );
 
-            head(ui, tr!("License"));
-            if button(&tr!("Licenses and bundled components")).show(ui).clicked() {
-                bridge.show_sheet(Licenses::new());
-            }
+            head(ui, tr!("Tools and licenses"));
+            kit::flow(ui, |ui| {
+                if button(&tr!("Tools that Tux Crew uses")).show(ui).clicked() {
+                    bridge.show_sheet(about::Tools::new());
+                }
+                if button(&tr!("Licenses and bundled components")).show(ui).clicked() {
+                    bridge.show_sheet(Licenses::new());
+                }
+            });
             kit::dim(ui, about::short());
 
             ui.add_space(14.0);

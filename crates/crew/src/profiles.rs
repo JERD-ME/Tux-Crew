@@ -19,7 +19,7 @@ use crate::pc::Pc;
 use crate::report::{Facts, Report};
 use crate::step::{Fix, Mark};
 use crate::system::System;
-use crate::{copies, files, names, privacy, saves, text, tr};
+use crate::{copies, files, names, privacy, saves, sealed, text, tr};
 
 pub const MOST: usize = 20;
 /// Letters in a name.
@@ -187,7 +187,7 @@ pub fn every_step(pc: &Pc, system: &System, ticked: &BTreeSet<String>) -> Result
             fix.note = text::sentence(&note);
         }
     }
-    fixes.splice(0..0, copies::step(pc).into_iter().chain(saves::step(pc))); // before anything is removed
+    fixes.splice(0..0, copies::step(pc).into_iter().chain(sealed::step(pc)).chain(saves::step(pc))); // before anything is removed
     let (mut traces, now) = (vec![], Programs::now(pc));
     for choice in privacy::options(pc)?.iter().filter(|c| c.blocked.is_empty()) {
         // a browser or app counts when it has files here. Of the others also what is clean now, because it fills up again

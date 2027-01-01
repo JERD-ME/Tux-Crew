@@ -91,6 +91,13 @@ fn zypper_list(text: &str) -> Option<Vec<Package>> {
     sound(list)
 }
 
+/// The signs that XML writes in another way.
+fn plain(text: &str) -> String {
+    [("&apos;", "'"), ("&quot;", "\""), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")]
+        .iter()
+        .fold(text.into(), |text, (code, sign)| text.replace(code, sign))
+}
+
 /// Sentences of zypper about what is in the way.
 pub fn zypper_trouble(text: &str) -> Vec<u8> {
     let locked: BTreeSet<String> = text
@@ -101,14 +108,18 @@ pub fn zypper_trouble(text: &str) -> Vec<u8> {
     if !locked.is_empty() {
         return Vec::from_iter(locked).join("\n").into_bytes();
     }
-    let message = |line: &'_ str| -> Option<String> {
-        if let Some(text) = line.strip_prefix("<description>") {
-            return Some(text.into());
-        }
-        let (_, rest) = line.split_once("<message type=\"error\">").or_else(|| line.split_once("<message type=\"warning\">"))?;
-        Some(rest.rsplit_once("</message>")?.0.into())
-    };
-    text.lines().filter_map(message).collect::<Vec<_>>().join("\n").into_bytes()
+    // what it says about a source goes over many lines. Behind a problem stand its own ways out, which nobody can choose here
+    const PARTS: [(&str, &str); 3] =
+        [("<message type=\"error\">", "</message>"), ("<message type=\"warning\">", "</message>"), ("<description>", "\n Solution ")];
+    let (mut found, mut rest) = (vec![], text);
+    while let Some((at, (start, end))) = PARTS.iter().filter_map(|part| Some((rest.find(part.0)?, part))).min() {
+        rest = &rest[at + start.len()..];
+        let size = rest.find(end).unwrap_or(rest.len());
+        let text = rest[..size].split("</description>").next().unwrap_or_default();
+        found.push(plain(text.trim_end()));
+        rest = &rest[size..];
+    }
+    found.join("\n").into_bytes()
 }
 
 /// Sentences of pacman about which packages need it.
@@ -169,8 +180,25 @@ struct Found {
     list: Vec<Package>,
     /// What it needed and could go as well, but is left alone.
     stay: Vec<String>,
+    /// How much only this app needs, but stays for now, because something that nothing needs any more uses it, too.
+    later: usize,
     /// What the package manager would install in its place.
     instead: Vec<String>,
+}
+
+/// Tries exactly what would be run at the end: a library that is named takes everything along that needs it, also what nothing needs any more and
+/// is on no list for that reason. Gives back what would go besides these, and what would come in their place.
+fn apt_trial(h: &Helper, list: &[Package]) -> Result<(Vec<String>, Vec<String>), i32> {
+    let names = list.iter().map(|p| p.name.as_str());
+    let said = h.ask(&["apt-get", "-s", "remove", "--"].into_iter().chain(names).collect::<Vec<_>>());
+    let Some(all) = said.worked().then(|| said.text()).and_then(|text| apt_table(&text)) else {
+        h.out.lines(String::from_utf8_lossy(&trouble(&said)).lines());
+        return h.end(ended::FAILED, "The package manager didn't say what would go, so nothing is removed.");
+    };
+    let new = |line: &String| line.strip_prefix("Inst ").and_then(|l| l.split_whitespace().next()).map(String::from);
+    let come: BTreeSet<String> = said.lines().iter().filter_map(new).collect();
+    let more = all.into_iter().map(|p| p.name).filter(|name| !list.iter().any(|p| p.name == *name));
+    Ok((more.collect(), come.into_iter().collect()))
 }
 
 impl Found {
@@ -197,10 +225,16 @@ fn look(h: &Helper, name: &str) -> Result<Found, i32> {
             ended::FAILED
         })
     };
-    let (mut list, mut stay) = (list_for(Take::With)?, vec![]);
-    if h.vital_among(&list).is_some() {
+    let (mut list, mut stay, mut later) = (list_for(Take::With)?, vec![], 0);
+    let has_vital = h.vital_among(&list).is_some();
+    if has_vital || h.pm == Pm::Apt && !apt_trial(h, &list)?.0.is_empty() {
         let all = std::mem::replace(&mut list, list_for(Take::Alone)?);
-        stay = all.into_iter().filter(|p| !list.contains(p)).map(|p| p.name).collect();
+        let rest = all.into_iter().filter(|p| !list.contains(p)).map(|p| p.name);
+        if has_vital {
+            stay = rest.collect()
+        } else {
+            later = rest.count()
+        }
         if let Some(bad) = h.vital_among(&list) {
             return h.end(ended::FAILED, format!("Refused: this would remove important parts of the system: {bad}."));
         }
@@ -223,9 +257,11 @@ fn look(h: &Helper, name: &str) -> Result<Found, i32> {
             let text = format!("{name} can't be uninstalled: {held} is on hold. To take the hold off: sudo apt-mark unhold {held}");
             return h.end(ended::FAILED, text);
         }
-        let new = |line: &String| line.strip_prefix("Inst ").and_then(|l| l.split_whitespace().next()).map(String::from);
-        let new: BTreeSet<String> = h.ask(&["apt-get", "-s", "remove", "--", name]).lines().iter().filter_map(new).collect();
-        instead.extend(new);
+        let (more, come) = apt_trial(h, &list)?;
+        if !more.is_empty() {
+            return h.end(ended::FAILED, format!("Refused: the package manager would remove more than it listed: {}.", more.join(", ")));
+        }
+        instead.extend(come);
     }
     if h.pm == Pm::Zypper {
         let cmd = ["zypper", "--non-interactive", "--xmlout", "remove", "--dry-run", "-t", "package", "--"];
@@ -236,7 +272,7 @@ fn look(h: &Helper, name: &str) -> Result<Found, i32> {
         instead.extend(zypper_instead(&said.text()));
     }
     h.spare_packages(&list)?;
-    Ok(Found { list, stay, instead })
+    Ok(Found { list, stay, later, instead })
 }
 
 /// preview-uninstall <package>. Lines with "# " are remarks for the user.
@@ -249,6 +285,12 @@ pub fn preview_uninstall(h: &mut Helper, words: &[&str]) -> Step {
     h.out.lines(found.list.iter().map(Package::line));
     if !found.stay.is_empty() {
         h.say(format!("# {} packages that it needed stay, because parts of the system are among them.", found.stay.len()));
+    }
+    if found.later > 0 {
+        h.say(format!(
+            "# {} packages that only it needed stay for now: others that nothing needs any more use them, too. \"Remove packages nothing needs anymore\" lists all of these.",
+            found.later
+        ));
     }
     for name in &found.instead {
         h.say(match h.pm {
@@ -522,7 +564,7 @@ mod tests {
         b.program(
             "apt-get",
             &format!(
-                "case \"$*\" in '-s remove -- gimp') {remove} ;; '-s autoremove') echo 'Remv old [1]' ;; '-s --autoremove remove -- gimp') {remove}; \
+                "case \"$*\" in '-s remove -- gimp') {remove} ;; '-s remove -- gimp libgimp:i386') {remove}; echo 'Remv libgimp:i386 [3.0]' ;; '-s autoremove') echo 'Remv old [1]' ;; '-s --autoremove remove -- gimp') {remove}; \
                  echo 'Remv old [1]'; echo 'Remv libgimp:i386 [3.0]' ;; *) : >{gone}; echo \"RAN $*\" ;; esac"
             ),
         );
@@ -549,6 +591,35 @@ mod tests {
         assert_eq!(b.said(), "gimp can't be uninstalled: libgimp is on hold. To take the hold off: sudo apt-mark unhold libgimp\n");
     }
 
+    /// desk is a program that nothing needs, but it is there, and it uses a library that only gimp keeps.
+    #[test]
+    fn what_a_library_would_take_along() {
+        let (b, mut h) = with(Pm::Apt);
+        let apt = |named: &str| {
+            let (app, old, lib) = ("echo 'Remv gimp [3.0]'", "echo 'Remv desk [1]'", "echo 'Remv libgimp [3.0]'");
+            b.program(
+                "apt-get",
+                &format!(
+                    "case \"$*\" in '-s remove -- gimp') {app} ;; '-s autoremove') {old} ;; '-s --autoremove remove -- gimp') {app}; {old}; {lib} ;; \
+                     '-s remove -- gimp libgimp') {named} ;; *) echo \"RAN $*\" ;; esac"
+                ),
+            );
+        };
+        apt("echo 'Remv desk [1]'; echo 'Remv gimp [3.0]'; echo 'Remv libgimp [3.0]'");
+        b.program("apt-mark", "exit 0");
+        b.program("dpkg", "echo amd64");
+        b.program("dpkg-query", "case \"$*\" in *Architecture*|*Essential*) ;; *Abbrev*) echo 'ii ' ;; *) exit 1 ;; esac");
+        assert_eq!(h.act("preview-uninstall gimp"), Ok(()));
+        let said = b.said();
+        assert!(said.starts_with("gimp  3.0\n# 1 packages that only it needed stay for now"), "{said}");
+        assert_eq!(h.act("uninstall gimp"), Ok(()));
+        assert!(b.said().starts_with("RAN -y remove -- gimp\n"), "it stays marked as something that came with another one");
+        // no answer is no list
+        apt("exit 100");
+        assert_eq!(h.act("preview-uninstall gimp"), Err(ended::FAILED));
+        assert!(b.said().contains("didn't say what would go"));
+    }
+
     #[test]
     fn with_zypper() {
         let (b, mut h) = with(Pm::Zypper);
@@ -572,10 +643,13 @@ mod tests {
         b.program("zypper", &cat("/locked"));
         assert_eq!(h.act("preview-uninstall gimp"), Err(ended::FAILED));
         assert!(b.said().starts_with("gimp can't be uninstalled:\ngimp-3.0 is locked. \"zypper locks\" shows the locks"));
-        b.pc.put("/error", "<message type=\"error\">Not found.</message>\n<message type=\"info\">x</message>\n<description>because\n");
+        b.pc.put(
+            "/error",
+            "<message type=\"error\">Not found.\n</message>\n<message type=\"info\">x</message>\n<description>Problem: 1: &apos;a&apos; needs it\n Solution 1: x\n</description>\n<description>because\n- of it\n</description>\n",
+        );
         b.program("zypper", &cat("/error"));
         assert_eq!(h.act("preview-uninstall gimp"), Err(ended::FAILED));
-        assert_eq!(b.said(), "gimp can't be uninstalled:\nNot found.\nbecause\n");
+        assert_eq!(b.said(), "gimp can't be uninstalled:\nNot found.\nProblem: 1: 'a' needs it\nbecause\n- of it\n");
     }
 
     #[test]

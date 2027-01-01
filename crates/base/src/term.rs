@@ -12,6 +12,8 @@ use crate::typed::without_passwords;
 
 /// What the helper tells dnf, and `Pc::stream` every other program.
 pub const WIDTH: usize = 100;
+/// So many rows fit into the terminal that programs get. None of them can go back further than this.
+pub const HEIGHT: u16 = 50;
 /// No code moves the cursor further to the right than this.
 const FURTHEST: usize = 1000;
 /// Where a line goes on in the next one when the output doesn't know how wide the terminal is.
@@ -51,7 +53,7 @@ struct Inside {
     col: usize,
     /// Only for output that knows how wide the terminal is.
     wraps: bool,
-    /// The highest line that a progress display went back to, once there is one.
+    /// The highest line that a progress display went back to, once there is one. It can only be one that the terminal still shows.
     safe: Option<usize>,
     logged: usize,
     /// Letters that came since they were counted, and how many may be there.
@@ -202,7 +204,7 @@ impl Inside {
             _ if !known => {}
             'A' | 'F' => {
                 self.wraps = true;
-                self.row = self.row.saturating_sub(steps).max(self.logged).max(self.floor);
+                self.row = self.row.saturating_sub(steps).max(self.logged).max(self.floor).max(self.highest());
                 self.safe = Some(self.safe.map_or(self.row, |safe| self.row.min(safe)));
                 if kind == 'F' {
                     self.col = 0;
@@ -249,10 +251,16 @@ impl Inside {
         self.dirty = self.dirty.min(row);
     }
 
+    /// The first row that the terminal still shows.
+    fn highest(&self) -> usize {
+        self.lines.len().saturating_sub(HEIGHT.into())
+    }
+
     fn down(&mut self) {
         (self.row, self.col) = (self.row + 1, 0);
         if self.row == self.lines.len() {
             self.lines.push(vec![]);
+            self.safe = self.safe.map(|safe| safe.max(self.highest()));
             self.dirty = self.dirty.min(self.row);
         }
     }
@@ -396,23 +404,26 @@ impl Screen {
         s.floor = s.row;
     }
 
-    /// The same for what isn't from the running step, while that may be drawing. Only the window shows it.
-    pub fn aside(&self, text: &str, style: Style) {
+    /// The same for what isn't from the running step, while that may be drawing. Only the window shows it. Returns how far from the end it is now.
+    pub fn aside(&self, text: &str, style: Style) -> usize {
         let mut s = self.lock();
         let at = s.insert(text);
         s.unlogged.insert(at);
         s.mark(at, style);
+        s.lines.len() - at
     }
 
     pub fn new_lines(&self) -> Vec<String> {
         std::mem::take(&mut self.lock().heard)
     }
 
-    /// A line from the app while a program is drawing. It goes above the progress display, which counts its own lines.
-    pub fn note(&self, text: &str, style: Style) {
+    /// A line from the app while a program is drawing. It goes above the progress display, which counts its own lines. Returns how far from the
+    /// end it is now.
+    pub fn note(&self, text: &str, style: Style) -> usize {
         let mut s = self.lock();
         let at = s.insert(text);
         s.mark(at, style);
+        s.lines.len() - at
     }
 
     /// Nothing goes back above this point any more.
@@ -651,6 +662,25 @@ mod tests {
         assert_eq!(w.log, [&["Pulling", "note"][..], &rows[..]].concat());
     }
 
+    /// One command can be many programs, one after the other, and the first of them draws something.
+    #[test]
+    fn a_note_long_after_a_display() {
+        let mut w = Window::default();
+        w.feed("a\nb\nc\n\x1b[3Aa: done\n\x1b[2B");
+        (0..3000).for_each(|n| _ = w.feed(&format!("line {n}\n")));
+        assert!(w.log.len() > 2900 && w.log[..3] == ["a: done", "b", "c"], "{}", w.log.len());
+        assert!(w.screen.note("note", Style::Plain) <= 1 + usize::from(HEIGHT));
+        // a display can go back as far as the terminal is high, and no further
+        w.feed("\x1b[500Ahighest");
+        let at = w.lines.iter().position(|line| line.starts_with("highest")).unwrap();
+        assert_eq!(w.lines.len() - at, usize::from(HEIGHT));
+        w.feed("\x1b[500B\n");
+        for _ in 0..100 {
+            w.feed(&"x\n".repeat(1000));
+        }
+        assert!(w.screen.lock().lines.len() < 2 * MOST + 1000); // old ones are forgotten all the same
+    }
+
     #[test]
     fn long_lines_are_forgotten_sooner() {
         let mut w = Window::default();
@@ -734,7 +764,7 @@ mod tests {
             for _ in 0..60 {
                 w.feed(bits[dice(bits.len())]);
                 match dice(60) {
-                    0..6 => w.screen.note("n", Style::Plain),
+                    0..6 => _ = w.screen.note("n", Style::Plain),
                     6 => w.screen.step_ended(),
                     _ => {}
                 }

@@ -72,6 +72,11 @@ fn thing(n: usize, s: &Source) -> Thing<Places> {
         Manager::Apt if s.remove.is_none() && !s.ours => {
             more.push(tr!("This source can only be turned off or removed by editing the file."));
         }
+        Manager::Dnf | Manager::Zypper if !s.can_be_told() => more.push(tr!(
+            "Its short name “{id}” can't be passed on without a doubt about which source is meant, so it can only be changed with {program} itself.",
+            id = s.id,
+            program = s.tool.word()
+        )),
         Manager::Dnf | Manager::Zypper if s.remove.is_none() && (s.ours || s.switch.is_some()) => {
             more.push(tr!("Another program sets this source up and would bring it back, so it can't be removed here."));
         }

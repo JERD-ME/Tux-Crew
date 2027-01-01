@@ -226,7 +226,7 @@ impl Item {
 pub(crate) fn looks(pc: &Pc) -> Vec<Item> {
     let mut found = vec![
         Item::look("check-up", tr!("Check-up"), tr!("The whole check-up, with \"What changed?\"")),
-        Item::look("security", tr!("Security check"), String::new()),
+        Item::look("security", tr!("Security dashboard"), tr!("Goes online, to ask your distribution for security updates and known security holes")),
         Item::look("crashes", tr!("Crash report"), tr!("Programs that crashed in the last 30 days")),
     ];
     if pc.have("smartctl") {
@@ -484,7 +484,7 @@ fn units(pc: &Pc, plan: &Plan) -> [(String, String); 2] {
         bus = BUS.join(" "),
         broken = for_shell(&tr!("The scheduled run stopped with an error. Open Tux Crew to see if it still works.")),
         moved = for_shell(&tr!(
-            "Tux Crew was moved or deleted, so its scheduled run didn't start. Open it once from its new place. To stop this message instead: {command}",
+            "Tux Crew isn't at its place, so its scheduled runs can't start. If you have moved it, open it once from there. To stop this message instead: {command}",
             command
         )),
     );

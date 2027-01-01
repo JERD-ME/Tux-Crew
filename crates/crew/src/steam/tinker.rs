@@ -145,8 +145,8 @@ fn warning(name: &str, value: &str) -> Option<String> {
         ("REDIRCOMPDATA", "single-proton" | "global-proton") | ("USEWINE", "1") => {
             tr!("Careful with {name}: the game gets other Windows data, and doesn't find the saved games in the old ones.", name)
         }
-        ("USESUSYM" | "USEGLOBSUSYM", "1") | ("REDIRSTEAMUSER", "symlink" | "restore-backup") => tr!(
-            "Careful with {name}: the folder with the saved games moves to {program}, and the game may not find them there. Make a copy of them first on the page Game saves.",
+        ("USESUSYM" | "USEGLOBSUSYM", "1") | ("REDIRSTEAMUSER", "symlink") => tr!(
+            "Careful with {name}: the folder with the saved games moves to {program}, and the game may not find them there. Make a copy of them first on the page Game saves. From then on that page doesn't copy them any more.",
             name,
             program = NAME
         ),
@@ -1135,7 +1135,6 @@ mod tests {
                 "REDIRCOMPDATA=single-proton",
                 "REDIRCOMPDATA=global-proton",
                 "REDIRSTEAMUSER=symlink",
-                "REDIRSTEAMUSER=restore-backup",
                 "RESTORESTEAMUSER=restore-always",
                 "RESTORESTEAMUSER=restore-if-backup-timestamp-is-newer",
                 "RESTORESTEAMUSER=restore-if-dst-has-no-backup-timestamp",

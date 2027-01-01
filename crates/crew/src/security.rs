@@ -11,7 +11,6 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::checks::Check;
 use crate::cleanup::{quoted, running};
 use crate::odd;
 use crate::packages::{ZYPPER_SKIPPED, ask_dnf};
@@ -26,28 +25,6 @@ macro_rules! pattern {
     ($name:ident, $text:expr) => {
         static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($text).expect("a fixed pattern"));
     };
-}
-
-/// The checks of the page Security in their order, with what the window says meanwhile.
-pub fn checks() -> Vec<(String, Check)> {
-    vec![
-        (tr!("Firewall"), |pc, _| Some(check_firewall(pc))),
-        (tr!("Program restrictions"), |pc, _| Some(check_protection(pc))),
-        (tr!("Open ports"), |pc, _| Some(check_ports(pc))),
-        (tr!("Remote sign-in"), |pc, _| check_ssh(pc)),
-        (tr!("Security updates (can take a minute)"), check_updates),
-        (tr!("Private files"), |pc, _| Some(check_files(pc))),
-        (tr!("Startup items"), |pc, _| Some(check_startup(pc))),
-        (tr!("Accounts"), |pc, system| Some(check_accounts(pc, system))),
-        (tr!("Disk encryption"), |pc, _| check_encryption(pc)),
-        (tr!("Secure Boot"), check_secure_boot),
-    ]
-}
-
-/// Those that don't go online and need just a moment.
-pub fn quick_checks() -> Vec<(String, Check)> {
-    let slow = tr!("Security updates (can take a minute)");
-    checks().into_iter().filter(|(name, _)| *name != slow).collect()
 }
 
 /// A file that is there and says nothing: that is no answer, so nothing is claimed.
@@ -359,12 +336,22 @@ fn security_source(pc: &Pc) -> bool {
     lists.iter().any(|f| ["-security_InRelease", "-security_Release"].iter().any(|end| f.as_os_str().as_encoded_bytes().ends_with(end.as_bytes())))
 }
 
-/// None where security updates aren't marked, so that "none" would mean nothing.
-pub fn check_updates(pc: &Pc, system: &System) -> Option<Report> {
-    let title = tr!("Security updates");
+/// Does this distribution say which of its updates close a hole? Without that, "none" would mean nothing.
+pub(crate) fn marks_updates(pc: &Pc, pm: Pm) -> bool {
     let release = os_release(pc);
     let rawhide = release.get("REDHAT_BUGZILLA_PRODUCT_VERSION").is_some_and(|version| version == "rawhide");
-    if rawhide || matches!(release.get("ID").map(String::as_str), Some("opensuse-tumbleweed" | "opensuse-slowroll" | "centos")) {
+    let is_known = !matches!(release.get("ID").map(String::as_str), Some("opensuse-tumbleweed" | "opensuse-slowroll" | "centos"));
+    match pm {
+        Pm::Dnf | Pm::Zypper => !rawhide && is_known,
+        Pm::Apt => preview::looked(pc).is_none() || security_source(pc),
+        Pm::Pacman | Pm::None => false,
+    }
+}
+
+/// None where security updates aren't marked.
+pub fn check_updates(pc: &Pc, system: &System) -> Option<Report> {
+    let title = tr!("Security updates");
+    if !marks_updates(pc, system.pm) {
         return None;
     }
     // a source didn't answer, so its updates aren't among them
@@ -378,9 +365,6 @@ pub fn check_updates(pc: &Pc, system: &System) -> Option<Report> {
         }
         Pm::Apt => {
             let Some(at) = preview::looked(pc) else { return Some(Report::unknown(title, preview::never())) };
-            if !security_source(pc) {
-                return None;
-            }
             let (code, out) = pc.run_for(120.0, ["apt", "list", "--upgradable", "-a"]);
             ((code == 0).then(|| preview::apt_security(&out)), Some(at))
         }
@@ -1427,8 +1411,8 @@ mod tests {
     #[test]
     fn nothing_looks_fine_that_could_not_be_read() {
         let home = Home::new();
-        let fine: Vec<String> =
-            checks().iter().filter_map(|(_, check)| check(&home.pc, &system(Pm::Dnf))).filter(|r| r.status == Mark::Ok).map(|r| r.title).collect();
+        let all = crate::dashboard::checks(crate::dashboard::Pace::Slow).into_iter().flat_map(|look| (look.run)(&home.pc, &system(Pm::Dnf)));
+        let fine: Vec<String> = all.filter(|r| r.status == Mark::Ok).map(|r| r.title).collect();
         assert_eq!(fine, ["Private files", "Starts by itself"]); // these two were looked at
     }
 

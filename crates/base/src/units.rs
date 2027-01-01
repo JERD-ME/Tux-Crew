@@ -149,6 +149,12 @@ pub fn never_enable(unit: &str) -> bool {
     (ends || opens) && !unit.ends_with(".timer")
 }
 
+/// USBGuard blocks all that no rule allows, the keyboard as well, and what it blocked stays so when it ends. So it is only turned on and off where that
+/// is taken care of.
+pub fn is_usb_guard(unit: &str) -> bool {
+    ["usbguard.service", "usbguard-dbus.service"].contains(&unit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

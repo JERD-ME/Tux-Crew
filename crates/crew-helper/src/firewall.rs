@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use crate::helper::{Helper, Step, WRONG};
 use crate::pattern::{is_name, is_number};
 use crate::run::How;
-use crate::{iptables, nft};
+use crate::{bans, iptables, nft};
 
 /// Virtual machines and containers make zones for themselves whose names begin like this. None of our business.
 const OF_PROGRAMS: [&str; 3] = ["libvirt", "docker", "podman"];
@@ -229,8 +229,74 @@ impl Helper {
 
     /// Does the user want to go on? What was only for now is gone after this.
     fn reload(&self) -> Step {
-        self.step(&["firewall-cmd", "--reload"])
+        self.step(&["firewall-cmd", "--reload"])?;
+        bans::write_again(self)
     }
+
+    /// The rich rules of firewalld with their zones.
+    fn rich_rules(&self, kept: bool) -> Vec<(String, String)> {
+        let (mut all, mut zone) = (vec![], String::new());
+        for line in self.ask(&firewall_cmd(kept, &["--list-all-zones"])).text().lines() {
+            if !line.starts_with([' ', '\t']) {
+                zone = line.split(' ').next().unwrap_or_default().into();
+            } else if line.trim_start().starts_with("rule ") && is_zone(&zone) {
+                all.push((zone.clone(), line.trim().into()));
+            }
+        }
+        all
+    }
+}
+
+/// The blocks of fail2ban, which it writes as rich rules that only count for now, and takes back by itself.
+fn of_fail2ban(h: &Helper) -> Vec<(String, String)> {
+    let mut all = h.rich_rules(false);
+    all.retain(|(_, rule)| rule.contains(" reject") || rule.contains(" drop"));
+    if all.is_empty() {
+        return all;
+    }
+    let (out, kept) = (bans::kept_out(h), h.rich_rules(true));
+    let who = |rule: &str| rule.split_once("source address=\"").and_then(|(_, rest)| crew_base::bans::Range::of(rest.split('"').next()?));
+    all.retain(|one| who(&one.1).is_some_and(|who| out.contains(&who)) && !kept.contains(one));
+    all
+}
+
+/// The zone of firewalld that has all blocks of fail2ban in it, if nothing uses that zone: then they keep nobody out.
+pub fn idle_zone(h: &Helper) -> Option<String> {
+    if !h.have("firewall-cmd") || !h.ask(&["firewall-cmd", "--state"]).worked() {
+        return None;
+    }
+    let zones: Vec<String> = of_fail2ban(h).into_iter().map(|(zone, _)| zone).collect();
+    let mut used = active_zones(&h.ask(&["firewall-cmd", "--get-active-zones"]).text());
+    used.push(h.default_zone());
+    zones.first().filter(|_| !zones.iter().any(|zone| used.contains(zone))).cloned()
+}
+
+const FAIL2BAN: &str = "fail2ban.service";
+
+/// systemd stops fail2ban together with firewalld, and doesn't start it with it.
+fn off_firewalld(h: &Helper) -> Step {
+    let (ran, needs) = (h.systemd_says("is-active", FAIL2BAN), !bans::through_firewalld(h).is_empty());
+    h.step_saying(&["systemctl", "disable", "--now", "firewalld.service"], "firewalld is off.")?;
+    if !ran || h.systemd_says("is-active", FAIL2BAN) {
+        return Ok(());
+    }
+    if needs {
+        h.say("fail2ban was stopped with it: it blocks with the help of firewalld. It is started again when you turn firewalld on here.");
+        return Ok(());
+    }
+    h.say("fail2ban was stopped with it, but it doesn't need firewalld.");
+    h.step(&["systemctl", "start", FAIL2BAN])
+}
+
+fn fail2ban_again(h: &Helper) -> Step {
+    if h.systemd_says("is-active", FAIL2BAN) {
+        return bans::write_again(h);
+    }
+    if comes(h, FAIL2BAN) {
+        h.say("fail2ban didn't run, although it is turned on. It is started, too.");
+        return h.step(&["systemctl", "start", FAIL2BAN]);
+    }
+    Ok(())
 }
 
 /// Another firewall that is turned on for the next start of the PC, besides nftables or iptables. The two would get in each other's way there.
@@ -271,11 +337,28 @@ pub fn beside(h: &Helper, unit: &str) -> Option<String> {
     };
     let here = |unit: &str| comes(h, unit) || h.systemd_says("is-active", unit);
     let nft = || h.nft_start().is_some_and(|start| start.does_something()) && here("nftables.service");
+    let now = h.firewall();
+    let at_work = match now.kind {
+        _ if !now.on => None,
+        Kind::Firewalld => Some("firewalld"),
+        Kind::Ufw => Some("ufw"),
+        Kind::Nft => Some("nftables"),
+        Kind::Iptables => Some("iptables"),
+        Kind::OwnRules | Kind::None => None,
+    };
+    if let Some(name) = at_work.filter(|name| *name != own) {
+        return Some(name.into());
+    }
+    // somebody has loaded these by hand. The start file of nftables can begin with taking away all that is there
+    let strangers = if now.on { vec![] } else { h.nft_strangers(|_| false) };
+    if !strangers.is_empty() {
+        return Some(format!("the table {} of nftables", strangers.join(", ")));
+    }
     let rivals: [(&str, &dyn Fn() -> bool); 5] = [
         ("ufw", &|| ufw_comes(h)),
         ("firewalld", &|| here("firewalld.service")),
         ("shorewall", &|| here(SHOREWALL)),
-        ("iptables", &|| h.firewall().iptables.is_some_and(|now| now.loads_rules(h))),
+        ("iptables", &|| now.iptables.as_ref().is_some_and(|now| now.loads_rules(h))),
         ("nftables", &nft),
     ];
     rivals.into_iter().find(|(name, is_here)| *name != own && is_here()).map(|(name, _)| name.to_string())
@@ -315,6 +398,11 @@ pub fn look(h: &mut Helper, _: &[&str]) -> Step {
             part("now", &["firewall-cmd", "--list-all-zones"]);
             part("kept", &["firewall-cmd", "--permanent", "--list-all-zones"]);
             part("services", &["firewall-cmd", "--get-services"]);
+            let banned = of_fail2ban(h);
+            if !banned.is_empty() {
+                h.say("@@ banned");
+                banned.iter().for_each(|(zone, rule)| h.say(format!("{zone}\t{rule}")));
+            }
         }
         (Kind::Nft, _) => nft::look(h, h.nft_start().as_ref())?,
         (Kind::Iptables, _) => iptables.iter().try_for_each(|now| iptables::look(h, now))?,
@@ -382,6 +470,7 @@ pub fn on(h: &mut Helper, words: &[&str]) -> Step {
             return Err(ended::FAILED);
         }
         h.say(format!("firewalld is on. Its zone: {}", h.default_zone()));
+        fail2ban_again(h)?;
     } else if h.have("ufw") {
         h.step(&["ufw", "--force", "enable"])?;
         if system::has_systemd(&h.pc) {
@@ -459,7 +548,7 @@ pub fn change(h: &mut Helper, words: &[&str]) -> Step {
         (Kind::Ufw, ["off"], _) => h.step(&["ufw", "--force", "disable"]),
         (Kind::Firewalld, _, Some(asked)) => add_firewalld(h, asked),
         (Kind::Firewalld, ["remove", rest @ ..], _) => remove_firewalld(h, rest),
-        (Kind::Firewalld, ["off"], _) => h.step_saying(&["systemctl", "disable", "--now", "firewalld.service"], "firewalld is off."),
+        (Kind::Firewalld, ["off"], _) => off_firewalld(h),
         (Kind::Firewalld, _, _) => zones(h, words),
         _ => h.end(WRONG, "Unknown action."),
     }
@@ -574,21 +663,25 @@ fn row(line: &str) -> Option<Row> {
 
 /// The words that put a rule in front of the first one that decides about all of the same for everybody. Behind that one it would never count.
 fn ahead(h: &Helper, wish: &Wish, ports: Option<&[Span]>) -> Vec<String> {
-    let others: &[&str] = if wish.how == "limit" { &["ALLOW", "DENY", "REJECT"] } else { &["DENY", "REJECT"] };
+    let others: &[&str] = if wish.how == "limit" { &["ALLOW", "DENY", "REJECT"] } else { &["DENY", "REJECT", "LIMIT"] };
     let way = if wish.way == Way::In { "IN" } else { "OUT" };
     let decides = |row: &Row| {
         let place = row.card.is_none() || row.card.as_deref() == wish.card;
+        // for what goes out, the address of the others stands in front of the port: "192.0.2.0/24 25/tcp"
+        let (first, rest) = row.to.split_once(' ').unwrap_or((&row.to, "Anywhere"));
+        let (address, to) = if row.way == "OUT" && family(first).is_some() { (first, rest) } else { ("Anywhere", &row.to[..]) };
         // one for all of these addresses, too
-        let about = row.from == "Anywhere" || row.way == "IN" && wish.who.is_some_and(|(who, _)| crew_base::nft::within(who, &row.from));
+        let covers = |theirs: &str| theirs == "Anywhere" || wish.who.is_some_and(|(who, _)| crew_base::nft::within(who, theirs));
+        let about = if row.way == "OUT" { row.from == "Anywhere" && covers(address) } else { covers(&row.from) };
         if !place || !about || row.way != way || !others.contains(&&row.how[..]) {
             return false;
         }
-        let (Some(ports), false) = (ports, row.to == "Anywhere") else { return row.to == "Anywhere" };
-        if matches!(&wish.what, What::App(name) if *name == row.to) {
+        let (Some(ports), false) = (ports, to == "Anywhere") else { return to == "Anywhere" };
+        if matches!(&wish.what, What::App(name) if *name == to) {
             return true;
         }
-        let is_app = row.to.starts_with(|c: char| c.is_alphabetic()) && is_name(&row.to, "", " ._()+/-", 100);
-        let theirs = if is_app { ports_of_app(h, &row.to) } else { ports_of(&row.to).unwrap_or_default() };
+        let is_app = to.starts_with(|c: char| c.is_alphabetic()) && is_name(to, "", " ._()+/-", 100);
+        let theirs = if is_app { ports_of_app(h, to) } else { ports_of(to).unwrap_or_default() };
         let within = |(first, last, protocol): &Span| theirs.iter().any(|(f, l, p)| f <= first && last <= l && (p.is_none() || p == protocol));
         !ports.is_empty() && ports.iter().all(within)
     };
@@ -695,11 +788,20 @@ fn add_firewalld(h: &Helper, wish: &Wish) -> Step {
         return h.end(WRONG, "Refused: firewalld has no rule for everything from everybody. That is what the usual answer of a zone is for.");
     }
     let mut gone = vec![];
-    for zone in zones.iter().filter(|_| lets) {
+    for zone in &zones {
         for kept in [false, true].into_iter().filter(|kept| wish.kept || !kept) {
             let rich = h.ask(&firewall_cmd(kept, &[&format!("--zone={zone}"), "--list-rich-rules"])).text();
             let wanted = if rich.trim().is_empty() { vec![] } else { wanted_ports(h, wish, kept) };
             for rule in rich.lines().map(str::trim) {
+                if !lets {
+                    if comes_first(rule, wish, &wanted, |service| ports_of_service(h, service, kept)) {
+                        let text = format!(
+                            "Refused: a rule of the zone {zone} lets this in, and its priority puts it before the ones that block. Remove it first: {rule}"
+                        );
+                        return h.end(ended::FAILED, text);
+                    }
+                    continue;
+                }
                 match rich_about(rule, wish, &wanted, |service| ports_of_service(h, service, kept)) {
                     Some(Rich::Blocks) => {
                         let text = format!(
@@ -803,10 +905,19 @@ fn without_log(mut rest: &str) -> &str {
     rest
 }
 
-/// Does this rich rule decide about something that the user wants to let in? "rule family="ipv4" source address="192.0.2.0/24" port port="22"
-/// protocol="tcp" accept". One with something else in it is passed over: it can be about less. A service can stand there under its name or with its
-/// ports. wanted: the ports of the wish.
-fn rich_about(rule: &str, wish: &Wish, wanted: &[String], ports_of: impl Fn(&str) -> Vec<String>) -> Option<Rich> {
+/// The words of a rich rule: "rule family="ipv4" source address="192.0.2.0/24" port port="22" protocol="tcp" accept".
+struct Written<'a> {
+    place: i32,
+    kind: Option<String>,
+    from: Option<String>,
+    service: Option<String>,
+    /// "22/tcp"
+    port: Option<String>,
+    /// What it does, and what the app doesn't know.
+    does: &'a str,
+}
+
+fn written(rule: &str) -> Option<Written<'_>> {
     let mut rest = rule.strip_prefix("rule")?.trim();
     let mut take = |name: &str| {
         let (value, more) = rest.strip_prefix(name)?.strip_prefix("=\"")?.split_once('"')?;
@@ -817,11 +928,35 @@ fn rich_about(rule: &str, wish: &Wish, wanted: &[String], ports_of: impl Fn(&str
     let kind = take("family");
     let from = take("source address");
     let service = take("service name");
-    let (port, protocol) = (take("port port"), take("protocol"));
-    let rest = without_log(rest);
-    let lets = match rest {
+    let port = take("port port").zip(take("protocol")).map(|(port, protocol)| format!("{port}/{protocol}"));
+    Some(Written { place, kind, from, service, port, does: without_log(rest) })
+}
+
+/// Does this rule let something in that the user wants to block, before any other one is asked? wanted: the ports of the wish.
+fn comes_first(rule: &str, wish: &Wish, wanted: &[String], ports_of: impl Fn(&str) -> Vec<String>) -> bool {
+    let Some(Written { place, kind, from, service, port, does }) = written(rule) else { return false };
+    let of_them = |from: &String| wish.who.is_none_or(|(who, _)| crew_base::nft::meet(who, from));
+    if place >= 0
+        || !does.starts_with("accept")
+        || !kind.is_none_or(|kind| wish.who.is_none_or(|(_, who)| who == kind))
+        || !from.as_ref().is_none_or(of_them)
+    {
+        return false;
+    }
+    let theirs = service.as_ref().map_or_else(|| port.clone().into_iter().collect(), |name| ports_of(name));
+    matches!(&wish.what, What::Service(name) if service.as_deref() == Some(name))
+        || matches!(wish.what, What::All)
+        || service.is_none() && port.is_none()
+        || ranges(&theirs).iter().any(|one| meets(one, &ranges(wanted)))
+}
+
+/// Does this rich rule decide about something that the user wants to let in? One with something else in it is passed over: it can be about less. A
+/// service can stand there under its name or with its ports. wanted: the ports of the wish.
+fn rich_about(rule: &str, wish: &Wish, wanted: &[String], ports_of: impl Fn(&str) -> Vec<String>) -> Option<Rich> {
+    let Written { place, kind, from, service, port, does } = written(rule)?;
+    let lets = match does {
         "accept" => true,
-        _ if rest == "drop" || rest == "reject" || rest.starts_with("reject type") && !rest.contains(" limit ") => false,
+        _ if does == "drop" || does == "reject" || does.starts_with("reject type") && !does.contains(" limit ") => false,
         _ => return None,
     };
     let who = wish.who.map(|(who, _)| who);
@@ -833,12 +968,8 @@ fn rich_about(rule: &str, wish: &Wish, wanted: &[String], ports_of: impl Fn(&str
         return None;
     }
     let same_name = matches!(&wish.what, What::Service(name) if service.as_deref() == Some(name));
-    let every_port = service.is_none() && port.is_none() && protocol.is_none();
-    let theirs = match (&service, port.zip(protocol)) {
-        (Some(name), _) => ports_of(name),
-        (None, Some((port, protocol))) => vec![format!("{port}/{protocol}")],
-        _ => vec![],
-    };
+    let every_port = service.is_none() && port.is_none();
+    let theirs = service.as_ref().map_or_else(|| port.into_iter().collect(), |name| ports_of(name));
     let (its, wanted) = (ranges(&theirs), ranges(wanted));
     if !lets {
         return (same_name || every_port || wanted.iter().any(|one| is_within(one, &its))).then_some(Rich::Blocks);
@@ -997,7 +1128,21 @@ fn zones(h: &Helper, words: &[&str]) -> Step {
                 _ => h.end(WRONG, "Refused: that isn't one rule."),
             }
         }
-        ["keep"] => h.step(&["firewall-cmd", "--runtime-to-permanent"]),
+        ["keep"] => {
+            let blocks = of_fail2ban(h);
+            h.step(&["firewall-cmd", "--runtime-to-permanent"])?;
+            // fail2ban would only take them back for now, and nobody else ever
+            let stays = |(zone, rule): &&(String, String)| {
+                !h.run(&["firewall-cmd", "--permanent", &format!("--zone={zone}"), &format!("--remove-rich-rule={rule}")])
+            };
+            if blocks.iter().filter(stays).count() > 0 {
+                return h.end(ended::PARTLY, "Addresses that fail2ban blocks for a while are blocked for good now. Remove those rules in the list.");
+            }
+            if !blocks.is_empty() {
+                h.say("The addresses that fail2ban blocks now aren't among them: it takes care of those itself.");
+            }
+            Ok(())
+        }
         ["forget"] => h.reload(),
         _ => h.end(WRONG, "Unknown action."),
     }
@@ -1192,9 +1337,12 @@ mod tests {
              [ 4] 5000:5010/udp              REJECT IN   Anywhere                   # not 7000\n\
              [ 5] 25/tcp                     DENY OUT    Anywhere                   (out)\n\
              [ 6] 22 (v6)                    ALLOW IN    Anywhere (v6)             \n\
-             [ 7] 443/tcp (v6)               DENY IN     Anywhere (v6)             \n",
+             [ 7] 443/tcp (v6)               DENY IN     Anywhere (v6)             \n\
+             [ 8] 631/tcp                    LIMIT IN    192.168.0.0/16            \n",
         );
         for (words, first) in [
+            ("allow in tcp:631 192.168.1.5 any", "insert 8 allow"), // one that only counts how often decides, too
+            ("limit in tcp:631 192.168.1.5 any", "limit"),
             ("limit in tcp:22 any any", "insert 2 limit"),
             ("limit in tcp:22 2001:db8::/64 any", "insert 6 limit"),
             ("allow in tcp:22 10.0.0.0/8 any", "allow"),
@@ -1210,6 +1358,18 @@ mod tests {
             ("limit in app=T3BlblNTSA== any any", "insert 2 limit"),
             ("allow in tcp:22 192.0.2.7 any", "insert 1 allow"),
             ("allow in tcp:22 192.0.2.0/24 any", "allow"),
+        ] {
+            assert_eq!(place(words), first, "{words}");
+        }
+        rows(
+            "[ 1] 192.0.2.0/24               DENY OUT    Anywhere                   (out)\n[ 2] 10.0.0.0/8 25/tcp          REJECT OUT  Anywhere                   (out)\n",
+        );
+        for (words, first) in [
+            ("allow out tcp:443 192.0.2.7 any", "insert 1 allow"),
+            ("allow out tcp:443 198.51.100.7 any", "allow"),
+            ("allow out tcp:443 any any", "allow"),
+            ("allow out tcp:25 10.1.0.0/16 any", "insert 2 allow"),
+            ("allow out tcp:26 10.1.0.0/16 any", "allow"),
         ] {
             assert_eq!(place(words), first, "{words}");
         }
@@ -1368,6 +1528,33 @@ mod tests {
             // the limit takes the place of the same rule without one
             let goes = wish == "limit" && does_it && there.ends_with(" accept");
             assert_eq!((said.contains(&there), said.contains("--remove-rich-rule")), (!does_it || goes, goes), "{said}");
+        }
+    }
+
+    /// A rule that is asked before the ones that block lets it in all the same.
+    #[test]
+    fn a_rich_rule_that_comes_before_the_block() {
+        let b = Bench::new();
+        let ssh = "port port=\"22\" protocol=\"tcp\"";
+        for (there, wish, does_it) in [
+            (format!("rule priority=\"-5\" {ssh} accept"), "deny in tcp:22 any any", false),
+            (format!("rule priority=\"-5\" {ssh} log accept limit value=\"3/m\""), "reject in tcp:20-30 any any", false),
+            ("rule priority=\"-1\" family=\"ipv4\" source address=\"192.0.2.0/24\" accept".into(), "deny in tcp:22 192.0.2.7 any", false),
+            ("rule priority=\"-1\" family=\"ipv4\" source address=\"192.0.2.7\" accept".into(), "deny in any 192.0.2.0/24 any", false),
+            ("rule priority=\"-1\" service name=\"ssh\" accept".into(), "deny in tcp:22 any any", false),
+            ("rule priority=\"-1\" service name=\"ssh\" accept".into(), "deny in service=ssh any any", false),
+            // about something else, or asked only after the ones that block
+            ("rule priority=\"-1\" service name=\"ssh\" accept".into(), "deny in tcp:23 any any", true),
+            ("rule priority=\"-1\" family=\"ipv6\" accept".into(), "deny in tcp:22 192.0.2.7 any", true),
+            ("rule priority=\"-1\" family=\"ipv4\" source address=\"198.51.100.0/24\" accept".into(), "deny in tcp:22 192.0.2.7 any", true),
+            (format!("rule priority=\"-5\" {ssh} drop"), "reject in tcp:22 any any", true),
+            (format!("rule {ssh} accept"), "deny in tcp:22 any any", true),
+        ] {
+            let script = "case \"$*\" in --state) ;; --get-active-zones) printf 'home\n  interfaces: eth0\n' ;; *--list-rich-rules) echo 'RICH' ;; \
+                          *=ssh) printf 'ssh\n  ports: 22/tcp\n' ;; *--list-*|*--info-*) ;; *) echo \"DID $*\" ;; esac";
+            b.program("firewall-cmd", &script.replace("RICH", &there));
+            let (end, said) = does(&b, &format!("firewall rule {wish} now"));
+            assert_eq!((end.is_ok(), said.contains("DID"), said.contains(&there)), (does_it, does_it, !does_it), "{there}, {wish}: {said}");
         }
     }
 
@@ -1542,6 +1729,75 @@ mod tests {
         {
             assert_eq!(does(&b, &format!("firewall remove {words}")), (Err(WRONG), "Refused: that isn't a rule.\n".into()), "{words}");
         }
+    }
+
+    const ALL: &str = "FedoraWorkstation (default, active)\n  services: ssh\n  rich rules: \n";
+    const BANNED: &str =
+        "rule family=\"ipv4\" source address=\"203.0.113.9\" port port=\"ssh\" protocol=\"tcp\" reject type=\"icmp-port-unreachable\"";
+
+    /// fail2ban blocks one address through firewalld, in this zone. The user blocks another one for now.
+    fn with_fail2ban(zone: &str) -> Bench {
+        let b = Bench::new();
+        let own = "rule family=\"ipv4\" source address=\"203.0.113.5\" drop";
+        let now = match zone {
+            "public" => format!("{ALL}\t{own}\npublic\n  rich rules: \n\t{BANNED}\n"),
+            _ => format!("{ALL}\t{own}\n\t{BANNED}\n"),
+        };
+        b.program(
+            "firewall-cmd",
+            &format!(
+                "case \"$*\" in --state) ;; --get-default-zone) echo FedoraWorkstation ;; --get-active-zones) printf 'FedoraWorkstation\\n  interfaces: eth0\\n' ;;
+--list-all-zones) /bin/cat <<'E'\n{now}\nE\n;; '--permanent --list-all-zones') /bin/cat <<'E'\n{ALL}\nE\n;; *) echo \"DID $*\" ;; esac"
+            ),
+        );
+        b.program(
+            "fail2ban-client",
+            "case \"$*\" in banned) echo \"[{'sshd': ['203.0.113.9']}, {'ftp': []}]\" ;; status) printf '`- Jail list:\\tsshd, ftp\\n' ;; \
+             'get sshd actions') printf 'The jail sshd has the following actions:\\nfirewallcmd-rich-rules\\n' ;; \
+             'get ftp actions') printf 'The jail ftp has the following actions:\\nnftables-multiport\\n' ;; *) echo \"RAN $*\" ;; esac",
+        );
+        b
+    }
+
+    /// What fail2ban blocks for ten minutes must not become a rule for good, and firewalld must not forget it.
+    #[test]
+    fn blocks_of_fail2ban_stay_its_own() {
+        let b = with_fail2ban("");
+        let gone = format!("DID --permanent --zone=FedoraWorkstation --remove-rich-rule={BANNED}\n");
+        let (end, said) = does(&b, "firewall keep");
+        assert_eq!(end, Ok(()));
+        assert!(said.starts_with(&format!("DID --runtime-to-permanent\n{gone}")) && said.contains("takes care of those itself"), "{said}");
+        for action in ["forget", "new-zone x"] {
+            let (end, said) = does(&b, &format!("firewall {action}"));
+            assert!(end == Ok(()) && said.ends_with("DID --reload\nRAN reload --restart sshd\n"), "{said}");
+        }
+        assert!(does(&b, "look-firewall").1.contains(&format!("@@ banned\nFedoraWorkstation\t{BANNED}\n@@")));
+        assert!(!does(&b, "look-bans").1.contains("@@ idle"));
+        assert!(does(&with_fail2ban("public"), "look-bans").1.contains("@@ idle public\n"));
+    }
+
+    /// systemd stops fail2ban together with firewalld, and never starts the two together.
+    #[test]
+    fn fail2ban_goes_and_comes_with_it() {
+        let b = with_fail2ban("");
+        let systemctl = "u=$0.fail2ban; case \"$*\" in 'is-active --quiet fail2ban.service'|'is-active fail2ban.service') [ -e $u ] ;; \
+             'disable --now firewalld.service') echo \"DID $*\"; /bin/rm -f $u ;; 'start fail2ban.service') echo \"DID $*\"; : > $u ;; \
+             'is-enabled --quiet fail2ban.service'|'is-enabled fail2ban.service') ;; is-enabled*) exit 1 ;; *) ;; esac";
+        b.program("systemctl", systemctl);
+        b.pc.put("/run/systemd/system/x", "");
+        let mut h = b.helper();
+        assert_eq!(h.act("firewall off"), Ok(()));
+        assert!(!b.said().contains("fail2ban"), "it didn't run");
+        h.run(&["systemctl", "start", "fail2ban.service"]);
+        b.said();
+        assert_eq!(h.act("firewall off"), Ok(()));
+        assert!(b.said().contains("is started again when you turn firewalld on here"));
+        assert_eq!(h.act("firewall-on"), Ok(()));
+        assert!(b.said().ends_with("It is started, too.\nDID start fail2ban.service\n"));
+        // one that blocks in another way doesn't need firewalld
+        b.program("fail2ban-client", "case \"$*\" in status) printf '`- Jail list:\\tsshd\\n' ;; *) ;; esac");
+        assert_eq!(h.act("firewall off"), Ok(()));
+        assert!(b.said().ends_with("doesn't need firewalld.\nDID start fail2ban.service\n"));
     }
 
     #[test]

@@ -56,6 +56,64 @@ fn shown_on_request_and_cleared() {
     assert!(rig.output().contains("cliphist: 1 entry is gone.") && !rig.output().contains("hunter2") && !rig.output().contains("address"));
 }
 
+/// What can't be read is in the question too, because it is cleared with the rest.
+#[test]
+fn a_history_that_cannot_be_read() {
+    let broken = Arc::new(Mutex::new(true));
+    let mut rig = rig_with(
+        move |pc| {
+            for (file, text) in [("cliphist/db", "x"), ("clipman.json", r#"["one"]"#)] {
+                let file = if file.contains('/') { pc.home.join(".cache").join(file) } else { pc.data_home().join(file) };
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(file, text).unwrap();
+            }
+            let json = pc.data_home().join("clipman.json");
+            pc.answers(move |cmd| {
+                let mut broken = broken.lock().unwrap();
+                match cmd {
+                    ["cliphist", "list"] => return Some((i32::from(*broken), String::new())),
+                    ["cliphist", "wipe"] => *broken = false,
+                    ["clipman", "clear", "--all"] => std::fs::write(&json, "[]").unwrap(),
+                    ["cliphist" | "clipman"] => {}
+                    _ => return None,
+                }
+                Some((0, String::new()))
+            })
+        },
+        1120.0,
+        1000.0,
+    );
+    rig.app().go_to("CLIPBOARD");
+    rig.read("the page has looked", |lines| lines == ["cliphist, Can't be read", "clipman, 1 entry"]);
+    rig.press("Delete the whole history…");
+    rig.asks("Clear the clipboard history?");
+    assert!(rig.warned("cliphist: can't be read, and is cleared as well") && rig.warned("clipman: 1 entry"), "{}", rig.output());
+    rig.answer("y");
+    rig.read("both are empty", |lines| lines == ["cliphist, 0 entries", "clipman, 0 entries"]);
+}
+
+/// Clearing can still work when nothing could be read at all.
+#[test]
+fn nothing_but_a_history_that_cannot_be_read() {
+    let mut rig = rig_with(
+        |pc| {
+            let file = pc.home.join(".cache/cliphist/db");
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "x").unwrap();
+            pc.answers(|cmd| match cmd {
+                ["cliphist", "list"] => Some((1, String::new())),
+                ["cliphist", ..] => Some((0, String::new())),
+                _ => None,
+            })
+        },
+        1120.0,
+        1000.0,
+    );
+    rig.app().go_to("CLIPBOARD");
+    rig.read("the page has looked", |lines| lines == ["cliphist, Can't be read"]);
+    assert!(rig.can_use("Delete the whole history…") && !rig.sees("Show the entries"));
+}
+
 #[test]
 fn no_page_without_a_manager() {
     let mut rig = rig_with(|pc| pc, 1120.0, 1000.0);

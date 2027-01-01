@@ -134,12 +134,12 @@ fn an_app_that_ubuntu_does_not_let_start() {
     );
     rig.app().go_to("BLOCKED PROGRAMS");
     rig.read("the page is read", |lines| lines.iter().any(|l| l.contains("AppArmor")));
-    let profiles =
-        "enforce\tusr.bin.man\t\tman\nenforce\tcupsd\tloose\tcupsd\nunconfined\ttux-crew.chat.1234\tours\ttux-crew.chat.1234\ncomplain\tx\t\tx";
+    let profiles = "enforce\tusr.bin.man\t\tman\nenforce\tcupsd\tloose\tcupsd\nunconfined\ttux-crew.chat.1234\tours\ttux-crew.chat.1234\nunconfined\tbusybox\t\tbusybox\ncomplain\tx\t\tx";
     let lines: Vec<&str> = [&["@@ log", log, "@@ profiles"][..], &profiles.lines().collect::<Vec<_>>()].concat();
     rig.helper.say("look-confine", 0, &lines);
     rig.press(REST);
     rig.read("all of it is there", |lines| lines.iter().any(|l| l.contains("chat")));
+    assert!(rig.sees("1 program has rules that block."), "one that is there to allow something doesn't count");
     rig.choose("Make a namespace");
     rig.press("Fix this…");
     rig.asks("Let notes make namespaces?");

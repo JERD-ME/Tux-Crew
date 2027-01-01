@@ -30,6 +30,8 @@ pub struct Row {
     pub gone: bool,
     /// The line itself, if it can be changed.
     pub line: Option<Line>,
+    /// The app can't mount anything there, see `fstab::is_safe_place`. So it can't turn the line on again, or write another one for it.
+    pub by_hand: bool,
     /// It is one of crypttab.
     pub locked: bool,
 }
@@ -71,7 +73,8 @@ pub fn rows(pc: &Pc, blocks: &[Block]) -> Vec<Row> {
             how: format!("{}, {}", line.kind, fstab::shown(&line.options)),
             on: line.on,
             gone: line.on && !line.is_safe() && !is_there(pc, &line.what),
-            line: fstab::is_extra(line, &all).then(|| line.clone()),
+            line: (fstab::is_extra(line, &all) && !fstab::has_a_key(pc, line)).then(|| line.clone()),
+            by_hand: is_by_hand(pc, line),
             locked: false,
         });
     }
@@ -90,6 +93,7 @@ pub fn rows(pc: &Pc, blocks: &[Block]) -> Vec<Row> {
             on: true,
             gone,
             line: None,
+            by_hand: true,
             locked: true,
         });
     }
@@ -273,25 +277,42 @@ pub fn change(pc: &Pc, old: &Line, place: &str, options: &str) -> Result<Fix, St
     Ok(step(format!("change {} {}", word(&old.text), word(&new.written())), tr!("Change how {place} is mounted", place = old.place), note))
 }
 
-pub fn off(line: &Line) -> Fix {
+/// Is there a folder above it that somebody else than root can change?
+fn is_by_hand(pc: &Pc, line: &Line) -> bool {
+    !fstab::is_safe_place(pc, &real(pc, &line.place))
+}
+
+pub fn off(pc: &Pc, line: &Line) -> Fix {
     let note = vec![
-        tr!("The line stays in the file, but doesn't count any more. You can turn it on again here."),
+        if is_by_hand(pc, line) {
+            tr!(
+                "The line stays in the file, but doesn't count any more. The app can't turn it on again, because a folder above it doesn't belong to root alone. That only works by hand then, in {file}.",
+                file = FILE
+            )
+        } else {
+            tr!("The line stays in the file, but doesn't count any more. You can turn it on again here.")
+        },
         tr!("The drive stays mounted until the PC is turned off."),
     ];
     step(format!("off {}", word(&line.text)), tr!("Don't mount {place} at the start any more", place = line.place), note)
 }
 
 pub fn on(pc: &Pc, line: &Line) -> Fix {
-    let note = tr!("It is tried out right now. If it doesn't work, the line stays turned off.");
+    let mut note = vec![tr!("It is tried out right now. If it doesn't work, the line stays turned off.")];
     let mut new = Line { place: real(pc, &line.place), ..line.clone() };
     let action = if new.place == line.place {
         format!("on {}", word(&line.text))
     } else {
         // nothing is mounted through a link, so it gets the place that the link leads to
         new.options += if new.is_safe() { "" } else { ",nofail" };
+        note.push(tr!(
+            "{place} is behind a link, and nothing is mounted through one. So the line gets the place that the link leads to.",
+            place = line.place
+        ));
+        note.push(shows(&new.written()));
         format!("change {} {}", word(&line.text), word(&new.written()))
     };
-    step(action, tr!("Mount {place} at each start again", place = line.place), vec![note])
+    step(action, tr!("Mount {place} at each start again", place = line.place), note)
 }
 
 pub fn remove(line: &Line) -> Fix {
@@ -394,8 +415,23 @@ mod tests {
         let rows = rows(&pc, &all);
         assert_eq!(rows.iter().map(|row| row.line.is_some()).collect::<Vec<_>>(), [false, false, true]);
         assert_eq!(rows[2].how, "cifs, nofail,password=…");
-        let note = off(rows[2].line.as_ref().unwrap()).note + &remove(rows[2].line.as_ref().unwrap()).note;
+        let note = off(&pc, rows[2].line.as_ref().unwrap()).note + &remove(rows[2].line.as_ref().unwrap()).note;
         assert!(!note.contains("secret"), "{note}");
+    }
+
+    /// The helper mounts nothing below a folder that somebody else can change, so nobody may be told that a line there can be turned on again.
+    #[test]
+    fn a_folder_of_the_user() {
+        let (_home, pc, all) = pc();
+        pc.put(FILE, "UUID=99 /home/alex/games ext4 nofail 0 2\nUUID=77 /mnt/x ext4 nofail 0 2\n");
+        std::fs::create_dir_all(pc.path("/home/alex")).unwrap();
+        let said = |pc: &Pc| {
+            let all = rows(pc, &all);
+            all.iter().map(|row| (row.by_hand, off(pc, row.line.as_ref().unwrap()).note.contains("turn it on again here"))).collect::<Vec<_>>()
+        };
+        assert_eq!(said(&pc), [(false, true), (false, true)]);
+        std::fs::set_permissions(pc.path("/home/alex"), std::os::unix::fs::PermissionsExt::from_mode(0o777)).unwrap();
+        assert_eq!(said(&pc), [(true, false), (false, true)]);
     }
 
     #[test]
@@ -408,7 +444,7 @@ mod tests {
         assert_eq!((line(&fix, 2), line(&fix, 3)), (data.text.clone(), format!("UUID=99 /data\\040two ext4 defaults,{SAFE} 0 2")));
         assert!(change(&pc, &data, "/data two", "defaults").unwrap_err().contains("already"));
         assert!(change(&pc, &x, "/mnt/x", "defaults").unwrap_err().contains("nofail has to stay"));
-        for (fix, word) in [(off(&x), "off"), (on(&pc, &x), "on"), (remove(&x), "remove")] {
+        for (fix, word) in [(off(&pc, &x), "off"), (on(&pc, &x), "on"), (remove(&x), "remove")] {
             assert_eq!((fix.id.split(' ').nth(1).unwrap(), line(&fix, 2)), (word, x.text.clone()));
         }
         // where /mnt is only a link
@@ -418,5 +454,6 @@ mod tests {
         assert_eq!(place(&pc, &of(&all, "/dev/sdb1")), "/var/mnt/My-Games");
         let fix = on(&pc, &x);
         assert!(fix.id.starts_with("fstab change ") && line(&fix, 3).contains(" /var/mnt/x "), "{}", line(&fix, 3));
+        assert!(fix.note.contains("behind a link") && fix.note.contains(&line(&fix, 3)), "{}", fix.note);
     }
 }

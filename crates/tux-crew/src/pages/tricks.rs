@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
-use crew::cleanup::user_place;
+use crew::cleanup::shown;
 use crew::codecs;
 use crew::system::Pm;
 use crew::tr;
@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::bridge::Bridge;
 use crate::kit::{self, button};
 use crate::look::worn;
-use crate::picker::Wanted;
+use crate::picker::{DOWNLOADS, Wanted};
 use crate::run;
 use crate::tools::{Field, Form, install_hint};
 
@@ -123,7 +123,9 @@ impl Tricks {
                 // the list takes a moment, and only another Winetricks has another one
                 let verbs = verbs.filter(|_| tools == before).or_else(|| tools.verbs(&work.pc));
                 let mut targets = tricks::targets(&work.pc);
-                targets.extend(other.filter(|other| other.folder.is_dir() && targets.iter().all(|one| one.folder != other.folder)));
+                // its launcher can start it with another version meanwhile
+                let other = other.filter(|other| targets.iter().all(|one| one.folder != other.folder));
+                targets.extend(other.and_then(|other| tricks::chosen(&work.pc, &other.folder, &targets).ok()));
                 let installed = targets.iter().map(|one| (one.folder.clone(), tricks::installed(one))).collect();
                 Found { tools, verbs, targets, installed }
             },
@@ -273,6 +275,12 @@ impl Tricks {
             kit::text(ui, &self.text);
         }
         let Some((_, target)) = target else { return act };
+        if let Some(wine) = &target.wine {
+            kit::dim(
+                ui,
+                tr!("These data belong to a version of Wine of their own, so that one works on them: {file}", file = shown(&bridge.pc, wine)),
+            );
+        }
         let unfit = target.unfit();
         let missing = match &unfit {
             Some(why) => {
@@ -414,8 +422,7 @@ impl Tricks {
             }),
             (Act::Open(window), Some(target)) => run::run_one_fix(bridge, &target.open(&self.tools, window), again),
             (Act::Start, Some(target)) => {
-                let start = user_place(&bridge.pc, "DOWNLOAD", "Downloads");
-                bridge.pick(&tr!("A program for Windows"), Wanted::File(PROGRAMS), &start, move |app, file| {
+                bridge.pick_in(&tr!("A program for Windows"), Wanted::File(PROGRAMS), DOWNLOADS, move |app, file| {
                     let fix = target.start(&app.bridge.pc, &app.pages.tricks.tools, &file);
                     run::run_one_fix(&mut app.bridge, &fix, again);
                 });
@@ -433,15 +440,25 @@ impl Tricks {
     }
 
     /// Somebody has chosen this folder.
-    fn take(&mut self, bridge: &mut Bridge, folder: &Path) {
-        match tricks::chosen(&bridge.pc, folder, &self.targets) {
-            Ok(target) => {
-                self.at = Some(target.folder.clone());
-                self.other = Some(target);
-                self.look(bridge);
-            }
-            Err(why) => self.text = why,
-        }
+    pub fn take(&mut self, bridge: &mut Bridge, folder: &Path) {
+        // whatever comes out, nothing may go to the data of another game
+        (self.at, self.form) = (Some(PathBuf::new()), None);
+        self.text.clear();
+        let folder = folder.to_path_buf();
+        bridge.aside(
+            move |work| tricks::chosen(&work.pc, &folder, &tricks::targets(&work.pc)),
+            |app, found| {
+                let page = &mut app.pages.tricks;
+                match found.unwrap_or_else(|error| Err(tr!("The list couldn't be read: {error}", error))) {
+                    Ok(target) => {
+                        page.at = Some(target.folder.clone());
+                        page.other = Some(target);
+                        page.look(&mut app.bridge);
+                    }
+                    Err(why) => page.text = why,
+                }
+            },
+        );
     }
 
     fn filled(&mut self, bridge: &mut Bridge) {

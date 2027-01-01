@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crew::admin::Helper;
 use crew::pc::Pc;
-use crew::{alerts, appimage, menuentry, moving, names, notices, schedrun, tr, words};
+use crew::{alerts, appimage, boxed, menuentry, moving, names, notices, schedrun, tr, words};
 use tux_crew::{image, shell, unpack};
 
 /// The admin helper, for the password window of the desktop.
@@ -21,6 +21,7 @@ Start it without options to open the window.
   --wait-for-click  show a result as a notification and wait for a click on it (a scheduled run uses this)
   --watch           watch for what is turned on under Alerts, and under Security for the camera and the
                     microphone, without a window
+  --sandbox NUMBER  start a program in its sandbox, without a window of this app (the app menu uses this)
   --no-opengl       draw the window without the graphics card, for when the picture is broken. Where OpenGL
                     doesn't work at all, the app finds out by itself
   --version         show the version
@@ -50,7 +51,7 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         [] | ["--scheduled" | "--watch"] => {}
-        [notices::WAIT, _, _] => {}
+        [notices::WAIT, _, _] | [boxed::OPTION, _] => {}
         _ if show_last => {}
         _ => {
             eprintln!("Unknown option: {}\n\n{USAGE}", options.join(" "));
@@ -70,6 +71,7 @@ fn main() -> ExitCode {
     let code = match options[..] {
         ["--scheduled"] => schedrun::run(&pc, admin),
         ["--watch"] => alerts::watch(&pc),
+        [boxed::OPTION, id] => boxed::from_menu(&pc, id),
         [notices::WAIT, title, text] => {
             if let Some(app) = menuentry::menu_target(&pc) {
                 notices::wait_for_click(&pc, title, text, &app.to_string_lossy());

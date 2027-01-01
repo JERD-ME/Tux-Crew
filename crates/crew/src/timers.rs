@@ -528,7 +528,8 @@ pub fn clock(text: &str) -> Option<(u32, u32)> {
 
 /// Why it can't be made like this, or nothing.
 pub fn wrong(new: &New) -> Option<String> {
-    if new.name.trim().is_empty() || new.name.chars().any(char::is_control) || new.name.chars().count() > 80 {
+    // a table of cron has no place for a name
+    if !new.cron && (new.name.trim().is_empty() || new.name.chars().any(char::is_control) || new.name.chars().count() > 80) {
         return Some(tr!("Give it a name of up to 80 letters."));
     }
     if new.command.trim().is_empty() || new.command.chars().any(char::is_control) {
@@ -714,7 +715,8 @@ FragmentPath=/usr/lib/systemd/system/fstrim.timer
         assert!(wrong(&new(Often::Day, true)).is_none());
         assert!(
             wrong(&New { command: "a\nb".into(), ..new(Often::Day, true) }).is_some()
-                && wrong(&New { name: " ".into(), ..new(Often::Day, true) }).is_some()
+                && wrong(&New { name: " ".into(), ..new(Often::Day, false) }).is_some()
+                && wrong(&New { name: " ".into(), ..new(Often::Day, true) }).is_none()
         );
         assert_eq!((slug("Tidy up: 100%"), slug("äö")), ("tidy-up-100".into(), "job".into()));
     }

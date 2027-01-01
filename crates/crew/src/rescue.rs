@@ -48,6 +48,19 @@ pub fn targets(pc: &Pc, block: &Block, free: &[Target]) -> Vec<Target> {
     free.iter().filter(|to| to.disk.drive != from.drive && to.disk.size >= from.size).cloned().collect()
 }
 
+fn ids(block: &Block) -> Vec<&str> {
+    block.all().into_iter().map(|b| b.uuid.as_str()).filter(|id| !id.is_empty()).collect()
+}
+
+/// Where a copy of this one can have been stopped, although a line of fstab or crypttab names the drive: with the first part of the copy, it has got
+/// the ids that the line means. The admin helper only goes on there, and never begins.
+pub fn begun(pc: &Pc, block: &Block, around: &Around) -> Vec<Target> {
+    let own = ids(block);
+    let like = around.blocks.iter().flat_map(Block::all).filter(|b| b.path != block.path && ids(b).iter().any(|id| own.contains(id)));
+    let all: Vec<Target> = like.filter_map(|b| around.at_start(pc, b.plain()?)).collect();
+    targets(pc, block, &all)
+}
+
 /// goes_on: the helper only keeps the map of what is copied when it can know the drives again.
 fn first_words(size: u64, goes_on: bool) -> Vec<String> {
     let size = human(size);
@@ -87,8 +100,11 @@ pub fn to_file(pc: &Pc, block: &Block, path: &Path) -> Result<Fix, String> {
     let folder = path.parent().filter(|folder| folder.is_dir()).ok_or_else(|| tr!("This folder isn't there."))?;
     let real = std::fs::canonicalize(folder).map_err(|e| crate::text::reason(&e))?;
     let place = pc.shown(&real);
-    if disk.places.iter().any(|own| place.starts_with(own)) || disk::drives_of(pc, &place).contains(&disk.drive) {
+    if disk.places.iter().any(|own| place.starts_with(own)) || disk::drives_of(pc, &place).is_some_and(|drives| drives.contains(&disk.drive)) {
         return Err(tr!("This folder is on the failing drive itself. Take one on another drive."));
+    }
+    if let Some(why) = drives::why_private(pc, &place).or_else(|| drives::why_not_there(pc, &place, &[])) {
+        return Err(why);
     }
     let table = files::mount_table(pc);
     let mount = table.iter().filter(|m| place.starts_with(&m.place)).max_by_key(|m| m.place.components().count());
@@ -112,7 +128,10 @@ pub fn to_file(pc: &Pc, block: &Block, path: &Path) -> Result<Fix, String> {
 /// Copies it to another drive. words: what `Target::words` says of that one.
 pub fn to_drive(pc: &Pc, block: &Block, words: &str) -> Result<Fix, String> {
     let (from, disk) = source(pc, block)?;
-    let to = erase::chosen(pc, &Around::of(pc), words)?;
+    let around = Around::of(pc);
+    let on = begun(pc, &from, &around).into_iter().find(|to| to.words() == words);
+    let only_on = on.is_some();
+    let to = on.map_or_else(|| erase::chosen(pc, &around, words), Ok)?;
     if to.disk.drive == disk.drive {
         return Err(tr!("Both are on the same drive."));
     }
@@ -121,6 +140,12 @@ pub fn to_drive(pc: &Pc, block: &Block, words: &str) -> Result<Fix, String> {
     }
     let goes_on = !disk.id.is_empty() && !to.disk.id.is_empty();
     let mut note = first_words(disk.size, goes_on);
+    if only_on {
+        note.push(tr!(
+            "{name} has the same ids as the failing drive, and this PC mounts or unlocks a drive with these ids at each start. So it is only used if a copy of the failing drive was stopped there before.",
+            name = to.name
+        ));
+    }
     note.push(tr!("After that, both drives have the same ids. Take the failing one out before the next start, or the PC can mix them up."));
     let action = format!("{RESCUE} {} {} drive {}", disk.name, disk.mark, to.words());
     let fix = step(&from, action, note, goes_on);
@@ -163,6 +188,11 @@ mod tests {
         let of = |path: &str| to_file(&pc, &block, &pc.path(path)).unwrap_err();
         assert!(of("/run/media/alex/Old/x.img").contains("on the failing drive itself"));
         assert_eq!(of("/nowhere/x.img"), "This folder isn't there.");
+        for (kind, more, why) in [("fuse.mergerfs", ",allow_other", "The app can't tell which drive"), ("fuse.sshfs", "", "Only your own programs")] {
+            pc.put("/proc/self/mountinfo", format!("22 1 8:1 / / rw - ext4 /dev/sda1 rw\n41 22 0:51 / /home rw - {kind} a:b rw{more}\n"));
+            assert!(of("/home/alex/x.img").starts_with(why), "{kind}");
+        }
+        made_up::mounts(&pc, &[]);
         let system = drives::read(&pc).unwrap().iter().find(|b| b.path == "/dev/sda").unwrap().clone();
         assert!(to_file(&pc, &system, &path).unwrap_err().contains("Start the PC from a USB stick"));
         let old = Block { size: 7, ..block };
@@ -193,6 +223,41 @@ mod tests {
         pc.put("/home/alex/x", "");
         let why = to_file(&pc, &block, &pc.path("/home/alex/x.img")).unwrap_err();
         assert!(why.starts_with("The file needs"), "{why}");
+    }
+
+    /// The line for the failing drive means the copy, too, once its first part is there.
+    #[test]
+    fn a_copy_that_was_stopped() {
+        let (_home, pc, _) = pc(2048);
+        let copy = r#",{"path":"/dev/sdc","type":"disk","size":30752000000,"children":[
+            {"path":"/dev/sdc1","type":"part","size":30750000000,"fstype":"ntfs","uuid":"12AB"}]}]}"#;
+        let text = LSBLK.replace(r#""label":"Old""#, r#""uuid":"12AB""#);
+        let text = format!("{}{copy}", text.strip_suffix("]}").unwrap());
+        let pc = pc.answers(move |cmd| (cmd[0] == "lsblk").then(|| (0, text.clone())));
+        made_up::drive(&pc, "sdc", "ata3", 60_062_500, 1);
+        pc.put("/sys/block/sdc/sdc1/size", "2000\n");
+        for name in ["8:17", "8:33"] {
+            pc.put(&format!("/run/udev/data/b{name}"), "E:ID_FS_UUID=12AB\n");
+        }
+        let all = |pc: &Pc| {
+            let around = Around::of(pc);
+            let block = around.block("sdb").unwrap().clone();
+            let names = |all: Vec<Target>| all.iter().map(|to| to.disk.name.clone()).collect::<Vec<_>>();
+            (names(targets(pc, &block, &around.free(pc, false))), names(begun(pc, &block, &around)))
+        };
+        assert_eq!(all(&pc), (vec!["sdc".to_string()], vec![]));
+        pc.put("/etc/fstab", "UUID=12AB /mnt/data ntfs3 nofail 0 0\n");
+        assert_eq!(all(&pc), (vec![], vec!["sdc".to_string()]));
+        let block = Around::of(&pc).block("sdb").unwrap().clone();
+        let words = begun(&pc, &block, &Around::of(&pc))[0].words();
+        let fix = to_drive(&pc, &block, &words).unwrap();
+        assert!(fix.id.ends_with(&words) && fix.twice && fix.note.contains("only used if a copy"), "{}", fix.note);
+        // another drive that a line names
+        pc.put("/run/udev/data/b8:33", "E:ID_FS_UUID=77\n");
+        pc.put("/etc/fstab", "UUID=77 /mnt/data ntfs3 nofail 0 0\n");
+        let other = pc.clone().answers(|cmd| (cmd[0] == "lsblk").then(|| (0, LSBLK.into())));
+        assert_eq!(all(&other), (vec![], vec![]));
+        assert!(to_drive(&other, &Around::of(&other).block("sdb").unwrap().clone(), &words).is_err());
     }
 
     #[test]

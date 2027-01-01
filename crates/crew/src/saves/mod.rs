@@ -22,7 +22,7 @@ use crate::steam::{self, appinfo, shortcuts};
 use crate::text::printable;
 use crate::tr;
 
-pub use store::{BACK, Copy, KEPT, STEP, State, absent, back, back_up, bring_back, copies, list, place, run_all, same, set_place, state, step};
+pub use store::{BACK, Copy, KEPT, STEP, State, absent, back, back_up, bring_back, copies, list, place, run_all, runs, same, set_place, state, step};
 
 /// More files than this are no saves.
 const MOST: usize = 50_000;
@@ -35,7 +35,7 @@ const LONG: u64 = 76_561_197_960_265_728;
 /// A folder that the files of a game are in. Its name says what it is, so that they find their way back on another PC.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Root {
-    /// "windows": drive C: of the game. "steam/NUMBER": what Steam keeps for this account. "home". "game": where the game itself is.
+    /// "windows": drive C: of the game, and "wine": another one that it has, see `DRIVES`. "steam/NUMBER": what Steam keeps for this account. "home". "game": where the game itself is.
     pub name: String,
     pub folder: PathBuf,
 }
@@ -72,7 +72,25 @@ pub struct Game {
     pub files: Vec<File>,
     /// There are too many files.
     pub cut: bool,
+    /// The folder of the user on its drive C: is a link to a place outside, where other games can have theirs too. That isn't followed.
+    pub linked: bool,
+    /// Some of the folders in there are links to those of the user, as Wine makes them. A folder with the name of the game is still found there.
+    pub own: bool,
+    /// Other games, by number and name, that have the very same drive C:.
+    pub shared: Vec<(u32, String)>,
+    /// A word for the Steam that it is in, and those of all that are on this PC. A copy says from which one it is.
+    steam: String,
+    steams: Vec<String>,
     rules: Rules,
+}
+
+/// The drives C: that a game can have in the folder that Proton has made for it. The second one is that of SteamTinkerLaunch, when it starts
+/// the game with Wine.
+const DRIVES: [(&str, &str); 2] = [("windows", "pfx/drive_c"), ("wine", "wfx/drive_c")];
+
+/// Is there one in this folder?
+fn has_drive(folder: &Path) -> bool {
+    DRIVES.iter().any(|(_, drive)| folder.join(drive).is_dir())
 }
 
 /// Where a game has files of the player by rule, and not by what is there: when it was installed a moment ago, those folders are still missing.
@@ -109,7 +127,9 @@ impl Named {
 impl Rules {
     /// Can this folder be a link of the user to another drive? The search goes through those, and so does the way back.
     fn may_lead_away(&self, root: &str, folder: &Path) -> bool {
-        root == "home" && self.shelves.iter().map(PathBuf::as_path).chain([Path::new(UNITY), Path::new(RENPY)]).any(|one| one.starts_with(folder))
+        let of_company = folder.parent() == Some(Path::new(UNITY));
+        let at_home = || self.shelves.iter().map(PathBuf::as_path).chain([Path::new(UNITY), Path::new(RENPY)]).any(|one| one.starts_with(folder));
+        root == "home" && (of_company || at_home()) || root.starts_with("steam/") && folder == Path::new("remote")
     }
 
     fn is_on_a_shelf(&self, path: &Path) -> bool {
@@ -132,7 +152,7 @@ impl Rules {
         let folders: Vec<&OsStr> = path.parent().into_iter().flat_map(Path::iter).collect();
         let useful = !folders.iter().any(|name| is_filler(name)) && !path.file_name().is_none_or(is_junk);
         match root {
-            "windows" => {
+            "windows" | "wine" => {
                 let below = |folder: &str| path.strip_prefix(folder).is_ok_and(|rest| !rest.as_os_str().is_empty());
                 let of_user = |path: &Path| {
                     let known = OF_USER.iter().any(|folder| path.strip_prefix(folder).is_ok_and(|rest| !rest.as_os_str().is_empty()));
@@ -160,6 +180,11 @@ impl Game {
 
     pub fn path(&self, file: &File) -> PathBuf {
         self.roots[file.root].folder.join(&file.path)
+    }
+
+    /// Can a copy with this word for its Steam be one of this game? One of another Steam is, as long as that one isn't on this PC.
+    fn takes(&self, steam: &str) -> bool {
+        steam.is_empty() || steam == self.steam || !self.steams.iter().any(|one| one == steam)
     }
 
     /// The same as long as no file is changed, added or gone.
@@ -207,7 +232,7 @@ fn short(root: &str, path: &Path) -> String {
     }
     let parts: Vec<String> =
         path.parent().into_iter().flat_map(Path::components).map(|part| part.as_os_str().to_string_lossy().into_owned()).collect();
-    let skipped = if root == "windows" && parts.first().is_some_and(|first| first == "users") { 2 } else { 0 };
+    let skipped = if ["windows", "wine"].contains(&root) && parts.first().is_some_and(|first| first == "users") { 2 } else { 0 };
     let parts = &parts[skipped.min(parts.len())..];
     // of "AppData/Local/Company/Game/Saved", the first four say it
     let most = if parts.first().is_some_and(|first| first == "AppData") { 4 } else { 3 };
@@ -357,9 +382,15 @@ struct Finder<'a> {
     roots: Vec<Root>,
     files: BTreeMap<(usize, PathBuf), (u64, i64)>,
     cut: bool,
+    linked: bool,
+    own: bool,
 }
 
 impl Finder<'_> {
+    fn new(stop: &dyn Fn() -> bool) -> Finder<'_> {
+        Finder { stop, roots: vec![], files: BTreeMap::new(), cut: false, linked: false, own: false }
+    }
+
     fn root(&mut self, name: impl Into<String>, folder: &Path) -> usize {
         self.roots.push(Root { name: name.into(), folder: folder.into() });
         self.roots.len() - 1
@@ -410,11 +441,25 @@ impl Finder<'_> {
         }
     }
 
-    /// The files of the user on the drive C: that Proton has made.
+    /// The drives C: in this folder of Proton.
+    fn drives(&mut self, folder: &Path) {
+        for (name, drive) in DRIVES {
+            let drive = folder.join(drive);
+            if drive.is_dir() {
+                let root = self.root(name, &drive);
+                self.windows(root);
+            }
+        }
+    }
+
+    /// The files of the user on such a drive.
     fn windows(&mut self, root: usize) {
-        let base = self.roots[root].folder.clone();
-        for user in in_folder(&base.join("users")) {
+        let users = self.roots[root].folder.join("users");
+        for user in in_folder(&users) {
             let Some(name) = user.file_name().filter(|name| *name != "Public") else { continue };
+            let leaves = |link: &Path| link.is_symlink() && !files::real_path(link).starts_with(files::real_path(&users));
+            self.linked |= leaves(&user);
+            self.own |= OF_USER.iter().any(|folder| leaves(&user.join(folder)));
             for folder in OF_USER {
                 self.below(root, &Path::new("users").join(name).join(folder));
             }
@@ -558,9 +603,8 @@ pub(crate) fn number_of(path: &Path) -> Option<u32> {
 
 /// The files in the folder of one game that Proton has made, for somebody who wants to delete it.
 pub fn in_prefix(prefix: &Path, stop: &dyn Fn() -> bool) -> Game {
-    let mut finder = Finder { stop, roots: vec![], files: BTreeMap::new(), cut: false };
-    let root = finder.root("windows", &prefix.join("pfx/drive_c"));
-    finder.windows(root);
+    let mut finder = Finder::new(stop);
+    finder.drives(prefix);
     let number = number_of(prefix).unwrap_or_default();
     done(finder, Game { id: number.to_string(), number, name: number.to_string(), ..Game::default() })
 }
@@ -572,7 +616,7 @@ fn mark(folder: &Path) -> String {
 
 fn done(finder: Finder, game: Game) -> Game {
     let files = finder.files.into_iter().map(|((root, path), (size, time))| File { root, path, size, time }).collect();
-    Game { roots: finder.roots, files, cut: finder.cut, ..game }
+    Game { roots: finder.roots, files, cut: finder.cut, linked: finder.linked, own: finder.own, ..game }
 }
 
 /// Every game that is installed or has a folder of Proton, by its name. Those without any files are in it, too.
@@ -598,14 +642,19 @@ fn look_for(pc: &Pc, only: Option<u32>, stop: &dyn Fn() -> bool) -> Vec<Game> {
     places.sort_by(|a, b| (a.kind, &a.home).cmp(&(b.kind, &b.home))); // not by the time: the one that was used last changes
     let names = library::names_of(pc, &places);
     let which = |n: usize| if places.len() > 1 { names[n].clone() } else { String::new() };
+    let word = |place: &Place| match place.kind {
+        Kind::Own => mark(&place.home),
+        Kind::Flatpak => "flatpak".into(),
+        Kind::Snap => "snap".into(),
+    };
+    let steams: Vec<String> = places.iter().map(word).collect();
     for (nth, place) in places.iter().enumerate() {
         let installed = library::installed(pc, &place.home);
         let mut drives: BTreeMap<u32, Vec<PathBuf>> = BTreeMap::new();
         for library in steam::libraries(pc, &place.home) {
             for folder in in_folder(&library.join("steamapps/compatdata")) {
-                let drive = folder.join("pfx/drive_c");
-                if let Some(number) = number_of(&folder).filter(|_| drive.is_dir()) {
-                    drives.entry(number).or_default().push(drive);
+                if let Some(number) = number_of(&folder).filter(|_| has_drive(&folder)) {
+                    drives.entry(number).or_default().push(folder);
                 }
             }
         }
@@ -624,26 +673,35 @@ fn look_for(pc: &Pc, only: Option<u32>, stop: &dyn Fn() -> bool) -> Vec<Game> {
         let shelves = shelves(pc);
         let on_shelves = on_shelves(&home, shelves.clone());
         let all: BTreeSet<u32> = games.keys().chain(drives.keys()).copied().collect();
+        // SteamTinkerLaunch can give several games one folder
+        let mut same: HashMap<PathBuf, BTreeSet<u32>> = HashMap::new();
+        for (number, folder) in drives.iter().flat_map(|(number, folders)| folders.iter().map(|folder| (*number, folder))) {
+            same.entry(files::real_path(folder)).or_default().insert(number);
+        }
+        let name_of = |number: u32| {
+            let name = games.get(&number).and_then(|game| game.name()).or_else(|| added.get(&number).cloned());
+            let name = name.or_else(|| known.apps.get(&number).map(|about| printable(about.name.trim(), NAME))).filter(|name| !name.is_empty());
+            name.unwrap_or_else(|| tr!("Game {number}", number))
+        };
         for number in all.into_iter().filter(|number| only.is_none_or(|only| only == *number)) {
             if stop() {
                 return vec![];
             }
             let (game, about) = (games.get(&number), known.apps.get(&number));
-            let name = game.and_then(|game| game.name()).or_else(|| added.get(&number).cloned());
-            let name = name.or_else(|| about.map(|about| printable(about.name.trim(), NAME))).filter(|name| !name.is_empty());
-            let name = name.unwrap_or_else(|| tr!("Game {number}", number));
-            let mut finder = Finder { stop, roots: vec![], files: BTreeMap::new(), cut: false };
+            let name = name_of(number);
+            let mut finder = Finder::new(stop);
             let mut own = drives.get(&number).cloned().unwrap_or_default();
             // the one in the library of the game, if there are several, or else the one in Steam's own folder
-            let first = |drive: &PathBuf| drive.starts_with(game.map_or(&place.home, |game| &game.library));
-            own.sort_by_cached_key(|drive| (!first(drive), drive.clone()));
+            let first = |folder: &PathBuf| folder.starts_with(game.map_or(&place.home, |game| &game.library));
+            own.sort_by_cached_key(|folder| (!first(folder), folder.clone()));
             // on a drive with NTFS, the folder for Proton can be a link to the one in Steam's own folder
             let mut seen = BTreeSet::new();
-            own.retain(|drive| seen.insert(files::real_path(drive)));
+            own.retain(|folder| seen.insert(files::real_path(folder)));
             let more = own.split_off(own.len().min(1));
-            if let Some(drive) = own.first() {
-                let root = finder.root("windows", drive);
-                finder.windows(root);
+            let others = own.first().and_then(|folder| same.get(&files::real_path(folder)));
+            let shared = others.into_iter().flatten().filter(|one| **one != number).map(|one| (*one, name_of(*one))).collect();
+            if let Some(folder) = own.first() {
+                finder.drives(folder);
             }
             let mut cloud = false;
             for (account, folder) in &accounts {
@@ -676,18 +734,16 @@ fn look_for(pc: &Pc, only: Option<u32>, stop: &dyn Fn() -> bool) -> Vec<Game> {
             // the first Steam has the plain number, and so has the only one
             let id = match place.kind {
                 _ if nth == 0 => number.to_string(),
-                Kind::Own => format!("{number}-{}", mark(&place.home)),
-                Kind::Flatpak => format!("{number}-flatpak"),
-                Kind::Snap => format!("{number}-snap"),
+                _ => format!("{number}-{}", steams[nth]),
             };
             let installed = game.is_some() || added.contains_key(&number);
-            let base = Game { number, name, installed, place: which(nth), home: place.home.clone(), ..Game::default() };
-            found.push(done(finder, Game { id: id.clone(), cloud, rules, ..base.clone() }));
-            for drive in more {
-                let mut finder = Finder { stop, roots: vec![], files: BTreeMap::new(), cut: false };
-                let root = finder.root("windows", &drive);
-                finder.windows(root);
-                let library = drive.ancestors().nth(5).unwrap_or(&drive);
+            let (steam, steams) = (steams[nth].clone(), steams.clone());
+            let base = Game { number, name, installed, place: which(nth), home: place.home.clone(), steam, steams, ..Game::default() };
+            found.push(done(finder, Game { id: id.clone(), cloud, rules, shared, ..base.clone() }));
+            for folder in more {
+                let mut finder = Finder::new(stop);
+                finder.drives(&folder);
+                let library = folder.ancestors().nth(3).unwrap_or(&folder);
                 let (id, in_) = (format!("{id}-{}", mark(library)), shown(pc, library));
                 found.push(done(finder, Game { id, place: in_, second: true, ..base.clone() }));
             }

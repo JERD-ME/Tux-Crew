@@ -168,7 +168,7 @@ fn at_each_start(b: &mut Bench) {
         b.expect("what doesn't work isn't kept", code != ended::DONE && fs::read_to_string(FSTAB).unwrap_or_default() == was, &said);
         b.expect("and it is mounted as before", mounted(b, "/mnt/pictures"), ());
     }
-    go(b, "off", Ok(atstart::off(&one)));
+    go(b, "off", Ok(atstart::off(&b.pc, &one)));
     b.expect("it stays mounted for now", mounted(b, "/mnt/pictures"), ());
     let Some(one) = line(b) else { return b.expect("the line is still there", false, ()) };
     go(b, "on", Ok(atstart::on(&b.pc, &one)));

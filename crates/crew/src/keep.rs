@@ -78,6 +78,24 @@ pub struct Kept {
     pub later: Vec<PathBuf>,
 }
 
+impl Kept {
+    /// Is it the same thing on the list? Two folders can look alike in letters without being the same.
+    pub fn same(&self, other: &Kept) -> bool {
+        self.kind == other.kind && if self.kind == Kind::Folder { self.paths == other.paths } else { self.id == other.id }
+    }
+}
+
+/// Puts something on the list. An app can be there in two versions, such as a package and a Flatpak: then everything of both stays.
+pub fn put(all: &mut Vec<Kept>, mut new: Kept) {
+    let Some(old) = all.iter_mut().find(|k| k.same(&new)) else { return all.push(new) };
+    old.paths.append(&mut new.paths);
+    old.packages.append(&mut new.packages);
+    old.later.append(&mut new.later);
+    let paths = once(std::mem::take(&mut old.paths));
+    let later = once(std::mem::take(&mut old.later)).into_iter().filter(|p| !paths.contains(p)).collect();
+    *old = Kept { packages: once(std::mem::take(&mut old.packages)), paths, later, name: new.name, ..old.clone() };
+}
+
 /// Where the list is written.
 pub fn file(pc: &Pc) -> PathBuf {
     names::config(pc).join(NAME)
@@ -467,6 +485,29 @@ mod tests {
 
     fn saved(home: &Home, paths: &[&str]) {
         save(&home.pc, &paths.iter().map(|p| folder(Path::new(p))).collect::<Vec<_>>()).unwrap();
+    }
+
+    /// The second version of an app must not take away what protects the first one.
+    #[test]
+    fn an_app_that_is_there_twice() {
+        let app = |path: &str, packages: &[&str], later: &[&str]| Kept {
+            kind: Kind::App,
+            id: "org.example.Paint".into(),
+            packages: packages.iter().map(|p| p.to_string()).collect(),
+            later: later.iter().map(PathBuf::from).collect(),
+            ..folder(Path::new(path))
+        };
+        let mut all = vec![app("/a", &["paint"], &["/c", "/b"]), folder(Path::new("/x"))];
+        put(&mut all, app("/b", &[], &["/d"]));
+        let both = Kept { paths: vec!["/a".into(), "/b".into()], ..app("/b", &["paint"], &["/c", "/d"]) };
+        assert_eq!(all, [both, folder(Path::new("/x"))]);
+        // the same letters, but another name
+        let odd = |last: u8| folder(Path::new(OsStr::from_bytes(&[b'/', b'y', last])));
+        let mut all = vec![odd(0xfe)];
+        assert_eq!(odd(0xfe).id, odd(0xff).id);
+        put(&mut all, odd(0xff));
+        put(&mut all, odd(0xff));
+        assert_eq!(all, [odd(0xfe), odd(0xff)]);
     }
 
     fn covers(home: &Home, path: &str) -> bool {

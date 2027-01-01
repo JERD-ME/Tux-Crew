@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::files::{self, Mount, real_path};
 use crate::keep;
-use crate::pc::{Counts, Emit, Pc, Stopper};
+use crate::pc::{Along, Counts, Emit, Pc, Stopper};
 use crate::step::{Ended, Fix, Job, ended};
 use crate::text::{self, date, human};
 use crate::{names, tr, trn};
@@ -27,6 +27,12 @@ const MARK: &str = ".tux-crew-backup";
 const LINES: usize = 3000;
 /// When the old ones are kept, a run without anybody watching only stops when it would move more files away than this.
 const MANY: usize = 100;
+/// What is left out with the caches, in the home folder.
+pub(crate) const CACHES: [&str; 4] = [".cache", ".var/app/*/cache", ".local/share/Trash", ".thumbnails"];
+/// The trash on a drive that isn't the one of the home folder.
+pub(crate) const TRASH: &str = ".Trash-[0-9]*";
+/// How ssh is called: a question for a password could never be answered here.
+pub(crate) const SSH: &str = "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=6";
 /// The step that makes all of them.
 pub const STEP: &str = "backups";
 /// ssh didn't get through.
@@ -112,16 +118,32 @@ fn file(pc: &Pc) -> PathBuf {
     names::config(pc).join("backups.json")
 }
 
-impl Backup {
-    fn read(row: &Value) -> Option<Backup> {
+impl Place {
+    pub(crate) fn read(row: &Value) -> Option<Place> {
         let word = |name: &str| Some(row.get(name)?.as_str()?.to_string());
         let folder = word("folder")?;
-        let to = match row.get("kind")?.as_str()? {
+        Some(match row.get("kind")?.as_str()? {
             "folder" => Place::Folder(folder.into()),
             "computer" => Place::Computer(word("who")?, folder),
             "cloud" => Place::Cloud(word("who")?, folder),
             _ => return None,
-        };
+        })
+    }
+
+    /// Its kind, who it is and the folder there, as they stand in the file.
+    pub(crate) fn words(&self) -> (&'static str, &str, String) {
+        match self {
+            Place::Folder(path) => ("folder", "", path.to_string_lossy().into_owned()),
+            Place::Computer(who, folder) => ("computer", who.as_str(), folder.clone()),
+            Place::Cloud(who, folder) => ("cloud", who.as_str(), folder.clone()),
+        }
+    }
+}
+
+impl Backup {
+    fn read(row: &Value) -> Option<Backup> {
+        let word = |name: &str| Some(row.get(name)?.as_str()?.to_string());
+        let to = Place::read(row)?;
         let yes = |name: &str| row[name].as_bool().unwrap_or(false);
         let last = row["last"].as_f64().map(|at| Last { at, worked: yes("worked"), partly: yes("partly") });
         let skip = row["skip"].as_array()?.iter().map(|s| s.as_str().map(String::from)).collect::<Option<_>>()?;
@@ -138,11 +160,7 @@ impl Backup {
     }
 
     fn row(&self) -> Value {
-        let (kind, who, folder) = match &self.to {
-            Place::Folder(path) => ("folder", "", path.to_string_lossy().into_owned()),
-            Place::Computer(who, folder) => ("computer", who.as_str(), folder.clone()),
-            Place::Cloud(who, folder) => ("cloud", who.as_str(), folder.clone()),
-        };
+        let (kind, who, folder) = self.to.words();
         json!({
             "id": self.id, "name": self.name, "from": self.from.to_string_lossy(), "kind": kind, "who": who, "folder": folder,
             "gone": self.gone.word(), "skip": self.skip, "no caches": self.no_caches,
@@ -153,20 +171,27 @@ impl Backup {
     }
 }
 
-pub fn load(pc: &Pc) -> Result<Vec<Backup>, String> {
-    let data = match std::fs::read(file(pc)) {
+/// A list of backups from its file. A damaged one is never taken for an empty one, or the next change would lose it.
+pub(crate) fn read_list<T>(pc: &Pc, file: &Path, read: impl Fn(&Value) -> Option<T>) -> Result<Vec<T>, String> {
+    let data = match std::fs::read(file) {
         Ok(data) => data,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(text::reason(&e)),
     };
-    let all: Option<Vec<Backup>> =
-        serde_json::from_slice::<Value>(&data).ok().and_then(|all| all.as_array()?.iter().map(Backup::read).collect::<Option<_>>());
-    all.ok_or_else(|| tr!("the list of backups is damaged: {path}", path = crate::cleanup::shown(pc, &file(pc))))
+    let all: Option<Vec<T>> = serde_json::from_slice::<Value>(&data).ok().and_then(|all| all.as_array()?.iter().map(read).collect::<Option<_>>());
+    all.ok_or_else(|| tr!("the list of backups is damaged: {path}", path = crate::cleanup::shown(pc, file)))
+}
+
+pub(crate) fn write_list(file: &Path, rows: Vec<Value>) -> Result<(), String> {
+    files::keep_private(file, format!("{:#}\n", Value::from(rows))).map_err(|e| text::reason(&e))
+}
+
+pub fn load(pc: &Pc) -> Result<Vec<Backup>, String> {
+    read_list(pc, &file(pc), Backup::read)
 }
 
 fn save(pc: &Pc, all: &[Backup]) -> Result<(), String> {
-    let rows: Vec<Value> = all.iter().map(Backup::row).collect();
-    files::keep_private(&file(pc), format!("{:#}\n", Value::from(rows))).map_err(|e| text::reason(&e))
+    write_list(&file(pc), all.iter().map(Backup::row).collect())
 }
 
 /// Adds one that was just made. The place was just chosen, so the right drive is connected now, and the next run can tell.
@@ -212,7 +237,7 @@ fn note_end(pc: &Pc, id: &str, worked: bool, through: bool, asked: bool, there: 
         if through {
             b.through = true;
             b.good = Some(pc.now());
-            let now = drives_now(b, there, &files::mount_table(pc));
+            let now = drives_now(&b.from, &[&b.inside[..], there].concat(), &files::mount_table(pc));
             // nobody was asked about one that is missing as long as nothing goes, and that is so whenever a folder couldn't be read
             let before = if asked { vec![] } else { std::mem::take(&mut b.inside) };
             b.inside = [there, &now, &before].concat();
@@ -254,12 +279,12 @@ pub fn storages(pc: &Pc) -> Vec<String> {
         .collect()
 }
 
-fn is_storage(name: &str) -> bool {
+pub(crate) fn is_storage(name: &str) -> bool {
     !name.is_empty() && !name.starts_with(['-', ' ']) && name.chars().all(|c| c.is_alphanumeric() || " _-.+@".contains(c))
 }
 
 /// A name of a computer, with or without a user: nothing that ssh or rsync could take for an option.
-fn is_computer(who: &str) -> bool {
+pub(crate) fn is_computer(who: &str) -> bool {
     let (user, host) = who.split_once('@').unwrap_or(("me", who));
     let fine = |word: &str, more: &str| {
         word.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && word.chars().all(|c| c.is_ascii_alphanumeric() || more.contains(c))
@@ -267,7 +292,7 @@ fn is_computer(who: &str) -> bool {
     fine(user, "_.-") && fine(host, "_.-")
 }
 
-fn is_plain(path: &str) -> bool {
+pub(crate) fn is_plain(path: &str) -> bool {
     !path.chars().any(char::is_control)
 }
 
@@ -277,6 +302,17 @@ pub fn skipped(words: &str) -> Result<Vec<String>, String> {
     match all.iter().find(|w| w.starts_with(['!', '+', '-', '#', ';']) || !is_plain(w) || w.trim_matches(['/', '*', '.']).is_empty()) {
         Some(word) => Err(tr!("\"{word}\" can't be left out by this field.", word)),
         None => Ok(all),
+    }
+}
+
+/// What has this name in a folder of another computer or of a storage.
+fn far(folder: &str, name: &str) -> String {
+    let folder = folder.trim().trim_start_matches("~/").trim_start_matches("./");
+    let folder = if ["~", "."].contains(&folder) { "" } else { folder };
+    match folder.trim_end_matches('/') {
+        "" if folder.starts_with('/') => format!("/{name}"),
+        "" => name.into(),
+        folder => format!("{folder}/{name}"),
     }
 }
 
@@ -308,22 +344,14 @@ impl Backup {
     fn there(&self, name: &str) -> String {
         match &self.to {
             Place::Folder(path) => path.join(name).to_string_lossy().into_owned(),
-            Place::Computer(_, folder) | Place::Cloud(_, folder) => {
-                let folder = folder.trim().trim_start_matches("~/");
-                let folder = if folder == "~" { "" } else { folder };
-                match folder.trim_end_matches('/') {
-                    "" if folder.starts_with('/') => format!("/{name}"),
-                    "" => name.into(),
-                    folder => format!("{folder}/{name}"),
-                }
-            }
+            Place::Computer(_, folder) | Place::Cloud(_, folder) => far(folder, name),
         }
     }
 
     /// Why it can't be made like this, if so.
     /// saves: the folder with the copies of game saves, if there is one.
     pub fn problem(&self, others: &[Backup], saves: Option<&Path>) -> Option<String> {
-        if saves.is_some_and(|saves| self.takes(saves)) {
+        if saves.is_some_and(|saves| self.takes(&Place::Folder(saves.into()))) {
             return Some(tr!("The copies of your game saves are in that folder, and a backup there would take them away. Choose another place."));
         }
         let (from, leaf) = (real_path(&self.from), self.leaf());
@@ -388,11 +416,20 @@ impl Backup {
         others.iter().find(within).map(|b| tr!("One copy would be inside the other one of \"{name}\". Choose another place.", name = b.name))
     }
 
-    /// Is this folder in its copy, or in the older versions? The next run could take it away from there.
-    pub fn takes(&self, folder: &Path) -> bool {
-        let Place::Folder(to) = &self.to else { return false };
-        let (to, folder) = (real_path(to), low(real_path(folder)));
-        [self.leaf(), self.older()].iter().any(|name| folder.starts_with(low(to.join(name))))
+    /// Is this place in its copy, or in the older versions? The next run could take it away from there.
+    pub fn takes(&self, place: &Place) -> bool {
+        let own = [self.leaf(), self.older()];
+        match (&self.to, place) {
+            (Place::Folder(to), Place::Folder(folder)) => {
+                let (to, folder) = (real_path(to), low(real_path(folder)));
+                own.iter().any(|name| folder.starts_with(low(to.join(name))))
+            }
+            (Place::Computer(a, _), Place::Computer(b, folder)) | (Place::Cloud(a, _), Place::Cloud(b, folder)) if a == b => {
+                let folder = low(far(folder, "").into());
+                own.iter().any(|name| folder.starts_with(low(self.there(name).into())))
+            }
+            _ => false,
+        }
     }
 
     /// Would the copies of the other one stand in the copy of this one, or in its older versions?
@@ -458,12 +495,11 @@ impl Backup {
             all.push(if word.contains('/') { format!("/{}", word.trim_start_matches('/')) } else { word.into() });
         }
         if self.no_caches {
-            all.push(".Trash-[0-9]*".into());
+            all.push(TRASH.into());
             let (home, from) = (real_path(&pc.home), real_path(&self.from));
-            let caches = [".cache", ".var/app/*/cache", ".local/share/Trash", ".thumbnails"];
             if let Ok(home) = home.strip_prefix(&from) {
                 let home = Path::new("/").join(home);
-                all.extend(caches.map(|part| {
+                all.extend(CACHES.map(|part| {
                     let whole = home.join(part).to_string_lossy().into_owned();
                     let start = whole.len() - part.len();
                     // one of them has a pattern in it, and then rsync reads the rest as one, too
@@ -471,8 +507,12 @@ impl Backup {
                 }));
             } else if let Ok(inside) = from.strip_prefix(&home) {
                 // such as ~/.local/share, which has the Trash in it
-                all.extend(caches.iter().filter_map(|part| below(inside, part)));
+                all.extend(CACHES.iter().filter_map(|part| below(inside, part)));
             }
+        }
+        // anybody can read this copy, and the passwords of the encrypted backups have no place in it
+        if let Ok(path) = real_path(&crate::sealed::passwords(pc)).strip_prefix(real_path(&self.from)) {
+            all.push(literal(&format!("/{}", path.to_string_lossy()), cloud));
         }
         all.extend(elsewhere(&self.from, &files::mount_table(pc)).iter().map(|path| literal(path, cloud)));
         all
@@ -501,10 +541,7 @@ impl Backup {
             // such drives know no owners, rights and links, and count time in steps of two seconds
             _ if self.weak(pc) => &["rsync", "-rt", "--modify-window=2", "-s"],
             Place::Folder(_) => &["rsync", "-aH", "-s"],
-            // a question for a password could never be answered here
-            Place::Computer(..) => {
-                &["rsync", "-aHz", "-s", "-e", "ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=30 -o ServerAliveCountMax=6"]
-            }
+            Place::Computer(..) => &["rsync", "-aHz", "-s", "-e", SSH],
         };
         words.iter().chain(more).map(|w| w.to_string()).collect()
     }
@@ -561,7 +598,7 @@ impl Backup {
 }
 
 /// What of this place in the home folder is inside this folder of it, as a path from there on. None: nothing, or the folder is the place itself.
-fn below(folder: &Path, place: &str) -> Option<String> {
+pub(crate) fn below(folder: &Path, place: &str) -> Option<String> {
     let mut rest = place.split('/');
     let fits = folder.iter().all(|name| rest.next().is_some_and(|part| part == "*" || *part == *name));
     let rest: Vec<&str> = rest.collect();
@@ -570,7 +607,7 @@ fn below(folder: &Path, place: &str) -> Option<String> {
 
 /// A path for a list of patterns, so that it only means itself. rsync takes a backslash for one as long as there is no pattern, so for it
 /// `always` is false.
-fn literal(path: &str, always: bool) -> String {
+pub(crate) fn literal(path: &str, always: bool) -> String {
     let special = |c: char| matches!(c, '*' | '?' | '[' | ']');
     if !always && !path.contains(special) {
         return path.into();
@@ -579,7 +616,7 @@ fn literal(path: &str, always: bool) -> String {
 }
 
 /// What is mounted in this folder from another computer or by a program: a copy of it would copy the whole cloud, or an opened safe.
-fn elsewhere(from: &Path, table: &[Mount]) -> Vec<String> {
+pub(crate) fn elsewhere(from: &Path, table: &[Mount]) -> Vec<String> {
     let from = real_path(from);
     let foreign = |kind: &str| kind.starts_with("fuse.") || kind.starts_with("nfs") || ["cifs", "smb3", "9p", "afs", "ceph", "davfs"].contains(&kind);
     let inside = table.iter().filter(|m| foreign(&m.kind) && m.place != from).filter_map(|m| m.place.strip_prefix(&from).ok());
@@ -599,12 +636,12 @@ fn drives_in(from: &Path, table: &[Mount]) -> Vec<String> {
     all
 }
 
-/// The same for a backup, with those that are mounted as soon as somebody needs them. Until then, the table only has a place for them.
-/// there: more places that are known to have one.
-fn drives_now(b: &Backup, there: &[String], table: &[Mount]) -> Vec<String> {
-    let real = real_path(&b.from);
+/// The same with those that are mounted as soon as somebody needs them. Until then, the table only has a place for them.
+/// known: the places that are known to have one.
+pub(crate) fn drives_now(from: &Path, known: &[String], table: &[Mount]) -> Vec<String> {
+    let real = real_path(from);
     let waits = |place: &String| table.iter().any(|m| m.kind == "autofs" && m.place == real.join(place.trim_start_matches('/')));
-    drives_in(&b.from, table).into_iter().chain(b.inside.iter().chain(there).filter(|place| waits(place)).cloned()).collect()
+    drives_in(from, table).into_iter().chain(known.iter().filter(|place| waits(place)).cloned()).collect()
 }
 
 fn places(pc: &Pc, b: &Backup, all: &[String]) -> Vec<String> {
@@ -769,7 +806,7 @@ pub fn plan(pc: &Pc, b: &Backup, stopper: &Stopper) -> Result<Plan, String> {
     if let Some(why) = b.why_not(pc) {
         return Err(why);
     }
-    let there = drives_now(b, &[], &files::mount_table(pc));
+    let there = drives_now(&b.from, &b.inside, &files::mount_table(pc));
     let away: Vec<String> = b.inside.iter().filter(|place| !there.contains(place)).cloned().collect();
     let mut found = Plan { away: places(pc, b, &away), there, ..Plan::default() };
     let code = if let Place::Cloud(..) = b.to {
@@ -809,7 +846,7 @@ pub fn plan(pc: &Pc, b: &Backup, stopper: &Stopper) -> Result<Plan, String> {
         return Ok(found);
     }
     let why = found.trouble.first().cloned().unwrap_or_else(|| tr!("the tool ended with the code {code}", code));
-    let hint = let_in(b).filter(|_| code == NOT_IN);
+    let hint = let_in(&b.to).filter(|_| code == NOT_IN);
     Err(hint.map_or(why.clone(), |hint| format!("{why}\n{hint}")))
 }
 
@@ -822,8 +859,8 @@ impl Backup {
 }
 
 /// What helps when the other computer doesn't let this one in.
-fn let_in(b: &Backup) -> Option<String> {
-    let Place::Computer(who, _) = &b.to else { return None };
+pub(crate) fn let_in(place: &Place) -> Option<String> {
+    let Place::Computer(who, _) = place else { return None };
     Some(tr!(
         "The other computer has to let you in with a key, without a password. In a terminal, \"ssh-copy-id {who}\" sets that up, if you have a key, and \"ssh {who}\" shows whether it works.",
         who
@@ -855,9 +892,9 @@ pub fn cautions(pc: &Pc, b: &Backup, plan: &Plan) -> Vec<String> {
         all.push(tr!("There isn't enough room for it there."));
     }
     if let Place::Folder(to) = &b.to
-        && same_disk(b, to)
+        && same_disk(&b.from, to)
     {
-        all.push(tr!("The copy is on the same drive as the folder. If that drive breaks, both are gone."));
+        all.push(same_disk_words());
     }
     if b.weak(pc) {
         all.push(tr!(
@@ -886,9 +923,13 @@ fn low(path: PathBuf) -> PathBuf {
     PathBuf::from(path.to_string_lossy().to_lowercase())
 }
 
-fn same_disk(b: &Backup, to: &Path) -> bool {
+pub(crate) fn same_disk_words() -> String {
+    tr!("The copy is on the same drive as the folder. If that drive breaks, both are gone.")
+}
+
+pub(crate) fn same_disk(from: &Path, to: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    b.from.metadata().is_ok_and(|a| to.metadata().is_ok_and(|b| a.dev() == b.dev()))
+    from.metadata().is_ok_and(|a| to.metadata().is_ok_and(|b| a.dev() == b.dev()))
 }
 
 fn no_room(b: &Backup, plan: &Plan) -> bool {
@@ -939,67 +980,53 @@ fn see(b: &Backup, emit: &dyn Emit) -> &'static [&'static str] {
     }
 }
 
-/// Passes the output on and reads along: for a file that can't be read here and for one that can't be written there, the tools end in the same way.
-struct Ears<'a> {
-    emit: &'a mut dyn Emit,
-    /// The beginning of a line.
-    rest: String,
+/// What was heard in the output: for a file that can't be read here and for one that can't be written there, the tools end in the same way.
+struct Ears {
     cloud: bool,
     unwritten: bool,
+    /// rclone deleted as much as it may, and stopped there. It ends with 7 then, but also after other errors that end it.
+    limit: bool,
 }
 
-impl Ears<'_> {
+impl Ears {
     fn hear(&mut self, line: &str) {
-        // not a name that the drive there can't have: that is only about this file
         static RSYNC: LazyLock<Regex> = LazyLock::new(|| {
-            let pattern = r"^rsync: (?:\[\w+\] )?(?:recv_generator: )?(?:mkstemp|mkdir|write failed|rename|open) .*\((?:5|13|28|30|122)\)\s*$";
+            let pattern = r"^rsync: (?:\[\w+\] )?(?:recv_generator: )?(?:mkstemp|mkdir|write failed|rename|open) .*\((\d+)\)\s*$";
             Regex::new(pattern).expect("a good pattern")
         });
-        const READING: [&str; 4] = ["failed to open source object", "error reading source", "source file is being updated", "not deleting "];
+        // only about this file: a name or a size that the drive there can't have, or something else at its place
+        const OF_ONE: [&str; 8] = ["17", "20", "21", "22", "27", "36", "39", "84"];
+        const LIMIT: &str = "max-delete threshold reached";
+        // the last one stands behind another error, which has a line of its own
+        const READING: [&str; 6] = [
+            "failed to open source object",
+            "error reading source",
+            "source file is being updated",
+            "not deleting ",
+            LIMIT,
+            "not attempting retries",
+        ];
+        self.limit |= self.cloud && line.contains(LIMIT);
         self.unwritten |= if self.cloud {
             ["ERROR :", "Failed to sync"].iter().any(|word| line.contains(word)) && !READING.iter().any(|word| line.contains(word))
         } else {
-            RSYNC.is_match(line)
+            RSYNC.captures(line).is_some_and(|found| !OF_ONE.contains(&&found[1]))
         };
     }
 }
 
-impl Emit for Ears<'_> {
-    fn line(&mut self, text: &str) {
-        self.hear(text);
-        self.emit.line(text);
-    }
-    fn shown(&self) -> bool {
-        self.emit.shown()
-    }
-    fn draws(&self) -> bool {
-        self.emit.draws()
-    }
-    fn draw(&mut self, text: &str) {
-        self.rest += text;
-        while let Some(at) = self.rest.find(['\n', '\r']) {
-            let line: String = self.rest.drain(..=at).collect();
-            self.hear(&line);
-        }
-        if self.rest.len() > 1 << 16 {
-            self.rest.clear();
-        }
-        self.emit.draw(text);
-    }
-}
-
-/// Everything was saved, but more files were gone than may go without a question.
-fn some_stay(b: &Backup, code: i32) -> bool {
-    b.gone == Gone::Follows && code == if let Place::Cloud(..) = b.to { 7 } else { 25 }
+/// Everything was saved, but more files were gone than may go without a question. limit: rclone has said so.
+fn some_stay(b: &Backup, code: i32, limit: bool) -> bool {
+    b.gone == Gone::Follows && if let Place::Cloud(..) = b.to { code == 7 && limit } else { code == 25 }
 }
 
 /// Did it work? Files that went away in the meantime don't count. gaps: the comparison couldn't read everything.
-fn judge(b: &Backup, code: i32, gaps: bool, stopper: &Stopper) -> Ended {
+fn judge(b: &Backup, code: i32, limit: bool, gaps: bool, stopper: &Stopper) -> Ended {
     match (&b.to, code) {
         _ if stopper.stopped() => ended::STOPPED.into(),
         (_, 0) => ended::DONE.into(),
         (Place::Folder(_) | Place::Computer(..), 24) => ended::DONE.into(),
-        _ if some_stay(b, code) => {
+        _ if some_stay(b, code, limit) => {
             let words = tr!("More files are gone here than at the comparison, so some of them are still in the copy. Start it again to see them.");
             Ended::with(ended::PARTLY, words)
         }
@@ -1011,11 +1038,16 @@ fn judge(b: &Backup, code: i32, gaps: bool, stopper: &Stopper) -> Ended {
 
 /// plan: what the comparison before it has found, and what was asked about. most: no more than that is deleted for good, as nobody has seen more.
 pub fn run(pc: &Pc, b: &Backup, plan: &Plan, most: Option<usize>, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
+    run_one(pc, b, plan, most, emit, stopper).0
+}
+
+/// The same, and whether every file was saved. That is so, too, when only some that are gone here are still in the copy.
+fn run_one(pc: &Pc, b: &Backup, plan: &Plan, most: Option<usize>, emit: &mut dyn Emit, stopper: &Stopper) -> (Ended, bool) {
     if let Some(why) = b.why_not(pc) {
         emit.line(&why);
-        return ended::FAILED.into();
+        return (ended::FAILED.into(), false);
     }
-    let now = drives_now(b, &plan.there, &files::mount_table(pc));
+    let now = drives_now(&b.from, &[&b.inside[..], &plan.there].concat(), &files::mount_table(pc));
     let lost: Vec<String> = plan.there.iter().filter(|place| !now.contains(place)).cloned().collect();
     if !lost.is_empty() {
         let places = places(pc, b, &lost).join(", ");
@@ -1023,14 +1055,14 @@ pub fn run(pc: &Pc, b: &Backup, plan: &Plan, most: Option<usize>, emit: &mut dyn
             "The drive that belongs into {places} isn't mounted any more, so nothing was copied. Start it again when it is there.",
             places
         ));
-        return ended::FAILED.into();
+        return (ended::FAILED.into(), false);
     }
     let most = most.filter(|_| b.gone == Gone::Follows).map(|n| format!("--max-delete={n}"));
     let more: Vec<&str> = see(b, emit).iter().copied().chain(most.as_deref()).collect();
-    let mut ears = Ears { emit, rest: String::new(), cloud: matches!(b.to, Place::Cloud(..)), unwritten: false };
-    let code = pc.stream_with(&b.forward(pc, &more), &mut ears, None, stopper);
-    let unwritten = ears.unwritten;
-    let mut end = judge(b, code, !plan.trouble.is_empty(), stopper);
+    let mut ears = Ears { cloud: matches!(b.to, Place::Cloud(..)), unwritten: false, limit: false };
+    let code = pc.stream_with(&b.forward(pc, &more), &mut Along::new(emit, |line| ears.hear(line)), None, stopper);
+    let (unwritten, limit) = (ears.unwritten, ears.limit);
+    let mut end = judge(b, code, limit, !plan.trouble.is_empty(), stopper);
     if end.code == ended::PARTLY && unwritten {
         end = Ended::with(ended::FAILED, tr!("Files couldn't be written there. The output says why."));
     }
@@ -1040,13 +1072,13 @@ pub fn run(pc: &Pc, b: &Backup, plan: &Plan, most: Option<usize>, emit: &mut dyn
         emit.line(&why); // it went away in the meantime
         end = ended::FAILED.into();
     }
-    if let Some(hint) = let_in(b).filter(|_| code == NOT_IN) {
+    if let Some(hint) = let_in(&b.to).filter(|_| code == NOT_IN) {
         emit.line(&hint);
     }
     let through = matches!(end.code, ended::DONE | ended::PARTLY);
-    let worked = end.code == ended::DONE || through && some_stay(b, code);
+    let worked = end.code == ended::DONE || through && some_stay(b, code, limit);
     note_end(pc, &b.id, worked, through, plan.gone > 0, &plan.there);
-    end
+    (end, worked)
 }
 
 /// How much of each backup would be deleted for good, by its id: what somebody has seen before the "yes".
@@ -1062,13 +1094,61 @@ impl Plan {
 /// So long can a backup wait for its drive before it is worth a word.
 const LONG: f64 = 30.0 * 86400.0;
 
+/// How a run of all of them went.
+#[derive(Default)]
+pub(crate) struct Sum {
+    pub done: usize,
+    pub partly: usize,
+    pub failed: usize,
+    /// They wait for the user.
+    pub asks: usize,
+    later: usize,
+    old: Vec<String>,
+}
+
+impl Sum {
+    /// The place of this one isn't there now. good: when it last went well.
+    pub(crate) fn waits(&mut self, pc: &Pc, name: &str, good: Option<f64>) {
+        self.later += 1;
+        if good.is_none_or(|good| pc.now() - good > LONG) {
+            self.old.push(name.into());
+        }
+    }
+
+    pub(crate) fn end(self) -> Ended {
+        let Sum { done, partly, failed, asks, later, old } = self;
+        let mut words = vec![trn!("{n} backup is up to date", "{n} backups are up to date", done)];
+        if partly > 0 {
+            words.push(trn!("{n} lacks some files, and the output says why", "{n} lack some files, and the output says why", partly));
+        }
+        if failed > 0 {
+            words.push(trn!("{n} didn't work", "{n} didn't work", failed));
+        }
+        if asks > 0 {
+            words.push(trn!("{n} needs you", "{n} need you", asks));
+        }
+        if later > 0 {
+            words.push(trn!("{n} waits for its drive", "{n} wait for their drives", later));
+        }
+        if !old.is_empty() {
+            words.push(tr!("not made for more than 30 days: {names}", names = old.join(", ")));
+        }
+        let code = match () {
+            () if failed > 0 => ended::FAILED,
+            () if partly > 0 || asks > 0 || !old.is_empty() || done == 0 && later > 0 => ended::HELD,
+            () => ended::DONE,
+        };
+        Ended::with(code, words.join(", "))
+    }
+}
+
 /// All of them. What can't run now is only said. seen: what stood in the question, if there was one.
 pub fn run_all(pc: &Pc, seen: Option<&Seen>, emit: &mut dyn Emit, stopper: &Stopper) -> Ended {
     let all = match load(pc) {
         Ok(all) => all,
         Err(why) => return Ended::with(ended::FAILED, why),
     };
-    let (mut done, mut partly, mut failed, mut later, mut asks, mut old) = (0, 0, 0, 0, 0, vec![]);
+    let mut sum = Sum::default();
     for b in &all {
         if stopper.stopped() {
             return ended::STOPPED.into();
@@ -1076,41 +1156,38 @@ pub fn run_all(pc: &Pc, seen: Option<&Seen>, emit: &mut dyn Emit, stopper: &Stop
         emit.line(&format!("{}: {} > {}", b.name, crate::cleanup::shown(pc, &b.from), b.place(pc)));
         if let Some(why) = b.absent(pc) {
             emit.line(&why);
-            later += 1;
-            if b.good.is_none_or(|good| pc.now() - good > LONG) {
-                old.push(b.name.as_str());
-            }
+            sum.waits(pc, &b.name, b.good);
             continue;
         }
         let most = seen.map(|seen| seen.get(&b.id).copied());
         if most == Some(None) {
             emit.line(&tr!("It couldn't be compared before the question, so it waits for you."));
-            asks += 1;
+            sum.asks += 1;
             continue;
         }
         let most = most.flatten();
         match plan(pc, b, stopper) {
             Err(why) => {
                 emit.line(&why);
-                failed += 1;
+                sum.failed += 1;
             }
             Ok(plan) => {
                 emit.line(&plan.words(b.gone));
                 if let Some(why) = waits(b, &plan) {
                     emit.line(&why);
-                    asks += 1;
+                    sum.asks += 1;
                     continue;
                 }
                 // nobody was asked: some files always go in the meantime, but not a whole drive of them
                 let most = most.or(Some(plan.going() + MANY));
-                let end = run(pc, b, &plan, most, emit, stopper);
+                let (end, whole) = run_one(pc, b, &plan, most, emit, stopper);
                 if let Some(words) = &end.words {
                     emit.line(words);
                 }
                 match end.code {
-                    ended::DONE => done += 1,
-                    ended::PARTLY => partly += 1,
-                    _ => failed += 1,
+                    _ if whole => sum.done += 1,
+                    ended::PARTLY => sum.partly += 1,
+                    _ => sum.failed += 1,
                 }
             }
         }
@@ -1118,28 +1195,7 @@ pub fn run_all(pc: &Pc, seen: Option<&Seen>, emit: &mut dyn Emit, stopper: &Stop
     if stopper.stopped() {
         return ended::STOPPED.into();
     }
-    let mut words = vec![trn!("{n} backup is up to date", "{n} backups are up to date", done)];
-    if partly > 0 {
-        words.push(trn!("{n} lacks some files, and the output says why", "{n} lack some files, and the output says why", partly));
-    }
-    if failed > 0 {
-        words.push(trn!("{n} didn't work", "{n} didn't work", failed));
-    }
-    if asks > 0 {
-        words.push(trn!("{n} needs you", "{n} need you", asks));
-    }
-    if later > 0 {
-        words.push(trn!("{n} waits for its drive", "{n} wait for their drives", later));
-    }
-    if !old.is_empty() {
-        words.push(tr!("not made for more than 30 days: {names}", names = old.join(", ")));
-    }
-    let code = match () {
-        () if failed > 0 => ended::FAILED,
-        () if partly > 0 || asks > 0 || !old.is_empty() || done == 0 && later > 0 => ended::HELD,
-        () => ended::DONE,
-    };
-    Ended::with(code, words.join(", "))
+    sum.end()
 }
 
 /// What `run_all` would do, for the question before it.
@@ -1269,7 +1325,7 @@ pub fn restore(pc: &Pc, b: &Backup, how: Back, new: &Path, emit: &mut dyn Emit, 
     let slash = if cloud { "" } else { "/" };
     cmd.extend(["--".into(), b.address(&b.leaf()) + slash, to.to_string_lossy().into_owned() + slash]);
     let code = pc.stream_with(&cmd, emit, None, stopper);
-    let mut end = judge(b, code, false, stopper);
+    let mut end = judge(b, code, false, false, stopper);
     if end.code == ended::PARTLY {
         end = Ended::with(ended::PARTLY, tr!("Not everything could be brought back. The output says what."));
     }
@@ -1429,7 +1485,8 @@ mod tests {
         assert_eq!(pictures(drive.join("Documents 2")).problem(std::slice::from_ref(&papers), None), None);
         // the copies of game saves would go with the next run, too
         let of_games = |folder: &str| drive.join(folder).join("Tux Crew game saves");
-        assert!(papers.takes(&of_games("Documents")) && papers.takes(&of_games("documents/deep")) && !papers.takes(&of_games("")));
+        let takes = |name: &str| papers.takes(&Place::Folder(of_games(name)));
+        assert!(takes("Documents") && takes("documents/deep") && !takes(""));
         assert!(papers.problem(&[], Some(&of_games("Documents"))).is_some_and(|why| why.contains("game saves")));
         assert_eq!(papers.problem(&[], Some(&of_games("Documents 2"))), None);
         // the other way round
@@ -1680,6 +1737,8 @@ mod tests {
             "rsync: mkstemp \"/b/Documents/.a.Xy12ab\" failed: Permission denied (13)",
             "rsync: [generator] recv_generator: mkdir \"/b/Documents/new\" failed: Permission denied (13)",
             "rsync: [receiver] write failed on \"/b/Documents/a\": No space left on device (28)",
+            "rsync: [receiver] mkstemp \"/b/Documents/.a.Xy12ab\" failed: Operation not permitted (1)",
+            "rsync: [receiver] mkstemp \"/b/Documents/.a.Xy12ab\" failed: Structure needs cleaning (117)",
         ] {
             assert_eq!(once(&b, 23, line), (ended::FAILED, false), "{line}");
         }
@@ -1866,12 +1925,35 @@ mod tests {
         let end = run(&tool(25), &b, &Plan::default(), Some(2), &mut said, &Stopper::default());
         assert!(end.code == ended::PARTLY && end.words.unwrap().starts_with("More files are gone here than at the comparison"));
         assert_eq!(load(&home.pc).unwrap()[0].last.as_ref().map(|last| (last.worked, last.partly)), Some((true, false)), "every file is saved");
+        let end = run_all(&tool(25), Some(&Seen::from([("1".to_string(), 3)])), &mut said, &Stopper::default());
+        assert_eq!((end.code, end.words.unwrap().as_str()), (ended::DONE, "1 backup is up to date"));
+        assert!(said.iter().any(|line| line.starts_with("More files are gone here than at the comparison")));
+        ran.lock().unwrap().pop();
         assert_eq!(run_all(&tool(0), None, &mut said, &Stopper::default()).code, 0); // on a schedule, nobody was asked
         // more than what always goes in the meantime isn't deleted without a word, either
         assert_eq!(*ran.lock().unwrap(), ["--max-delete=3", "--max-delete=2", "--max-delete=103"]);
         let end = run_all(&tool(0), Some(&Seen::new()), &mut said, &Stopper::default());
         assert_eq!((end.code, end.words.unwrap().as_str()), (ended::HELD, "0 backups are up to date, 1 needs you"));
         assert!(said.last().unwrap().starts_with("It couldn't be compared before the question"), "{said:?}");
+    }
+
+    /// It ends with the same number after every error that ends it.
+    #[test]
+    fn a_cloud_where_more_is_gone_than_the_question_said() {
+        let home = Home::new();
+        let (b, _drive) = ready(&home);
+        let b = Backup { to: Place::Cloud("drive".into(), "pc".into()), gone: Gone::Follows, good: Some(1.0), marked: true, through: true, ..b };
+        let once = |lines: &'static str| {
+            put(&home.pc, b.clone()).unwrap();
+            let pc = home.pc.clone().answers(move |cmd| (cmd[0] == "rclone").then(|| (7, lines.into())));
+            let end = run(&pc, &b, &Plan::default(), Some(0), &mut vec![], &Stopper::default());
+            (end.code, load(&home.pc).unwrap()[0].good != Some(1.0))
+        };
+        let limit = "2026/12/30 05:00:00 ERROR : old: Got fatal error on delete: --max-delete threshold reached\n\
+            2026/12/30 05:00:00 ERROR : Fatal error received - not attempting retries\n\
+            2026/12/30 05:00:00 NOTICE: Failed to sync: --max-delete threshold reached\n";
+        assert_eq!(once(limit), (ended::PARTLY, true));
+        assert_eq!(once("2026/12/30 05:00:00 NOTICE: Failed to sync: the account is locked\n"), (ended::FAILED, false));
     }
 
     /// It can have run since the list was read.
@@ -1914,6 +1996,19 @@ mod tests {
         for folder in [".local/share/Trash", ".cache", ".cache/x", "Documents", ".var/app/org.example.App/data"] {
             assert_eq!(left(folder), Vec::<String>::new(), "{folder}");
         }
+    }
+
+    /// Anybody can read such a copy.
+    #[test]
+    fn the_passwords_of_encrypted_backups_are_left_out() {
+        let home = Home::new();
+        let (b, _drive) = ready(&home);
+        crate::sealed::remember(&home.pc, "1", Some(&crate::secret::Secret::new("correct horse"))).unwrap();
+        let left = |folder: &str| Backup { from: home.pc.home.join(folder), no_caches: false, ..b.clone() }.left_out(&home.pc);
+        for (folder, word) in [("", "/.config/tux-crew/backup-passwords.json"), (".config", "/tux-crew/backup-passwords.json")] {
+            assert!(left(folder).contains(&word.to_string()), "{folder}: {:?}", left(folder));
+        }
+        assert!(!left("Documents").iter().any(|word| word.contains("passwords")));
     }
 
     #[test]

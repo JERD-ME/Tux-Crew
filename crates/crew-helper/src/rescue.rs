@@ -15,9 +15,10 @@ use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
 use nix::sys::signal::Signal;
 use nix::unistd::{Gid, Uid, setfsgid, setfsuid};
 
-use crate::erase::{emptied, held, let_go, taken, why};
+use crate::erase::{emptied_unless, held, let_go, taken, why};
 use crate::helper::{CHANGED, Helper, Step, WRONG};
 use crate::own::Own;
+use crate::recover::NOBODY_KNOWS;
 use crate::run::end_group;
 use crate::sources::{ROOM, done};
 use crate::sticks::group_of;
@@ -36,6 +37,8 @@ struct Target {
     /// Keeps it from everybody else, or keeps the file open.
     file: File,
     is_drive: bool,
+    /// Why it can only go on with a copy that was stopped. Nothing begins there.
+    only_on: Option<String>,
     /// The file that was made for it.
     new: Option<PathBuf>,
 }
@@ -76,20 +79,24 @@ fn source(h: &Helper, name: &str, mark: &str) -> Result<(Disk, File), i32> {
 }
 
 fn drive(h: &Helper, from: &Disk, name: &str, mark: &str) -> Result<Target, i32> {
-    let to = crate::erase::chosen(h, name, mark)?;
+    let Some(to) = disk::one(&h.pc, name) else { return h.end(WRONG, "Refused: there is no drive of that name.") };
+    let id = if to.id.is_empty() { String::new() } else { format!("drive {}", to.id) };
+    // with the first part of the copy, it has got the ids of the failing drive. So what names that one for each start names this one, too
+    let begun = map_of(h, from, &id).is_some_and(|(room, name)| room.has(&name));
+    let is_fine = |no: &No| begun && matches!(no, No::AtStart(_));
     if to.drive == from.drive {
         return h.end(WRONG, "Refused: both are on the same drive.");
     }
     if to.size < from.size {
         return h.end(WRONG, format!("Refused: the failing drive has {}, and the other one only {}.", human(from.size), human(to.size)));
     }
-    let to = emptied(h, name, mark)?;
-    let id = if to.id.is_empty() { String::new() } else { format!("drive {}", to.id) };
-    Ok(Target { path: format!("/dev/{name}"), id, file: taken(h, name, &to.number)?, is_drive: true, new: None })
+    let to = emptied_unless(h, name, mark, &is_fine)?;
+    let only_on = to.no.as_ref().map(why);
+    Ok(Target { path: format!("/dev/{name}"), id, file: taken(h, name, &to.number)?, is_drive: true, only_on, new: None })
 }
 
 /// Does something with files with no more rights than the user who asks has.
-fn as_user<T>(h: &Helper, work: impl FnOnce() -> T) -> T {
+pub fn as_user<T>(h: &Helper, work: impl FnOnce() -> T) -> T {
     let Some(uid) = h.user.filter(|_| nix::unistd::geteuid().is_root()) else { return work() };
     // only for this thread. The kernel also takes the special rights of root away with the second one
     let (group, user) = (setfsgid(Gid::from_raw(group_of(h, uid))), setfsuid(Uid::from_raw(uid)));
@@ -102,8 +109,11 @@ fn as_user<T>(h: &Helper, work: impl FnOnce() -> T) -> T {
 fn file(h: &Helper, from: &Disk, path: &str) -> Result<Target, i32> {
     let real = h.pc.path(path);
     let folder = real.parent().and_then(|folder| std::fs::canonicalize(folder).ok()).map(|folder| h.pc.shown(&folder));
-    if folder.is_some_and(|folder| disk::drives_of(&h.pc, &folder).contains(&from.drive)) {
-        return h.end(WRONG, "Refused: this folder is on the failing drive itself.");
+    let Some(folder) = folder else { return h.end(WRONG, format!("Refused: there is no folder for {path}.")) };
+    match disk::drives_of(&h.pc, &folder) {
+        None => return h.end(WRONG, NOBODY_KNOWS),
+        Some(drives) if drives.contains(&from.drive) => return h.end(WRONG, "Refused: this folder is on the failing drive itself."),
+        Some(_) => {}
     }
     let id = format!("file {path}");
     let open = |new: bool| {
@@ -123,7 +133,7 @@ fn file(h: &Helper, from: &Disk, path: &str) -> Result<Target, i32> {
         }
         Err(e) => return h.end(ended::FAILED, format!("{path}: {}", reason(&e))),
     };
-    Ok(Target { path: format!("/dev/fd/{}", file.as_raw_fd()), id, file, is_drive: false, new })
+    Ok(Target { path: format!("/dev/fd/{}", file.as_raw_fd()), id, file, is_drive: false, only_on: None, new })
 }
 
 /// The name of the map for these two. None: the failing drive says nothing by which it would be known again.
@@ -160,6 +170,11 @@ fn left(map: &str) -> Option<(u64, u64)> {
     let rows = rows(map)?;
     let sum = |wanted: &dyn Fn(&str) -> bool| rows.iter().filter(|(_, _, state)| wanted(state)).map(|(_, size, _)| size).sum();
     Some((sum(&|state| state == "-"), sum(&|state| !["+", "-"].contains(&state))))
+}
+
+/// Was anything copied yet?
+fn has_any(map: &str) -> bool {
+    rows(map).is_some_and(|rows| rows.iter().any(|(_, size, state)| *state == "+" && *size > 0))
 }
 
 /// Is what the map calls copied really in the copy? Somebody can have used that drive or that file for something else meanwhile, and readers for
@@ -210,8 +225,14 @@ fn copy(h: &mut Helper, from: &Disk, held: &File, to: Target) -> Step {
     let map = if h.pc.made_up() { h.pc.path(&map).display().to_string() } else { map };
     if goes_on {
         let old = room.up_to(LONGEST, &name).ok().and_then(|map| String::from_utf8(map).ok()).unwrap_or_default();
-        match fits(&old, held, &to.file) {
+        // where nothing was copied yet, nothing says that it is the same drive
+        let fits = fits(&old, held, &to.file).map(|same| same && (to.only_on.is_none() || has_any(&old)));
+        match fits {
             Some(true) => h.say("This goes on with the copy that was stopped."),
+            none if to.only_on.is_some() && (none.is_some() || rows(&old).is_none()) => {
+                let why = to.only_on.unwrap_or_default();
+                return h.end(WRONG, format!("Refused: {why}, and it doesn't have the copy that was stopped any more."));
+            }
             Some(false) if to.is_drive => {
                 h.say("Something else is on the other drive now than the copy that was stopped. So it starts again from the beginning.");
                 done(h, room.remove(&name))?;
@@ -250,13 +271,20 @@ fn copy(h: &mut Helper, from: &Disk, held: &File, to: Target) -> Step {
         return h.end(if stopped { ended::STOPPED } else { ended::FAILED }, "Nothing was copied.");
     }
     let state = room.up_to(LONGEST, &name).ok().and_then(|map| left(std::str::from_utf8(&map).ok()?));
+    let not_yet =
+        if to.is_drive { " Don't mount the other drive before that: what changes on it is lost then, or the copy can't go on." } else { "" };
     if stopped {
-        let again = if name == "last.map" { "It was stopped." } else { "It was stopped. Start the same copy again, and it goes on where it was." };
-        return h.end(ended::STOPPED, again);
+        return h.end(
+            ended::STOPPED,
+            match () {
+                () if name == "last.map" => "It was stopped.".to_string(),
+                () => format!("It was stopped. Start the same copy again, and it goes on where it was.{not_yet}"),
+            },
+        );
     }
     if code != 0 || !synced {
-        let again = "The copy isn't complete. When the reason is gone, start the same copy again, and it goes on where it was.";
-        return h.end(ended::FAILED, if name == "last.map" { "The copy isn't complete." } else { again });
+        let again = format!("The copy isn't complete. When the reason is gone, start the same copy again, and it goes on where it was.{not_yet}");
+        return h.end(ended::FAILED, if name == "last.map" { "The copy isn't complete.".into() } else { again });
     }
     let Some((bad, open)) = state else { return h.end(ended::FAILED, "The copy has ended, but its map can't be read.") };
     if bad + open == 0 {
@@ -265,7 +293,7 @@ fn copy(h: &mut Helper, from: &Disk, held: &File, to: Target) -> Step {
         return Ok(());
     }
     h.say(format!("{} of {} couldn't be read. The copy lacks these places.", human(bad + open), human(from.size)));
-    let again = "Start the same copy again to try them once more. Sometimes that works when the drive has cooled down.";
+    let again = format!("Start the same copy again to try them once more. Sometimes that works when the drive has cooled down.{not_yet}");
     if name == "last.map" { Err(ended::PARTLY) } else { h.end(ended::PARTLY, again) }
 }
 
@@ -442,6 +470,37 @@ mod tests {
         assert!(b.said().contains("that file doesn't have the copy of this drive any more"));
     }
 
+    /// With the first part of the copy, the other drive has got the ids of the failing one, which a line for each start names.
+    #[test]
+    fn it_goes_on_where_a_line_names_the_copy_too() {
+        let b = bench(BAD);
+        let line = |b: &Bench| format!("rescue sdb {} drive sdc {}", mark(b, "sdb"), mark(b, "sdc"));
+        for name in ["/dev/sdb", "/dev/sdc"] {
+            b.pc.put(name, "x".repeat(8192));
+        }
+        b.pc.put("/etc/fstab", "UUID=1 / ext4 defaults 0 1\nUUID=1234-ABCD /mnt/data ext4 defaults,nofail 0 2\n");
+        let known = |b: &Bench| b.pc.put("/run/udev/data/b8:33", "E:ID_FS_UUID=1234-ABCD\nE:ID_FS_USAGE=filesystem\n");
+        // another drive with these ids, where no copy was begun
+        known(&b);
+        assert_eq!(disk::one(&b.pc, "sdc").unwrap().no, Some(No::AtStart("/etc/fstab")));
+        assert_eq!(b.helper().act(&line(&b)), Err(WRONG));
+        let said = b.said();
+        assert!(said.contains("Refused: /etc/fstab names it") && !said.contains("RAN ddrescue"), "{said}");
+        b.pc.put("/run/udev/data/b8:33", "");
+        assert_eq!(b.helper().act(&line(&b)), Err(ended::PARTLY));
+        b.said();
+        known(&b);
+        assert_eq!(b.helper().act(&line(&b)), Err(ended::PARTLY));
+        let said = b.said();
+        assert!(said.starts_with("This goes on with the copy that was stopped.\nRAN ddrescue"), "{said}");
+        // it never begins again there: it could be the drive that the line means
+        b.pc.put("/dev/sdc", "y".repeat(8192));
+        assert_eq!(b.helper().act(&line(&b)), Err(WRONG));
+        let said = b.said();
+        assert!(said.contains("it doesn't have the copy that was stopped any more") && !said.contains("RAN ddrescue"), "{said}");
+        assert_eq!(maps(&b), 1);
+    }
+
     #[test]
     fn it_can_be_stopped() {
         let b = bench(BAD);
@@ -452,6 +511,15 @@ mod tests {
         assert_eq!(h.act(&to_file(&b, "sdb")), Err(ended::STOPPED));
         assert!(b.said().ends_with("It was stopped. Start the same copy again, and it goes on where it was.\n"));
         assert_eq!(maps(&b), 1);
+        let line = format!("rescue sdb {} drive sdc {}", mark(&b, "sdb"), mark(&b, "sdc"));
+        b.program("ddrescue", &format!("for x; do last=$x; done; printf '{BAD}' >$last"));
+        let mut h = b.helper();
+        assert_eq!(h.act(&line), Err(ended::PARTLY));
+        b.program("ddrescue", "trap 'exit 1' INT; while :; do /bin/sleep 0.05; done");
+        b.says("cancel");
+        assert_eq!(h.act(&line), Err(ended::STOPPED));
+        let said = b.said();
+        assert!(said.contains("Don't mount the other drive before that"), "{said}");
         // before there was a map, so there is nothing to go on with
         let b = bench(BAD);
         b.program("ddrescue", "exit 1");

@@ -607,7 +607,7 @@ fn what_goes(pc: &Pc, plan: &Plan, room: Option<Room>) -> Ask {
         ask = ask.part(&remark[2..]);
     }
     let folder = pc.home.join("snap").join(&item.key);
-    if item.kind == apps::Kind::Snap && !item.classic && folder.is_dir() {
+    if item.kind == apps::Kind::Snap && folder.is_dir() {
         if leftovers::holds_games(&folder) {
             ask = ask.warn(leftovers::about_games());
         }
@@ -680,7 +680,9 @@ fn go(app: &mut App, plan: Plan, also: &[Left]) {
     if left.is_empty() {
         let words = match item.kind {
             apps::Kind::Snap if item.classic => {
-                tr!("It is a Snap app without a sandbox. What it keeps in your home folder, mostly in .config and .cache, stays.")
+                tr!(
+                    "It is a Snap app without a sandbox. What it keeps in your home folder outside of the folder snap, mostly in .config and .cache, stays."
+                )
             }
             apps::Kind::Snap => String::new(), // the question has said it
             _ => tr!("Nothing that clearly belongs only to it was found in your home folder."),

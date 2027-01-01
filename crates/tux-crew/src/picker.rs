@@ -6,6 +6,8 @@ use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+use crew::cleanup::user_place;
+use crew::pc::Pc;
 use crew::text::{human, is_printable, reason};
 use crew::tr;
 use egui::{Color32, Id, Key, Modifiers, Rect, Role, Shape, Ui, WidgetInfo, pos2, vec2};
@@ -28,9 +30,20 @@ pub enum Wanted {
     File(&'static [&'static str]),
     /// A new one. If it is there already, it is asked about first.
     Save,
+    /// A new one. What is there already stays, so it takes another name.
+    New,
     /// A new one, or one that is there and that something goes on with.
     Into,
 }
+impl Wanted {
+    /// Its name is typed.
+    fn is_named(self) -> bool {
+        matches!(self, Wanted::Save | Wanted::New | Wanted::Into)
+    }
+}
+
+/// For `pick_in`: how xdg-user-dir calls the folder, and its usual name.
+pub const DOWNLOADS: (&str, &str) = ("DOWNLOAD", "Downloads");
 
 struct Item {
     /// As it is on the disk. What is shown can differ, because a name can have anything in it.
@@ -86,9 +99,29 @@ struct Picker {
 impl Bridge {
     /// Shows it in the place of the page. start: a folder, or for `Save` the file as it would be called. `then` only hears a choice.
     pub fn pick(&mut self, title: &str, wanted: Wanted, start: &Path, then: impl FnOnce(&mut App, PathBuf) + 'static) {
+        let from = start.to_path_buf();
+        self.pick_from(title, wanted, start, move |_| from, then);
+    }
+
+    /// The same in a folder of the user, such as ("DOWNLOAD", "Downloads"). That one can be on a drive in the network that doesn't answer, so only the
+    /// picker looks for it, next to the window.
+    pub fn pick_in(&mut self, title: &str, wanted: Wanted, folder: (&'static str, &'static str), then: impl FnOnce(&mut App, PathBuf) + 'static) {
+        let usual = self.pc.home.join(folder.1);
+        self.pick_from(title, wanted, &usual, move |pc| user_place(pc, folder.0, folder.1), then);
+    }
+
+    /// find: runs next to the window, and says where the choice begins.
+    fn pick_from(
+        &mut self,
+        title: &str,
+        wanted: Wanted,
+        start: &Path,
+        find: impl FnOnce(&Pc) -> PathBuf + Send + 'static,
+        then: impl FnOnce(&mut App, PathBuf) + 'static,
+    ) {
         let (say, hear) = channel();
         let (folder, name) = match wanted {
-            Wanted::Save | Wanted::Into => {
+            _ if wanted.is_named() => {
                 (start.parent().unwrap_or(start), start.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
             }
             _ => (start, String::new()),
@@ -112,9 +145,10 @@ impl Bridge {
             hear,
             then: Some(Box::new(then)),
         };
-        let from = picker.at.clone();
         // the folder that is suggested doesn't have to be there yet
-        picker.ask_disk(self, move |wanted| {
+        picker.ask_disk_with(self, move |pc, wanted| {
+            let start = find(pc);
+            let from = if wanted.is_named() { start.parent().unwrap_or(&start).to_path_buf() } else { start };
             let there = from.ancestors().find(|f| f.is_dir()).unwrap_or(&from).to_path_buf();
             listed(&there, None, wanted)
         });
@@ -144,7 +178,7 @@ fn fits(name: &OsString, about: &Metadata, wanted: Wanted) -> bool {
     match wanted {
         _ if about.is_dir() => true,
         Wanted::Folder => false,
-        Wanted::Save | Wanted::Into => about.is_file(),
+        Wanted::Save | Wanted::New | Wanted::Into => about.is_file(),
         Wanted::File(ends) => {
             let name = name.to_string_lossy().to_lowercase();
             about.is_file() && (ends.is_empty() || ends.iter().any(|e| name.ends_with(&format!(".{}", e.trim_start_matches('.').to_lowercase()))))
@@ -186,11 +220,15 @@ pub fn plain(name: &str) -> String {
 impl Picker {
     /// Asks the disk, which can take its time, such as one in the network.
     fn ask_disk(&mut self, bridge: &mut Bridge, work: impl FnOnce(Wanted) -> News + Send + 'static) {
+        self.ask_disk_with(bridge, move |_, wanted| work(wanted));
+    }
+
+    fn ask_disk_with(&mut self, bridge: &mut Bridge, work: impl FnOnce(&Pc, Wanted) -> News + Send + 'static) {
         self.asked += 1;
         self.waiting = true;
         let (say, number, wanted) = (self.say.clone(), self.asked, self.wanted);
         bridge.aside(
-            move |_| work(wanted),
+            move |w| work(&w.pc, wanted),
             move |_, news| {
                 let _ = say.send((number, news.unwrap_or_else(News::Failed))); // nobody hears it when the page is closed already
             },
@@ -244,7 +282,7 @@ impl Picker {
         match self.wanted {
             Wanted::Folder => Some(self.chosen_item().map_or_else(|| self.at.clone(), |i| self.at.join(&i.name))),
             Wanted::File(_) => self.chosen_item().map(|i| self.at.join(&i.name)),
-            Wanted::Save | Wanted::Into => {
+            Wanted::Save | Wanted::New | Wanted::Into => {
                 let name = self.name.trim();
                 // a name from the list can have letters that can't be shown
                 let same = self.chosen_item().filter(|i| i.name.to_string_lossy() == name);
@@ -260,6 +298,10 @@ impl Picker {
             Wanted::Save => self.ask_disk(bridge, move |_| before_saving(target)),
             Wanted::Into => self.ask_disk(bridge, move |_| match before_saving(target) {
                 News::Taken(path) => News::Free(path),
+                other => other,
+            }),
+            Wanted::New => self.ask_disk(bridge, move |_| match before_saving(target) {
+                News::Taken(path) => News::Failed(tr!("There is something of that name already: {path}. Take another name.", path = shown(&path))),
                 other => other,
             }),
             _ => return self.done(bridge, target),
@@ -305,7 +347,7 @@ impl Picker {
 
     /// A file that is chosen while one is to be saved gives it its name.
     fn name_from_list(&mut self) {
-        if let (Wanted::Save | Wanted::Into, Some(item)) = (self.wanted, self.chosen_item().filter(|i| !i.folder)) {
+        if let Some(item) = self.chosen_item().filter(|i| !i.folder && self.wanted.is_named()) {
             self.name = item.name.to_string_lossy().into_owned();
         }
     }
@@ -335,7 +377,7 @@ impl Picker {
     fn low(&mut self, ui: &mut Ui, bridge: &mut Bridge, line: Id) -> bool {
         let look = worn(ui);
         let mut enter = false;
-        if matches!(self.wanted, Wanted::Save | Wanted::Into) {
+        if self.wanted.is_named() {
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.add_space(look.px(3.0));
@@ -358,7 +400,7 @@ impl Picker {
         let words = match self.wanted {
             Wanted::Folder => tr!("Choose"),
             Wanted::File(_) => tr!("Open"),
-            Wanted::Save => tr!("Save"),
+            Wanted::Save | Wanted::New => tr!("Save"),
             Wanted::Into => tr!("Choose"),
         };
         let (mut hidden, mut close) = (self.hidden, false);

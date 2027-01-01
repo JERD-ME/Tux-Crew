@@ -6,7 +6,7 @@ use std::path::Path;
 use crew_base::{ended, system, text};
 
 use crate::helper::{Helper, Step, WRONG};
-use crate::look::harmless;
+use crate::look::{harmless, harmless_lines};
 use crate::own::Own;
 use crate::pattern::{is_name, is_number};
 use crate::run::How;
@@ -123,7 +123,8 @@ fn began(h: &Helper, name: &str) -> Option<u32> {
 /// One file for all batteries, with a line for each limit.
 fn remember(h: &Helper, name: &str, limit: u32, begin: Option<u32>, before: Option<u32>) -> std::io::Result<()> {
     if !h.pc.path(TMPFILES).is_dir() {
-        return Err(std::io::ErrorKind::NotFound.into());
+        // where nothing could be kept, nothing has to be taken away
+        return if limit == 100 { Ok(()) } else { Err(std::io::ErrorKind::NotFound.into()) };
     }
     let folder = Own::open(&h.pc, TMPFILES)?;
     let old = folder.read(LIMIT_FILE).unwrap_or_default();
@@ -156,7 +157,7 @@ pub fn drives(h: &mut Helper, _: &[&str]) -> Step {
         let said = h.ask(cmd);
         if said.worked() && !said.lines().is_empty() {
             h.say(format!("@@ {title}"));
-            h.out.bytes(&harmless(&said.out));
+            h.out.bytes(&harmless_lines(&said.out));
         }
     }
     if h.have("cryptsetup") && h.have("dmsetup") {
@@ -167,14 +168,14 @@ pub fn drives(h: &mut Helper, _: &[&str]) -> Step {
             }
             let said = h.ask(&["cryptsetup", "status", name]);
             h.say(format!("@@ {name} (cryptsetup)"));
-            h.out.bytes(&harmless(&said.out));
+            h.out.bytes(&harmless_lines(&said.out));
         }
     }
     if h.have("smartctl") {
         for disk in h.disks() {
             let said = h.ask(&["smartctl", "-j", "-a", &format!("/dev/{disk}")]);
             h.say(format!("@@ self-test {disk}"));
-            h.out.bytes(&harmless(&said.out));
+            h.out.bytes(&harmless_lines(&said.out));
         }
     }
     Ok(())
@@ -268,6 +269,11 @@ mod tests {
         assert_eq!((h.act("battery-limit BAT0 90"), begins()), (Ok(()), "75".into()));
         assert!(rule().unwrap().contains("# began at 95 BAT0\n") && rule().unwrap().contains("start_threshold - - - - 75\n"));
         assert_eq!((h.act("battery-limit BAT0 100"), rule(), begins()), (Ok(()), None, "95".into()));
+        // a system without this folder has nothing that could bring a limit back
+        std::fs::remove_dir_all(b.pc.path("/etc/tmpfiles.d")).unwrap();
+        b.said();
+        assert_eq!((h.act("battery-limit BAT0 80"), b.said()), (Ok(()), "Charging stops at 80 % until the next start.\n".into()));
+        assert_eq!((h.act("battery-limit BAT0 100"), b.said()), (Ok(()), "The battery is charged to the full again.\n".into()));
     }
 
     #[test]

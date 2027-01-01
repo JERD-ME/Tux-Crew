@@ -30,6 +30,19 @@ fn pick(rig: &mut Rig, wanted: Wanted, start: &Path) {
     settle(rig);
 }
 
+#[test]
+fn a_new_file_never_takes_the_place_of_another() {
+    let mut rig = rig();
+    let home = rig.pc.home.clone();
+    pick(&mut rig, Wanted::New, &home.join("notes.txt"));
+    rig.press("Save");
+    until_seen(&mut rig, "There is something of that name already: ");
+    assert!(!rig.app().sheets.is_empty() && !rig.output().contains("Replace it?"));
+    rig.write("Name", "other.txt");
+    rig.press("Save");
+    chose(&mut rig, home.join("other.txt"));
+}
+
 /// Until the disk has answered.
 fn settle(rig: &mut Rig) {
     for _ in 0..12 {

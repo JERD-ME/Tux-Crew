@@ -58,8 +58,27 @@ pub(super) fn words(text: &str) -> Option<Vec<String>> {
     Some(all)
 }
 
+/// The words of a command line as a program gets them, without their quotation marks. None: a shell would do more with it than that.
+pub fn plain_words(text: &str) -> Option<Vec<String>> {
+    let plain = |word: String| {
+        let (mut plain, mut open, mut rest) = (String::new(), None, word.chars().peekable());
+        while let Some(c) = rest.next() {
+            match (open, c) {
+                (None, '"' | '\'') => open = Some(c),
+                (Some(sign), c) if c == sign => open = None,
+                (None, '\\') => plain.extend(rest.next()),
+                // between these marks, it only stands for itself before most signs
+                (Some('"'), '\\') if rest.peek().is_some_and(|c| "\"\\$`".contains(*c)) => plain.extend(rest.next()),
+                (_, c) => plain.push(c),
+            }
+        }
+        plain
+    };
+    Some(words(text)?.into_iter().map(plain).collect())
+}
+
 /// The name of the variable that this word gives a value to.
-pub(super) fn variable(word: &str) -> Option<&str> {
+pub(crate) fn variable(word: &str) -> Option<&str> {
     let (name, _) = word.split_once('=')?;
     let good = name.bytes().enumerate().all(|(n, b)| b == b'_' || b.is_ascii_alphabetic() || n > 0 && b.is_ascii_digit());
     (good && !name.is_empty()).then_some(name)

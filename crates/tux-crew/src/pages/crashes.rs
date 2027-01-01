@@ -99,24 +99,26 @@ impl Page for Crashes {
             any.then_some(&mut low),
             |ui| {
                 let Crashes { found, open, ticked, .. } = self;
-                for report in &found.reports {
+                for (n, report) in found.reports.iter().enumerate() {
                     let Some(program) = found.programs.get(&report.title) else {
-                        rows::result(ui, report, open);
+                        ui.push_id(n, |ui| rows::result(ui, report, open));
                         continue;
                     };
-                    ui.horizontal_top(|ui| {
-                        let mut on = ticked.contains(program);
-                        ui.vertical(|ui| {
-                            ui.add_space(worn(ui).px(5.0));
-                            if kit::tick_only(ui, &mut on, &tr!("Delete the reports of {name}", name = report.title)).changed() {
-                                if on {
-                                    ticked.insert(program.clone())
-                                } else {
-                                    ticked.remove(program)
-                                };
-                            }
-                        });
-                        ui.vertical(|ui| rows::result(ui, report, open));
+                    ui.push_id(n, |ui| {
+                        ui.horizontal_top(|ui| {
+                            let mut on = ticked.contains(program);
+                            ui.vertical(|ui| {
+                                ui.add_space(worn(ui).px(5.0));
+                                if kit::tick_only(ui, &mut on, &tr!("Delete the reports of {name}", name = report.title)).changed() {
+                                    if on {
+                                        ticked.insert(program.clone())
+                                    } else {
+                                        ticked.remove(program)
+                                    };
+                                }
+                            });
+                            ui.vertical(|ui| rows::result(ui, report, open));
+                        })
                     });
                 }
             },

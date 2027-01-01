@@ -26,17 +26,23 @@ pub fn update(h: &mut Helper, _: &[&str]) -> Step {
         return h.end(ended::MISSING, text);
     }
     h.spare(&[Path::new(LIST)])?;
-    let Some(mut child) = h.begin(&["freshclam", "--stdout"]) else { return Err(ended::FAILED) };
+    // it ends well then, too, and nothing was fetched
+    let Some((mut child, turned_away)) = h.begin_and_hear(&["freshclam", "--stdout"], "on cool-down until") else { return Err(ended::FAILED) };
     // also when the app is gone: the next one couldn't start before this one has ended
     let (code, stopped) = h.watch(&mut child, Duration::from_secs(9), &mut |_, _| {}, &mut |_, child, _| {
         end_group(child, Signal::SIGTERM);
         true
     });
+    let turned_away = turned_away.join().unwrap_or(false);
     if stopped {
         return h.end(ended::STOPPED, "The download was cancelled. The list of known viruses is the one from before.");
     }
     if code != 0 {
         return h.end(ended::FAILED, "The list of known viruses couldn't be renewed. The lines above say why.");
+    }
+    if turned_away {
+        let why = "The server of ClamAV gives this PC nothing for a while, because it was asked too often from here.";
+        return h.end(ended::FAILED, format!("{why} The lines above say until when. The list of known viruses is the one from before."));
     }
     h.say("The list of known viruses is up to date.");
     Ok(())
@@ -62,6 +68,9 @@ mod tests {
         let failed = "ERROR: no\nThe list of known viruses couldn't be renewed. The lines above say why.\n";
         assert_eq!((h.act("virus-update"), b.said()), (Err(ended::FAILED), failed.into()));
         assert_eq!(h.act("virus-update --datadir=/x"), Err(crate::helper::WRONG));
+        b.program("freshclam", "echo 'WARNING: You are still on cool-down until after: 2027-01-01 03:07:29'");
+        assert_eq!(h.act("virus-update"), Err(ended::FAILED));
+        assert!(b.said().ends_with("03:07:29\nThe server of ClamAV gives this PC nothing for a while, because it was asked too often from here. The lines above say until when. The list of known viruses is the one from before.\n"));
     }
 
     #[test]

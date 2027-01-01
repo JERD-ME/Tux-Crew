@@ -13,7 +13,7 @@ use crate::helper::{Helper, Step, WRONG};
 use crate::newsources::{Keys, fetch, fingerprints, is_there};
 use crate::own::Own;
 use crate::pattern::is_name;
-use crate::sources::{APT, DNF, ROOM, ZYPPER, done, holding, says};
+use crate::sources::{APT, DNF, ROOM, ZYPPER, apt_trouble, done, holding, says};
 use crate::updates::zypper_worked;
 
 const NO_SOURCE: &str = "Refused: that isn't a source.";
@@ -325,8 +325,12 @@ fn for_apt(h: &Helper, source: &Carried, keys: &[(String, Vec<u8>)], written: &m
     if [".list", ".list.disabled", ".sources.disabled"].iter().any(|end| folder.has(&format!("{}{end}", source.id))) {
         return h.end(ended::FAILED, "Nothing was set up: there is already a source of this name.");
     }
+    let fine = apt_trouble(h).is_none();
     written.put(h, folder, &file, text.as_bytes())?;
     h.out.lines(text.lines());
+    if let Some(why) = fine.then(|| apt_trouble(h)).flatten() {
+        return h.end(ended::FAILED, format!("Nothing was set up, because with this source apt can't read its sources any more. {why}"));
+    }
     // only this one, and the lists of the others stay
     let only = format!("Dir::Etc::sourcelist={}", Path::new(APT).join(&file).display());
     let rest = ["-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=0", "-o", "APT::Update::Error-Mode=any"];
@@ -453,6 +457,12 @@ mod tests {
         assert_eq!(b.pc.read("/etc/apt/sources.list.d/fine.sources").as_deref(), Some(file));
         assert_eq!(b.pc.read("/etc/apt/keyrings/tux-crew-fine.asc").as_deref(), Some("k"));
         assert!(b.said().contains("RAN apt-get update -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/fine.sources -o Dir::Etc::sourceparts=- "));
+        // the same address and suite with another key
+        let place = b.pc.path("/etc/apt/sources.list.d/twice.sources");
+        b.program("apt-get", &format!("[ ! -e {} ] || {{ echo 'E: Conflicting values set for option Signed-By' >&2; exit 100; }}", place.display()));
+        assert_eq!(h.act(&one.replace("id=fine", "id=twice")), Err(ended::FAILED));
+        assert!(b.said().ends_with("apt can't read its sources any more. E: Conflicting values set for option Signed-By\n"));
+        assert!(!place.exists() && b.pc.read("/etc/apt/keyrings/tux-crew-twice.asc").is_none());
         b.pc.put("/etc/apt/sources.list.d/old.list", "deb x");
         assert_eq!(h.act(&one.replace("id=fine", "id=old")), Err(ended::FAILED));
         assert!(b.pc.read("/etc/apt/keyrings/tux-crew-old.asc").is_none());
